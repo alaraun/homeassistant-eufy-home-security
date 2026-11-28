@@ -89,14 +89,14 @@
           },
           "camera_activity": {
             "name": "Camera activity polling",
-            "description": "Use Motion Activity and Recording Activity events to trigger automations based on local camera activity, without relying on cloud notifications. Activity is normally checked every 45 seconds. Enable faster polling for more responsive automations.",
+            "description": "Motion Activity and Recording Activity events use locally reported activity counters rather than detection notifications. These counters are normally checked every 45 seconds. Faster polling makes automations more responsive but increases network traffic, station workload and CPU usage.",
             "data": {
               "fast_activity_poll": "Enable fast camera activity polling",
               "fast_activity_poll_interval": "Activity polling interval (seconds)"
             },
             "data_description": {
-              "fast_activity_poll": "Off by default. Checks camera activity more frequently on continuously connected stations, including HomeBases. This increases network traffic and CPU usage. Stations that connect on demand are unaffected.",
-              "fast_activity_poll_interval": "1–44 seconds, 5 by default. Each check reads the status of the station and its paired devices. Shorter intervals use more resources. One-second polling has only been tested on a HomeBase 2."
+              "fast_activity_poll": "Off by default. Increases the refresh frequency of HomeBases and continuously connected standalone cameras. Devices that connect on demand are unaffected.",
+              "fast_activity_poll_interval": "1–44 seconds, 10 by default. Each check reads the status of the station and its paired devices. Shorter intervals consume more resources."
             }
           },
           "camera_images": {

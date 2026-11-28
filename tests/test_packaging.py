@@ -810,7 +810,7 @@ def test_the_options_flow_offers_exactly_its_eighteen_options() -> None:
     assert timeout.default() == 10, "the alarm timeout does not default to 10 min"
     assert repair.default() is True, "the mode-holds-detections repair shows by default"
     assert fast_enabled.default() is False, "fast polling must be opt-in"
-    assert fast_interval.default() == DEFAULT_FAST_ACTIVITY_POLL_SECONDS == 5
+    assert fast_interval.default() == DEFAULT_FAST_ACTIVITY_POLL_SECONDS == 10
     assert camera_image.default() == "hd", (
         "the camera image does not default to hd, the library's suggested configuration"
     )

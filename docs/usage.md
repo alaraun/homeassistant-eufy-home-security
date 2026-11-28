@@ -11,7 +11,7 @@ sit in seven collapsible sections.
 | | Alarm safety-net timeout (minutes) | 10 | 1–60. Ends Triggered or Pending if the HomeBase never reports the alarm's end |
 | | Repair when a security mode holds detections back | On | The repair naming cameras whose detections the security mode in force holds back. Off removes it and raises none; each camera's **Detections in current mode** sensor still shows it. See [Detections in the security mode](#detections-in-the-security-mode) |
 | Camera activity polling | Enable fast camera activity polling | Off | Check camera activity more frequently; see [Optional faster camera activity polling](#optional-faster-camera-activity-polling) |
-| | Activity polling interval (seconds) | 5 | 1–44 seconds when enabled; continuously connected stations only |
+| | Activity polling interval (seconds) | 10 | 1–44 seconds when enabled; HomeBases and continuously connected standalone cameras |
 | Camera images | Event image | Thumbnail, then HD | What a detection and **Refresh event image** show; see [Camera images](#camera-images) |
 | | Refresh event image keyframe | 1 | 1–5. Selects the keyframe for Refresh event image unless Event image is Thumbnail only. Later keyframes take longer and can delay image fetches for other cameras on the same HomeBase. Short recordings use their last keyframe; detection images are unchanged |
 | | Live snapshot for cameras without a detection image | Off | A camera with live video and without a detection image takes one live still, at most every 5 min. Wakes battery cameras |
@@ -186,22 +186,31 @@ local activity using the events described below.
 
 ### Local camera activity events
 
-Two additional event entities let Home Assistant respond to activity
-from supported cameras without relying on cloud notifications:
+Some eufy devices, including HomeBase 2, do not send individual
+detections over the local network. On other devices, detections
+may be disabled by the active security mode.
+
+Two event entities provide an alternative without relying on cloud push:
 
 - **Motion Activity:** reports newly observed motion-related activity.
 - **Recording Activity:** reports newly observed recording activity.
 
-Both complement the existing **Detection** event and can work even
-when Notification is switched off in the eufy app's security mode.
-This has been verified on a HomeBase 2 with cloud push disabled.
+These events use activity counters reported locally by the cameras.
+Counter changes are discovered through periodic checks rather than
+immediate notifications. Activity is normally checked every 45 seconds.
 
-Activity is normally checked every **45 seconds**. You can enable
-faster polling in the integration configuration for more responsive
-automations.
+Faster polling reduces this delay but increases network traffic,
+station workload and CPU usage.
+
+Local activity events have been verified on HomeBase 2 with cloud
+push disabled and Notification switched off in the security mode.
+
+Motion Activity and Recording Activity appear independently when
+the camera reports the corresponding activity counter. Support depends
+on the device, station and firmware.
 
 Use these events directly in [automations](#recording-activity-event).
-You do not need to use the diagnostic counter sensors in your automation.
+Separate diagnostic counter sensors are not required.
 
 #### Optional faster camera activity polling
 
@@ -209,51 +218,55 @@ Open **Settings → Devices & services → Anker eufy Home Security →
 Configure → Camera activity polling**.
 
 - **Enable fast camera activity polling:** off by default.
-- **Activity polling interval (seconds):** 1–44 seconds; 5 by default.
+- **Activity polling interval (seconds):** 1–44 seconds; 10 by default.
 
-Start with 5 seconds. Faster polling applies to continuously connected
-stations, including HomeBases. Changing these options reloads the
-integration.
+Start with the default interval of 10 seconds. If faster responses
+are needed, reduce the interval gradually while monitoring resource
+usage and device stability.
 
-Each check reads the status of the station and its paired devices.
-Shorter intervals increase network traffic, station workload and CPU
-usage. One HomeBase 2 test returned approximately 51 KB per read.
-One-second polling has only been tested on that HomeBase 2 setup.
+Faster polling applies to HomeBases and continuously connected
+standalone cameras. Each check reads the status of the station
+and its paired devices, not just camera activity counters.
+Changing these options reloads the integration.
 
-Stations that connect on demand retain their normal polling interval
+Shorter intervals consume more resources. Resource usage depends
+on the station model, the number and types of paired devices,
+and the hardware running Home Assistant.
+
+One-second polling has been tested on HomeBase 2. On HomeBase 3
+with three paired cameras, 10-second station refreshes showed stable
+memory usage, no failed reads and only a small increase in CPU usage.
+Activity event delivery and shorter polling intervals remain
+unverified on HomeBase 3.
+
+Devices that connect on demand retain their normal polling interval
 and are not woken by this option.
 
 #### Event details and limitations
 
-These events use activity counters reported locally by the cameras.
-
-- Motion Activity may include triggers subsequently discarded by the
-  camera. It does not identify a person, vehicle or other detection type.
+- Motion Activity may include motion triggers subsequently discarded
+  by the camera. It does not distinguish between people, vehicles
+  or other detection types.
 - Recording Activity does not guarantee that a recording has finished
   or is ready for playback.
-- Activity initiated by linked cameras may also be reported. The
-  originating camera cannot be identified.
+- Activity initiated by linked cameras may also be reported.
+  The originating camera cannot be identified.
 - Both entities use the event type `counted`. Several activities
-  observed together produce one event with a `count` attribute.
+  observed together produce one event with a `count` attribute
+  containing their number.
 - `observed_at` is the UTC observation time, not the original time
   of the individual detection or recording.
 
-Initial readings, counter resets and recovery after loss of counter
-availability or connection state establish fresh baselines without
-firing activity events.
+The first counter reading does not trigger an event. Counter resets
+and recovery after a loss of counter or connection state establish
+a new starting value without triggering an event.
 
-Each activity event entity appears once its device reports the
-corresponding counter. Motion Activity and Recording Activity are
-registered independently, just like their diagnostic counter sensors.
-Support depends on the device, station and firmware.
+Faster polling cannot guarantee a specific response time.
 
-Faster polling cannot guarantee a specific response time. Existing
-Detection events remain independent.
-
-In a security mode that sends detections, the same visit can fire the
-Detection event immediately and an activity event at the next station
-read. An automation listening to both may notify twice. Choose the
-event that matches what your automation needs.
+In a security mode that sends detections, the same activity can
+trigger the existing Detection event immediately and an activity
+event at the next station refresh. An automation listening to both
+may trigger twice.
 
 ### Detections in the security mode
 

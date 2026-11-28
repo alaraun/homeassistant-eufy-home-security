@@ -19,7 +19,7 @@ POLL_INTERVAL_SECONDS: Final = 45
 # This is not a counter-only query. Off by default.
 CONF_FAST_ACTIVITY_POLL: Final = "fast_activity_poll"
 CONF_FAST_ACTIVITY_POLL_INTERVAL: Final = "fast_activity_poll_interval"
-DEFAULT_FAST_ACTIVITY_POLL_SECONDS: Final = 5
+DEFAULT_FAST_ACTIVITY_POLL_SECONDS: Final = 10
 MIN_FAST_ACTIVITY_POLL_SECONDS: Final = 1
 MAX_FAST_ACTIVITY_POLL_SECONDS: Final = 44
 # The storage record's own read, on its own timer: disk use moves slowly, and the

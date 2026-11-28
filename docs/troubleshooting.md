@@ -90,10 +90,7 @@ a standalone camera's, names the station once ("Porch Cam refused the change to 
 ## No detections from a camera
 
 **Motion Activity** and **Recording Activity** can still report local
-camera activity without detection notifications. Activity is normally
-checked every 45 seconds. Enable faster polling in the integration
-configuration to reduce the delay on eligible stations.
-
+camera activity when detections are not delivered.
 See [Local camera activity events](usage.md#local-camera-activity-events).
 
 1. Its **Detections in current mode** sensor reads `not_sent_in_mode`: the security mode

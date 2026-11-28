@@ -683,7 +683,7 @@ async def test_a_session_back_within_the_grace_never_shows_unavailable(
     ("enabled", "seconds", "on_demand", "expected"),
     [
         (False, None, False, 45),
-        (True, None, False, 5),
+        (True, None, False, 10),
         (True, 1, False, 1),
         (True, 5, False, 5),
         (True, 15, False, 15),

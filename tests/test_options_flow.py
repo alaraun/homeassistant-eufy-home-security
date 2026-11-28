@@ -179,7 +179,7 @@ async def test_the_options_form_offers_its_sixteen_options_with_their_defaults(
     assert timeout.default() == DEFAULT_ALARM_TIMEOUT_MINUTES == 10
     assert repair.default() is True, "the mode-holds-detections repair shows by default"
     assert fast_enabled.default() is False, "fast full-station polling must be opt-in"
-    assert fast_interval.default() == DEFAULT_FAST_ACTIVITY_POLL_SECONDS == 5
+    assert fast_interval.default() == DEFAULT_FAST_ACTIVITY_POLL_SECONDS == 10
     assert camera_image.default() == "hd", "the camera image does not default to HD"
     assert refresh_keyframe.default() == DEFAULT_REFRESH_KEYFRAME == 1
     assert live.default() is False, "the live snapshot wakes battery cameras: opt-in only"
