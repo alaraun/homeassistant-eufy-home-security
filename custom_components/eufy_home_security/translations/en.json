@@ -869,7 +869,7 @@
         "state_attributes": {
           "event_type": {
             "state": {
-              "counted": "Counted"
+              "counted": "Activity"
             }
           }
         }
@@ -879,7 +879,7 @@
         "state_attributes": {
           "event_type": {
             "state": {
-              "counted": "Counted"
+              "counted": "Activity"
             }
           }
         }
