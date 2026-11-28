@@ -70,7 +70,12 @@ from .const import (
     WORKING_DAYS_KEY,
 )
 from .coordinator import StationCoordinator
-from .entity import EufyDeviceEntity, EufySettingEntity, async_add_when_reported, device_block
+from .entity import (
+    EufyDeviceEntity,
+    EufySettingEntity,
+    async_add_when_reported,
+    device_field_reported,
+)
 from .settings import (
     SettingEntitySpec,
     capped_state,
@@ -270,18 +275,6 @@ DEVICE_FIELD_SENSORS: Final = (
         read=lambda device: device.recorded_events,
     ),
 )
-
-
-def _device_field_reported(
-    device_sn: str, description: EufyDeviceFieldDescription
-) -> Callable[[StationState], bool]:
-    """Whether a state's block for ``device_sn`` carries the description's field."""
-
-    def reported(data: StationState) -> bool:
-        device = device_block(data, device_sn)
-        return device is not None and description.read(device) is not None
-
-    return reported
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -499,7 +492,7 @@ async def async_setup_entry(
             coordinator,
             (
                 (
-                    _device_field_reported(device.device_sn, description),
+                    device_field_reported(device.device_sn, description.read),
                     partial(EufyDeviceFieldSensor, coordinator, device.device_sn, description),
                 )
                 for device in coordinator.station.devices

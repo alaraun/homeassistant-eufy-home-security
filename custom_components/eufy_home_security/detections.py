@@ -34,6 +34,7 @@ from eufy_home_security import (
     AlarmDelayChanged,
     AlarmPhase,
     ArmingSource,
+    DetectedEventsCounted,
     DetectionType,
     DeviceAlarm,
     DeviceAlarmChanged,
@@ -42,6 +43,7 @@ from eufy_home_security import (
     LockStateChanged,
     PtzAction,
     PushMessageType,
+    RecordedEventsCounted,
     SecurityEvent,
     Station,
     StationFeature,
@@ -595,6 +597,13 @@ def device_signal(entry_id: str, serial: str) -> SignalType[SecurityEvent]:
     changes its channel. The name is never logged or stored.
     """
     return SignalType(f"{DOMAIN}_security_event_{entry_id}_{serial}")
+
+
+def activity_signal(
+    entry_id: str, device_sn: str
+) -> SignalType[DetectedEventsCounted | RecordedEventsCounted]:
+    """Private per-camera dispatcher signal."""
+    return SignalType(f"{DOMAIN}_activity_{entry_id}_{device_sn}")
 
 
 def station_signal(entry_id: str, station_sn: str) -> SignalType[SecurityEvent]:

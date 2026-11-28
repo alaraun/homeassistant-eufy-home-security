@@ -33,6 +33,7 @@ press, beside its detection event. A camera's press goes to the fallback bus eve
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, override
 
 from homeassistant.components.event import (
@@ -49,8 +50,10 @@ from homeassistant.util import dt as dt_util
 from eufy_home_security import (
     AlarmChanged,
     AlarmPhase,
+    DetectedEventsCounted,
     DetectionType,
     PushMessageType,
+    RecordedEventsCounted,
     SecurityEvent,
 )
 
@@ -62,12 +65,19 @@ from .const import (
     ATTR_CHANGED_BY,
     ATTR_STOP_SOURCE,
     ATTR_TRIGGERED_AT,
+    DETECTED_EVENTS_COUNTED_EVENT_KEY,
     DETECTION_EVENT_KEY,
     DOORBELL_EVENT_KEY,
+    RECORDED_EVENTS_COUNTED_EVENT_KEY,
 )
 from .coordinator import StationCoordinator
-from .entity import EufyDeviceEntity, EufyPushAvailability, EufyStationEntity
-from .event_activity import EufyDetectedEventsCountedEvent, EufyRecordedEventsCountedEvent
+from .entity import (
+    EufyDeviceEntity,
+    EufyPushAvailability,
+    EufyStationEntity,
+    async_add_when_reported,
+    device_field_reported,
+)
 
 if TYPE_CHECKING:
     from .runtime import EufyConfigEntry
@@ -91,13 +101,32 @@ async def async_setup_entry(
         for device_sn, kind in detections.paired_device_kinds(coordinator.station).items():
             if detections.has_detection_entities(kind):
                 entities.append(EufyDetectionEvent(coordinator, device_sn))
-                entities.append(EufyDetectedEventsCountedEvent(coordinator, device_sn))
-                entities.append(EufyRecordedEventsCountedEvent(coordinator, device_sn))
             elif detections.has_motion_sensor_entities(device_sn):
                 entities.append(EufyMotionSensorEvent(coordinator, device_sn))
             if detections.has_doorbell_entity(device_sn):
                 entities.append(EufyDoorbellEvent(coordinator, device_sn))
     async_add_entities(entities)
+
+    for coordinator in entry.runtime_data.coordinators.values():
+        async_add_when_reported(
+            entry,
+            coordinator,
+            (
+                candidate
+                for device_sn in detections.paired_device_kinds(coordinator.station)
+                for candidate in (
+                    (
+                        device_field_reported(device_sn, lambda device: device.detected_events),
+                        partial(EufyDetectedEventsCountedEvent, coordinator, device_sn),
+                    ),
+                    (
+                        device_field_reported(device_sn, lambda device: device.recorded_events),
+                        partial(EufyRecordedEventsCountedEvent, coordinator, device_sn),
+                    ),
+                )
+            ),
+            async_add_entities,
+        )
 
 
 class EufyDetectionEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity):
@@ -136,6 +165,64 @@ class EufyDetectionEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity):
             return
         self._trigger_event(event_type, detections.detection_attributes(event))
         self.async_write_ha_state()
+
+
+class _EufyActivityEvent(EufyDeviceEntity, EventEntity):
+    """Base for locally observed camera activity events."""
+
+    _activity_type: type[DetectedEventsCounted | RecordedEventsCounted]
+
+    def __init__(self, coordinator: StationCoordinator, device_sn: str) -> None:
+        super().__init__(coordinator, device_sn, self.entity_description.key)
+        self._serial = device_sn
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.activity_signal(self.coordinator.config_entry.entry_id, self._serial),
+                self._on_activity,
+            )
+        )
+
+    @callback
+    def _on_activity(self, event: DetectedEventsCounted | RecordedEventsCounted) -> None:
+        if not isinstance(event, self._activity_type):
+            return
+        self._trigger_event(
+            "counted",
+            {
+                "count": event.count,
+                "observed_at": event.observed_at.isoformat(),
+            },
+        )
+        self.async_write_ha_state()
+
+
+class EufyDetectedEventsCountedEvent(_EufyActivityEvent):
+    """A detected-events counter increase, not a confirmed detection."""
+
+    _activity_type = DetectedEventsCounted
+
+    entity_description = EventEntityDescription(
+        key=DETECTED_EVENTS_COUNTED_EVENT_KEY,
+        translation_key=DETECTED_EVENTS_COUNTED_EVENT_KEY,
+        event_types=["counted"],
+    )
+
+
+class EufyRecordedEventsCountedEvent(_EufyActivityEvent):
+    """A rising recorded-events counter; not proof a clip is already finalised."""
+
+    _activity_type = RecordedEventsCounted
+
+    entity_description = EventEntityDescription(
+        key=RECORDED_EVENTS_COUNTED_EVENT_KEY,
+        translation_key=RECORDED_EVENTS_COUNTED_EVENT_KEY,
+        event_types=["counted"],
+    )
 
 
 class EufyMotionSensorEvent(EufyDetectionEvent):

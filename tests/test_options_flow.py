@@ -637,3 +637,77 @@ async def test_the_recording_length_is_5_to_300_seconds_and_applies_without_a_re
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_options_enable_and_disable_fast_poll_with_reload(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """One saved option controls the coordinator; disabling restores 45 s."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    def interval() -> timedelta:
+        return entry.runtime_data.coordinators[SYNTHETIC.station_sn].update_interval
+
+    assert interval() == timedelta(seconds=45)
+    initial_clients = len(built_clients)
+
+    async def save(enabled: bool) -> None:
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.FORM
+        saved = await configure_options(
+            hass,
+            result["flow_id"],
+            {
+                CONF_FAST_ACTIVITY_POLL: enabled,
+                CONF_FAST_ACTIVITY_POLL_INTERVAL: 44,
+            },
+        )
+        assert saved["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+
+    await save(True)
+    assert entry.options[CONF_FAST_ACTIVITY_POLL] is True
+    assert entry.options[CONF_FAST_ACTIVITY_POLL_INTERVAL] == 44
+    assert interval() == timedelta(seconds=44)
+    assert len(built_clients) == initial_clients + 1
+
+    await save(False)
+    assert dict(entry.options)[CONF_FAST_ACTIVITY_POLL] is False
+    assert entry.options[CONF_FAST_ACTIVITY_POLL_INTERVAL] == 44
+    assert interval() == timedelta(seconds=45)
+    assert len(built_clients) == initial_clients + 2
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_fast_poll_interval_outside_configured_range_is_rejected(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """Invalid intervals never save an options entry."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+
+    for seconds in (0, 45):
+        with pytest.raises(InvalidData):
+            await configure_options(
+                hass,
+                result["flow_id"],
+                {
+                    CONF_FAST_ACTIVITY_POLL: True,
+                    CONF_FAST_ACTIVITY_POLL_INTERVAL: seconds,
+                },
+            )
+        assert entry.options == {}
+
+    hass.config_entries.options.async_abort(result["flow_id"])
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()

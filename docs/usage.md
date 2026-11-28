@@ -201,7 +201,7 @@ faster polling in the integration configuration for more responsive
 automations.
 
 Use these events directly in [automations](#recording-activity-event).
-Separate diagnostic counter sensors are not required.
+You do not need to use the diagnostic counter sensors in your automation.
 
 #### Optional faster camera activity polling
 
@@ -242,30 +242,33 @@ Initial readings, counter resets and recovery after loss of counter
 availability or connection state establish fresh baselines without
 firing activity events.
 
-The entities are offered for camera types that receive the Detection
-event. Whether activity is reported depends on the camera, station
-and firmware. An entity may remain unknown if the relevant activity
-information is not reported.
+Each activity event entity appears once its device reports the
+corresponding counter. Motion Activity and Recording Activity are
+registered independently, just like their diagnostic counter sensors.
+Support depends on the device, station and firmware.
 
 Faster polling cannot guarantee a specific response time. Existing
 Detection events remain independent.
+
+In a security mode that sends detections, the same visit can fire the
+Detection event immediately and an activity event at the next station
+read. An automation listening to both may notify twice. Choose the
+event that matches what your automation needs.
 
 ### Detections in the security mode
 
 In the eufy app each camera has a **Notification** switch per security mode (Security
 mode → the mode → the camera). With it off, the station sends none of that camera's
-individual detection notifications while the mode is in force: its conventional
-detection sensors and **Detection** event stay unchanged. Recording can continue
-according to the camera's mode settings. Turning Notification on also notifies your phone.
-Seen on HomeBase 3 stations. Local activity events with Notification switched off
-have also been verified on a HomeBase 2.
+detections while the mode is in force: its detection sensors and **Detection** event stay
+unchanged, and the camera still records. Turning Notification on also notifies your phone.
+Seen on HomeBase 3 stations; other stations follow the eufy app's mode settings, not tested.
 
 Each camera and doorbell has a **Detections in current mode** diagnostic sensor:
 
 | State | Meaning |
 |---|---|
 | `sent` | Notification is on for the device in the mode in force |
-| `not_sent_in_mode` | Notification is off: no individual detection notifications from it while this mode is in force |
+| `not_sent_in_mode` | Notification is off: no detections from it while this mode is in force |
 | `unknown` | not known: no mode settings reported yet, the mode in force unknown, or a mode without per-device settings (Geofencing) |
 
 Attributes: `mode` (the mode in force) and `sending_modes` (the armed modes that send
@@ -613,7 +616,7 @@ push. Whether a HomeBase 3 also delivers these events over LAN is unverified.
   detections over the LAN without it.
 - Motion Activity and Recording Activity do not require cloud push.
   See [Local camera activity events](#local-camera-activity-events).
-- While it is off and such a station is set up, the repair **eufy detection notifications need
+- While it is off and such a station is set up, the repair **eufy detections need
   cloud push** names the stations; its **Fix** switches the option on and reloads.
 - A detection that arrives both over the LAN and from the cloud fires once. When a
   later push of the same detection names a more specific kind (motion, then a
