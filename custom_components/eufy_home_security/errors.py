@@ -167,6 +167,7 @@ from .const import (
     EXC_SETTING_UNCONFIRMED,
     EXC_SETTING_VALUE_INVALID,
     EXC_SIREN_ACCOUNT_REJECTED,
+    EXC_SIREN_BUSY,
     EXC_SIREN_DURATION_INVALID,
     EXC_SIREN_NOT_CONFIRMED,
     EXC_SIREN_REJECTED,
@@ -557,6 +558,8 @@ def siren_failed(
         key = EXC_SESSION_REPLACED_SEE_REPAIRS
     elif isinstance(err, CameraWakeError):
         key = EXC_ON_DEMAND_UNREACHABLE
+    elif isinstance(err, DeviceBusyError):
+        key = EXC_SIREN_BUSY
     elif isinstance(err, CommandNotAppliedError):
         key = EXC_SIREN_NOT_CONFIRMED
     elif isinstance(err, AccountRejectedError):

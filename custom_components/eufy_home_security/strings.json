@@ -508,6 +508,9 @@
     "security_mode_not_settable": {
       "message": "Home Assistant cannot switch the HomeBase to {mode}, so nothing was sent. Choose another mode, or set this one in the eufy app."
     },
+    "siren_busy": {
+      "message": "The alarm is active. Stop it before testing the siren."
+    },
     "siren_not_confirmed": {
       "message": "The device acknowledged the request for {target} but did not confirm it, so it may or may not be sounding. Check the device and try again."
     },
@@ -791,6 +794,9 @@
       },
       "tilt_down": {
         "name": "Tilt down"
+      },
+      "test_siren": {
+        "name": "Test siren"
       },
       "save_view": {
         "name": "Save current view"

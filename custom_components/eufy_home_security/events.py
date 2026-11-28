@@ -127,6 +127,7 @@ from eufy_home_security import (
     ConnectionChanged,
     CredentialsRefreshed,
     DeviceAlarmChanged,
+    DeviceAlarmOperationChanged,
     DevicesChanged,
     DisconnectCause,
     Event,
@@ -396,6 +397,13 @@ class EventRouter:
                 async_dispatcher_send(
                     self._hass,
                     detections.alarm_delay_signal(self._entry.entry_id, event.station_sn),
+                    event,
+                )
+        elif isinstance(event, DeviceAlarmOperationChanged):
+            if self._consuming and event.station_sn in self._coordinators:
+                async_dispatcher_send(
+                    self._hass,
+                    detections.device_alarm_operation_signal(self._entry.entry_id, event.device_sn),
                     event,
                 )
         elif isinstance(event, DeviceAlarmChanged):

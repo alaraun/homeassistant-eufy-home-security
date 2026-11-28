@@ -348,6 +348,7 @@ EXC_RECORDING_STOPPED_EMPTY: Final = "recording_stopped_empty"
 # A security mode the select shows but cannot set (a custom mode, geofencing).
 EXC_SECURITY_MODE_NOT_SETTABLE: Final = "security_mode_not_settable"
 # A siren command the device acknowledged but never confirmed.
+EXC_SIREN_BUSY: Final = "siren_busy"
 EXC_SIREN_NOT_CONFIRMED: Final = "siren_not_confirmed"
 # A siren command the device answered with an error (a -108 receipt included).
 EXC_SIREN_REJECTED: Final = "siren_rejected"
@@ -493,6 +494,7 @@ TILT_DOWN_KEY: Final = "tilt_down"
 # The "Save current view" button's translation and unique-id key.
 SAVE_VIEW_KEY: Final = "save_view"
 # The siren's translation and unique-id key: a camera's own siren, or the HomeBase's.
+TEST_SIREN_KEY: Final = "test_siren"
 SIREN_KEY: Final = "siren"
 # The lock entity's translation and unique-id key.
 LOCK_KEY: Final = "lock"

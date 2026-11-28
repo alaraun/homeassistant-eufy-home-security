@@ -66,6 +66,7 @@ from .const import (
     REFRESH_IMAGE_KEY,
     REFRESH_PRESETS_KEY,
     SAVE_VIEW_KEY,
+    TEST_SIREN_KEY,
     TILT_DOWN_KEY,
     TILT_UP_KEY,
 )
@@ -158,6 +159,11 @@ async def async_setup_entry(
         for coordinator in entry.runtime_data.coordinators.values()
         for device_sn in detections.paired_device_kinds(coordinator.station)
         if detections.has_ptz_action(coordinator.station, device_sn, PtzAction.STORE)
+    )
+    entities.extend(
+        EufySirenTestButton(coordinator, serial)
+        for coordinator in entry.runtime_data.coordinators.values()
+        for serial in sorted(detections.managed_siren_serials(coordinator.station))
     )
     async_add_entities(entities)
     for coordinator in entry.runtime_data.coordinators.values():
@@ -328,6 +334,36 @@ class EufySaveViewButton(EufyPushAvailability, EufyDeviceEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Save the view; a full camera, a capture holding it or a failed save raises."""
         await ptz.async_save_preset(self.coordinator, self._serial, self._manager, name=self.name)
+
+
+class EufySirenTestButton(EufyPushAvailability, EufyDeviceEntity, ButtonEntity):
+    """Play one native sound test without starting the managed alarm."""
+
+    _attr_translation_key = TEST_SIREN_KEY
+
+    def __init__(self, coordinator: StationCoordinator, device_sn: str) -> None:
+        super().__init__(coordinator, device_sn, TEST_SIREN_KEY)
+        self._serial = device_sn
+
+    @override
+    async def async_press(self) -> None:
+        try:
+            await self.coordinator.station.async_test_siren(self._serial)
+        except EufySecurityError as err:
+            state = self.hass.states.get(self.entity_id)
+            own = self.name
+            target = state.name if state is not None else own
+            raise errors.siren_failed(
+                err,
+                target if isinstance(target, str) else TEST_SIREN_KEY,
+                station_name=errors.station_display_name(self.coordinator),
+                station_target=errors.station_named_target(
+                    self.coordinator,
+                    self._serial,
+                    own if isinstance(own, str) else TEST_SIREN_KEY,
+                ),
+                on_demand=self.coordinator.station.connects_on_demand,
+            ) from err
 
 
 class EufyRefreshDeviceListButton(ButtonEntity):

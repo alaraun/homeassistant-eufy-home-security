@@ -41,6 +41,7 @@ from eufy_home_security import (
     CommandNotAppliedError,
     DeviceAlarm,
     DeviceAlarmChanged,
+    DeviceAlarmOperationChanged,
     EufySecurityError,
 )
 
@@ -87,6 +88,10 @@ async def async_setup_entry(
         entities.extend(
             EufyCameraSiren(coordinator, serial, alarms)
             for serial, alarms in detections.device_siren_alarms(station).items()
+        )
+        entities.extend(
+            EufyDedicatedSiren(coordinator, serial)
+            for serial in sorted(detections.managed_siren_serials(station))
         )
     async_add_entities(entities)
 
@@ -244,6 +249,58 @@ class EufyCameraSiren(EufyPushAvailability, EufyDeviceEntity, _EufySiren):
         if not targets:
             targets = [self._last] if self._last is not None else list(self._alarms)
         return list(dict.fromkeys(targets))
+
+
+class EufyDedicatedSiren(EufyPushAvailability, EufyDeviceEntity, _EufySiren):
+    """A dedicated siren whose timed alarm operation is managed by the library."""
+
+    _attr_supported_features = SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
+
+    def __init__(self, coordinator: StationCoordinator, device_sn: str) -> None:
+        super().__init__(coordinator, device_sn, SIREN_KEY)
+        self._serial = device_sn
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """The managed operation, not independently confirmed physical ringing."""
+        return self.coordinator.station.device_alarm_operation_active(self._serial)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.device_alarm_operation_signal(
+                    self.coordinator.config_entry.entry_id, self._serial
+                ),
+                self._async_on_operation_changed,
+            )
+        )
+
+    @callback
+    def _async_on_operation_changed(self, event: DeviceAlarmOperationChanged) -> None:
+        del event
+        self.async_write_ha_state()
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Start the bounded managed alarm."""
+        del kwargs
+        try:
+            await self.coordinator.station.async_trigger_device_alarm(self._serial)
+        except EufySecurityError as err:
+            raise self._failed(err) from err
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """End the managed alarm and submit the native stop."""
+        del kwargs
+        try:
+            await self.coordinator.station.async_stop_device_alarm(self._serial)
+        except EufySecurityError as err:
+            raise self._failed(err) from err
 
 
 class EufyStationSiren(EufyPushAvailability, EufyStationEntity, _EufySiren):

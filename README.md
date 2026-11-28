@@ -41,6 +41,7 @@ tracker](https://github.com/alaraun/python-eufy-home-security/issues).
 | Device | In Home Assistant |
 |---|---|
 | HomeBase | alarm panel for the security mode, siren where supported, storage, event history |
+| T8970 wireless siren | siren with a 30-second automatic cutoff, Test siren button, volume setting; tested through Home Assistant on HomeBase 2, other compatible HomeBases unverified |
 | Cameras: battery and wired, on a HomeBase or standalone, indoor pan & tilt, floodlight and wall light cameras | camera with stills, live video where the model supports it, detections, pan/tilt and presets, the lamp as a light, settings |
 | Video doorbells | as a camera, plus a ring event |
 | Motion and entry sensors | motion or door binary sensor, battery or tamper where reported |

@@ -37,6 +37,7 @@ from eufy_home_security import (
     DetectionType,
     DeviceAlarm,
     DeviceAlarmChanged,
+    DeviceAlarmOperationChanged,
     GarageDoorChanged,
     GuardMode,
     LockStateChanged,
@@ -335,6 +336,15 @@ def device_siren_alarms(station: Station) -> dict[str, tuple[DeviceAlarm, ...]]:
     return offered
 
 
+def managed_siren_serials(station: Station) -> frozenset[str]:
+    """Paired devices with a library-managed alarm and native sound test."""
+    return frozenset(
+        serial
+        for serial in paired_device_kinds(station)
+        if serial != station.serial and station.supports_siren_test(serial)
+    )
+
+
 def has_station_siren(station: Station) -> bool:
     """Whether ``station`` gets the HomeBase siren: not standalone, and its model's
     ``StationFeature.SOUND_ALARM`` graded other than unknown."""
@@ -346,6 +356,7 @@ def has_station_siren(station: Station) -> bool:
 def siren_serials(station: Station) -> frozenset[str]:
     """The serials of ``station`` (its own included) that get a siren entity."""
     serials = set(device_siren_alarms(station))
+    serials.update(managed_siren_serials(station))
     if has_station_siren(station):
         serials.add(station.serial)
     return frozenset(serials)
@@ -611,6 +622,13 @@ def device_alarm_signal(entry_id: str, device_sn: str) -> SignalType[DeviceAlarm
     The name is never logged or stored.
     """
     return SignalType(f"{DOMAIN}_device_alarm_changed_{entry_id}_{device_sn}")
+
+
+def device_alarm_operation_signal(
+    entry_id: str, device_sn: str
+) -> SignalType[DeviceAlarmOperationChanged]:
+    """The managed alarm operation transitions of one device in one entry."""
+    return SignalType(f"{DOMAIN}_device_alarm_operation_{entry_id}_{device_sn}")
 
 
 def alarm_signal(entry_id: str, station_sn: str) -> SignalType[AlarmChanged]:

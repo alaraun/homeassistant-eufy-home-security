@@ -82,6 +82,7 @@ from .const import (
     SIREN_KEY,
     SOLAR_CHARGING_KEY,
     SOLAR_INTENSITY_KEY,
+    TEST_SIREN_KEY,
     TILT_DOWN_KEY,
     TILT_UP_KEY,
     WORKING_DAYS_KEY,
@@ -1377,6 +1378,16 @@ def _async_forget_siren_entities(
         for serial in listed - built:
             entity_id = registry.async_get_entity_id(
                 Platform.SIREN, DOMAIN, entity_unique_id(serial, SIREN_KEY)
+            )
+            if entity_id is None:
+                continue
+            registered = registry.async_get(entity_id)
+            if registered is not None and registered.config_entry_id == entry.entry_id:
+                registry.async_remove(entity_id)
+
+        for serial in listed - detections.managed_siren_serials(station):
+            entity_id = registry.async_get_entity_id(
+                Platform.BUTTON, DOMAIN, entity_unique_id(serial, TEST_SIREN_KEY)
             )
             if entity_id is None:
                 continue

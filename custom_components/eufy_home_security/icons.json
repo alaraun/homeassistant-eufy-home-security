@@ -77,6 +77,9 @@
       "tilt_down": {
         "default": "mdi:pan-down"
       },
+      "test_siren": {
+        "default": "mdi:volume-high"
+      },
       "save_view": {
         "default": "mdi:content-save-outline"
       }
