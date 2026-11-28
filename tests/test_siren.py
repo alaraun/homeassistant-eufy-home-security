@@ -36,6 +36,7 @@ from eufy_home_security import (
     CommunicationError,
     DeviceAlarm,
     DeviceAlarmChanged,
+    DeviceBusyError,
     DeviceTimeoutError,
     EufySecurity,
     EufySecurityError,
@@ -1112,6 +1113,8 @@ async def test_a_homebase_siren_failure_raises_a_translated_error(
 @pytest.mark.parametrize(
     ("error", "on_demand", "key"),
     [
+        (DeviceBusyError("alarm is active"), False, "siren_busy"),
+        (DeviceBusyError("activation superseded"), True, "siren_busy"),
         (CommandNotAppliedError(_SET_DEVS_TONE_FILE), False, "siren_not_confirmed"),
         (CommandRejectedError(_SET_DEVS_TONE_FILE, 6, "refused"), False, "siren_rejected"),
         # -104: the station does not accept the account the command was sent under.

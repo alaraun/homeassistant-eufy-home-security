@@ -41,7 +41,7 @@ tracker](https://github.com/alaraun/python-eufy-home-security/issues).
 | Device | In Home Assistant |
 |---|---|
 | HomeBase | alarm panel for the security mode, siren where supported, storage, event history |
-| T8970 wireless siren | siren with a 30-second automatic cutoff, Test siren button, volume setting; tested through Home Assistant on HomeBase 2, other compatible HomeBases unverified |
+| T8970 wireless siren | managed siren with a 30-second activation limit, Test siren button, volume setting; hardware tested on HomeBase 2 |
 | Cameras: battery and wired, on a HomeBase or standalone, indoor pan & tilt, floodlight and wall light cameras | camera with stills, live video where the model supports it, detections, pan/tilt and presets, the lamp as a light, settings |
 | Video doorbells | as a camera, plus a ring event |
 | Motion and entry sensors | motion or door binary sensor, battery or tamper where reported |
@@ -49,6 +49,13 @@ tracker](https://github.com/alaraun/python-eufy-home-security/issues).
 | Smart locks, video smart locks included, where the library reads their state (not yet: Wi-Fi locks the library reaches through no station) | lock showing locked, unlocked or jammed, with lock and unlock where the library sends the lock's command (declared from the eufy app, not tested on hardware) |
 | Garage door cameras (T8452, T8453) | a garage door per door, open and close where a motor is connected |
 | Keypads and other eufy devices | added as devices, with the settings the library knows |
+
+The T8970 siren entity shows the library-managed alarm operation, not
+independently confirmed physical ringing. The 30-second limit bounds repeated
+activation, not guaranteed physical silence. The Test siren button sends one
+native sound test without starting the managed operation. HomeBase 3, HomeBase
+Mini and HomeBase Professional S1 are also eligible, but the siren command
+recipe on those stations remains unverified on hardware or by app-handler evidence.
 
 Only some models are tested on hardware; the others follow the eufy app's own model
 data. Model by model:

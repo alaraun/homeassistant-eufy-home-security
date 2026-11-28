@@ -538,6 +538,7 @@ def siren_failed(
 
     - :func:`is_session_replaced_failure`: ``session_replaced_see_repairs``.
     - ``CameraWakeError``: the station could not wake the camera.
+    - ``DeviceBusyError``: the siren is busy or its operation was superseded.
     - ``CommandNotAppliedError``: acknowledged, never confirmed; the siren may or may
       not have changed.
     - ``AccountRejectedError`` (-104): the station does not accept this account.
