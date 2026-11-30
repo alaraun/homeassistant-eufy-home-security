@@ -315,3 +315,10 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
   too (or none within 10 s) the view goes on over HLS, and the first session stays open until HLS answers (HA's
   stream then holds the camera, or HLS failed), so the camera is not closed and woken again in between. Once per
   view; the countdown runs on and no message is shown.
+- When the WebRTC player reports nothing within 12 s of its start, the view goes on over HLS the same way, the
+  WebRTC session kept until HLS's first answer. This happens when the browser has no direct path to Home Assistant's
+  WebRTC server and no TURN relay (Home Assistant reached through a tunnel or a proxy, such as a Cloudflare Tunnel):
+  the session is set up, but no video arrives. Whichever shows video first plays and the other one is closed. On a
+  hidden page (a continuous view) HLS waits until the page is shown. A WebRTC player that reports neither video nor
+  sound (it could not connect, or the browser has no WebRTC) gets HLS at once, without a second WebRTC session. The
+  view still ends when no picture arrives within 60 s.
