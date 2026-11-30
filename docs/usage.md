@@ -251,9 +251,9 @@ and are not woken by this option.
   or is ready for playback.
 - Activity initiated by linked cameras may also be reported.
   The originating camera cannot be identified.
-- Both entities display the event type **Activity** (`counted` in YAML automations). Several activities
-  observed together produce one event with a `count` attribute
-  containing their number.
+- Both entities display the event type **Activity** (`counted` in YAML
+  automations). Several activities observed together produce one event
+  with a `count` attribute containing their number.
 - `observed_at` is the UTC observation time, not the original time
   of the individual detection or recording.
 
