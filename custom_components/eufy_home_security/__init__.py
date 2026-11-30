@@ -7,7 +7,7 @@ import contextlib
 import logging
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType
-from typing import Any, Final, NamedTuple
+from typing import Any, Final, NamedTuple, TypedDict
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_EMAIL, EVENT_HOMEASSISTANT_STOP, Platform
@@ -18,7 +18,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_entity_registry_updated_event
-from homeassistant.helpers.typing import UNDEFINED, ConfigType, UndefinedType
+from homeassistant.helpers.typing import ConfigType
 
 from eufy_home_security import (
     AuthenticationError,
@@ -124,6 +124,18 @@ PLATFORMS: list[Platform] = [
 ]
 
 
+class _SwVersion(TypedDict, total=False):
+    """``sw_version`` for ``DeviceRegistry.async_get_or_create``; absent keeps the row's."""
+
+    sw_version: str | None
+
+
+class _DisabledBy(TypedDict, total=False):
+    """``disabled_by`` for ``EntityRegistry.async_get_or_create``; absent applies the default."""
+
+    disabled_by: er.RegistryEntryDisabler | None
+
+
 def _log_station_not_up(serial: str, error: BaseException) -> None:
     """One WARNING for a station that did not come up, by redacted serial only."""
     _LOGGER.warning(
@@ -158,9 +170,9 @@ def _async_register_devices(
     """
     device_registry = dr.async_get(hass)
 
-    def first_version(serial: str, cloud: str | None) -> str | None | UndefinedType:
+    def first_version(serial: str, cloud: str | None) -> _SwVersion:
         known = device_registry.async_get_device_by_identifier((DOMAIN, serial), entry.entry_id)
-        return cloud if known is None else UNDEFINED
+        return {"sw_version": cloud} if known is None else {}
 
     for station in stations:
         parent = device_registry.async_get_or_create(
@@ -171,7 +183,7 @@ def _async_register_devices(
             model=station.device.model_name,
             model_id=station.device.model_id,
             serial_number=station.serial,
-            sw_version=first_version(station.serial, station.device.main_sw_version),
+            **first_version(station.serial, station.device.main_sw_version),
         )
         for sub in station.sub_devices:
             if not sub.device_sn:
@@ -186,7 +198,7 @@ def _async_register_devices(
                 model=sub.model_name,
                 model_id=sub.model_id,
                 serial_number=sub.device_sn,
-                sw_version=first_version(sub.device_sn, sub.main_sw_version),
+                **first_version(sub.device_sn, sub.main_sw_version),
                 via_device_id=parent.id,
             )
 
@@ -808,12 +820,12 @@ def _async_move_lamp_switch_rows(
             old = registry.async_get(switch_id) if switch_id is not None else None
             if old is None or old.config_entry_id != entry.entry_id:
                 continue
-            # None is explicit: UNDEFINED would apply the entry's disable-new preference.
-            disabled_by: er.RegistryEntryDisabler | UndefinedType | None = UNDEFINED
+            # None is explicit: leaving disabled_by out applies the entry's disable-new preference.
+            disabled: _DisabledBy = {}
             if old.disabled_by is None or old.disabled_by is er.RegistryEntryDisabler.USER:
-                disabled_by = old.disabled_by
+                disabled["disabled_by"] = old.disabled_by
             elif not spec.enabled_by_default:
-                disabled_by = er.RegistryEntryDisabler.INTEGRATION
+                disabled["disabled_by"] = er.RegistryEntryDisabler.INTEGRATION
             new = registry.async_get_or_create(
                 Platform.LIGHT,
                 DOMAIN,
@@ -823,7 +835,7 @@ def _async_move_lamp_switch_rows(
                 object_id_base=light.name,
                 original_name=light.name,
                 suggested_object_id=split_entity_id(old.entity_id)[1],
-                disabled_by=disabled_by,
+                **disabled,
                 hidden_by=(
                     er.RegistryEntryHider.USER
                     if old.hidden_by is er.RegistryEntryHider.USER

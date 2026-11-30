@@ -325,6 +325,40 @@ async def test_a_reload_with_the_station_down_keeps_the_reported_firmware(
     assert not coordinator._listeners
 
 
+async def test_a_new_device_row_starts_at_the_cloud_lists_firmware(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row created by a first setup whose station read fails carries the cloud list's
+    firmware, for the station and its camera: no station report has replaced it yet."""
+    cloud = {SYNTHETIC.station_sn: "3.8.6.0", SYNTHETIC.camera_sn: "1.2.3.4"}
+    for device in fake_cloud.devices:
+        if device["device_sn"] in cloud:
+            device["main_sw_version"] = cloud[device["device_sn"]]
+    reads = 0
+    during_failed_read: list[dict[str, str | None]] = []
+
+    async def first_read_fails(self: Station) -> StationState:
+        nonlocal reads
+        reads += 1
+        (loading,) = hass.config_entries.async_entries(DOMAIN)
+        during_failed_read.append({sn: _sw_version(hass, loading, sn) for sn in cloud})
+        raise CommunicationError("synthetic")
+
+    monkeypatch.setattr(Station, "async_update", first_read_fails)
+    seed_warm_cache()
+    entry = add_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert reads == 1
+    assert during_failed_read == [cloud]
+    assert {sn: _sw_version(hass, entry, sn) for sn in cloud} == cloud
+
+
 async def test_a_station_with_no_sub_devices_registers_only_itself(
     hass: HomeAssistant,
     fake_cloud: FakeCloud,
