@@ -291,6 +291,17 @@ def test_the_card_words_a_pin_protected_play_with_the_remedy() -> None:
     assert "Media Content Encryption" in text.group(1)
 
 
+def test_the_card_words_a_codec_change_play_with_the_eufy_app_as_the_remedy() -> None:
+    """A play cut at a video-codec change points at the eufy app: Save stops at the same
+    point (the fetch answers ``codec_change`` too)."""
+    text = re.search(
+        rf"{station_recordings.ERR_CODEC_CHANGE}: '((?:[^'\\]|\\.)*)'", _block("PLAY_ERRORS")
+    )
+    assert text, "PLAY_ERRORS words codec_change"
+    assert "eufy app" in text.group(1)
+    assert "save" not in text.group(1).lower()
+
+
 def test_the_card_words_a_pin_protected_save_in_a_one_line_toast() -> None:
     """Save's toast is one line: a short text for ``pin_protected``, the remedy goes under
     the row."""
