@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.11.27-1';
+const CARD_VERSION = '2026.11.30-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -161,7 +161,7 @@ const STATION_PLAY_WS = 'eufy_home_security/recordings/play';
 // Texts by the integration's error code where the card words it its own way; any other code shows its message
 const PLAY_ERRORS = {
   busy: 'All sessions to the HomeBase are in use',
-  codec_change: 'The recording changes its video format here; Save it to watch the rest',
+  codec_change: 'The recording changes its video format here; play the rest in the eufy app',
   pin_protected: 'Protected by the eufy app\'s Local Advanced Encryption: play it in the eufy app, and turn it off there (Settings > Security > Media Content Encryption) for new recordings to play here',
 };
 // Save refused for the eufy app's Local Advanced Encryption: this toast (one line), and the remedy
