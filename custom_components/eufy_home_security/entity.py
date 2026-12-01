@@ -54,6 +54,18 @@ type ReportedCheck = Callable[[StationState], bool]
 """Whether a state reports the field an entity shows."""
 
 
+def device_field_reported(
+    device_sn: str, read: Callable[[SubDeviceState], object]
+) -> Callable[[StationState], bool]:
+    """Whether a state's block for ``device_sn`` carries the requested field."""
+
+    def reported(data: StationState) -> bool:
+        device = device_block(data, device_sn)
+        return device is not None and read(device) is not None
+
+    return reported
+
+
 @callback
 def async_add_when_reported(
     entry: EufyConfigEntry,

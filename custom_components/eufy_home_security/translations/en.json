@@ -87,6 +87,18 @@
               "mode_holds_detections_repair": "On by default. A repair names the cameras whose Notification action is off in the armed security mode in force, so the station sends none of their detections. Off removes these repairs and raises none; the cameras, the modes and their notifications are unchanged, and each camera's Detections in current mode sensor still shows it."
             }
           },
+          "camera_activity": {
+            "name": "Camera activity polling",
+            "description": "Motion Activity and Recording Activity events use locally reported activity counters rather than detection notifications. These counters are normally checked every 45 seconds. Faster polling makes automations more responsive but increases network traffic, station workload and CPU usage.",
+            "data": {
+              "fast_activity_poll": "Enable fast camera activity polling",
+              "fast_activity_poll_interval": "Activity polling interval (seconds)"
+            },
+            "data_description": {
+              "fast_activity_poll": "Off by default. Increases the refresh frequency of HomeBases and continuously connected standalone cameras. Devices that connect on demand are unaffected.",
+              "fast_activity_poll_interval": "1–44 seconds, 10 by default. Each check reads the status of the station and its paired devices. Shorter intervals consume more resources."
+            }
+          },
           "camera_images": {
             "name": "Camera images",
             "description": "What a camera shows for a detection.",
@@ -266,11 +278,11 @@
     },
     "mode_holds_detections": {
       "title": "{station}: no detections from some cameras in {mode} mode",
-      "description": "In {mode} mode the station sends no detections for {devices}: their Notification action is off in this mode, so Home Assistant gets no motion or person events from them until a mode that sends them is in force ({sending_modes}). To receive them in {mode}, open the eufy app → Security mode → {mode} → each camera, and turn on Notification (this also notifies your phone). Ignore this if you keep {mode} silent on purpose. To stop these repairs for every mode, switch off the option Repair when a security mode holds detections back (the integration → Configure)."
+      "description": "In {mode} mode the station sends no detections for {devices}: their Notification action is off in this mode, so Home Assistant gets no motion or person events from them until a mode that sends them is in force ({sending_modes}). To receive them in {mode}, open the eufy app → Security mode → {mode} → each camera, and turn on Notification (this also notifies your phone). Ignore this if you keep {mode} silent on purpose. To stop these repairs for every mode, switch off the option Repair when a security mode holds detections back (the integration → Configure). A camera with a Recording Activity event can still report recording activity when Home Assistant next checks the station."
     },
     "mode_holds_detections_nowhere": {
       "title": "{station}: no detections from some cameras in {mode} mode",
-      "description": "In {mode} mode the station sends no detections for {devices}: their Notification action is off in this mode, so Home Assistant gets no motion or person events from them in any armed mode the station reports. To receive them in {mode}, open the eufy app → Security mode → {mode} → each camera, and turn on Notification (this also notifies your phone). Ignore this if you keep {mode} silent on purpose. To stop these repairs for every mode, switch off the option Repair when a security mode holds detections back (the integration → Configure)."
+      "description": "In {mode} mode the station sends no detections for {devices}: their Notification action is off in this mode, so Home Assistant gets no motion or person events from them in any armed mode the station reports. To receive them in {mode}, open the eufy app → Security mode → {mode} → each camera, and turn on Notification (this also notifies your phone). Ignore this if you keep {mode} silent on purpose. To stop these repairs for every mode, switch off the option Repair when a security mode holds detections back (the integration → Configure). A camera with a Recording Activity event can still report recording activity when Home Assistant next checks the station."
     },
     "cipher_unavailable": {
       "title": "eufy has no key for {station}",
@@ -848,6 +860,26 @@
           "event_type": {
             "state": {
               "ring": "Ring"
+            }
+          }
+        }
+      },
+      "detected_events_counted": {
+        "name": "Motion Activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "counted": "Activity"
+            }
+          }
+        }
+      },
+      "recorded_events_counted": {
+        "name": "Recording Activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "counted": "Activity"
             }
           }
         }

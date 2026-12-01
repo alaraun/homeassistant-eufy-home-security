@@ -16,9 +16,10 @@ import base64
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Final, Never
 
 import pytest
 from conftest import (
@@ -38,15 +39,20 @@ from eufy_home_security import (
     AlarmChanged,
     AlarmStopSource,
     ArmingSource,
+    DetectedEventsCounted,
     DetectionType,
     EufySecurity,
     FrameCipher,
     PushMessageType,
+    RecordedEventsCounted,
     SecurityEvent,
+    Station,
     entity_unique_id,
 )
 from eufy_home_security.devices import DeviceKind
+from eufy_home_security.models import PARAM_DETECTED_EVENTS, PARAM_RECORDED_EVENTS
 from eufy_home_security.p2p import FrameType
+from eufy_home_security.p2p.session import StationSession
 from eufy_home_security.push.decode import decode_push
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
@@ -68,6 +74,8 @@ from custom_components.eufy_home_security.const import (
     EVENT_EUFY_HOME_SECURITY,
     PERSON_DETECTED_KEY,
 )
+from custom_components.eufy_home_security.coordinator import StationCoordinator
+from custom_components.eufy_home_security.events import EventRouter
 
 # The fake's trigger_time, 1_700_000_000_000 ms, as the detection's own time.
 _FAKE_TRIGGERED_AT: Final = "2023-11-14T22:13:20.000+00:00"
@@ -1400,4 +1408,386 @@ async def test_dedupe_a_cloud_detection_then_its_p2p_copy_alerts_once(
     assert person_states == [STATE_ON]
     assert fallback == []
 
+    await _unload(hass, entry)
+
+
+def _activity_entity_id(hass: HomeAssistant, key: str) -> str:
+    return entity_id_for(hass, EVENT_DOMAIN, SYNTHETIC.camera_sn, key)
+
+
+async def test_activity_events_register_beside_original_detection(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """All three event entities exist on the same synthetic camera."""
+    fake_station.params[0].update(
+        {
+            PARAM_DETECTED_EVENTS: "0",
+            PARAM_RECORDED_EVENTS: "0",
+        }
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    assert _activity_entity_id(hass, "detected_events_counted").endswith("_motion_activity")
+    assert _activity_entity_id(hass, "recorded_events_counted").endswith("_recording_activity")
+    for key in ("detection", "detected_events_counted", "recorded_events_counted"):
+        entity_id = _activity_entity_id(hass, key)
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNKNOWN
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_aggregate_counter_motion_does_not_fire_the_original_detection(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """One +3 observation is one motion event with count=3, not 3 fabricated times."""
+    fake_station.params[0].update(
+        {
+            PARAM_DETECTED_EVENTS: "0",
+            PARAM_RECORDED_EVENTS: "0",
+        }
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    motion_id = _activity_entity_id(hass, "detected_events_counted")
+    detection_id = _activity_entity_id(hass, "detection")
+    recorded_id = _activity_entity_id(hass, "recorded_events_counted")
+    motion_states = record_states(hass, motion_id)
+    recorded_states = record_states(hass, recorded_id)
+    detection_states = record_states(hass, detection_id)
+    before_detection = hass.states.get(detection_id)
+    assert before_detection is not None
+    observed_at = datetime.now(UTC)
+    entry.runtime_data.router.handle(
+        DetectedEventsCounted(
+            station_sn=SYNTHETIC.station_sn,
+            device_sn=SYNTHETIC.camera_sn,
+            count=3,
+            observed_at=observed_at,
+        )
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(motion_id)
+    assert state is not None
+    assert state.state != STATE_UNKNOWN
+    assert state.attributes["event_type"] == "counted"
+    assert "source" not in state.attributes
+    assert state.attributes["count"] == 3
+    assert state.attributes["observed_at"] == observed_at.isoformat()
+    assert motion_states == [state.state]
+    assert recorded_states == []
+    assert detection_states == []
+    original = hass.states.get(detection_id)
+    assert original is not None
+    assert original.state == before_detection.state
+    assert original.attributes == before_detection.attributes
+    recorded = hass.states.get(recorded_id)
+    assert recorded is not None
+    assert recorded.state == STATE_UNKNOWN
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_detection_push_does_not_fire_counted_events(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A detection push must not become a counted-events observation."""
+    fake_station.params[0].update(
+        {
+            PARAM_DETECTED_EVENTS: "0",
+            PARAM_RECORDED_EVENTS: "0",
+        }
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    entry.runtime_data.router.handle(detection_event(DetectionType.MOTION, t_ms=now_ms()))
+    await hass.async_block_till_done()
+
+    for key in ("detected_events_counted", "recorded_events_counted"):
+        state = hass.states.get(_activity_entity_id(hass, key))
+        assert state is not None
+        assert state.state == STATE_UNKNOWN
+
+    detection = hass.states.get(_activity_entity_id(hass, "detection"))
+    assert detection is not None
+    assert detection.attributes["event_type"] == "motion"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_recording_counter_event_is_aggregate_and_does_not_query_history(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """One +3 recording-counter observation is one event, not three video IDs."""
+    fake_station.params[0].update(
+        {
+            PARAM_DETECTED_EVENTS: "0",
+            PARAM_RECORDED_EVENTS: "0",
+        }
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    observed_at = datetime.now(UTC)
+    entry.runtime_data.router.handle(
+        RecordedEventsCounted(
+            station_sn=SYNTHETIC.station_sn,
+            device_sn=SYNTHETIC.camera_sn,
+            count=3,
+            observed_at=observed_at,
+        )
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(_activity_entity_id(hass, "recorded_events_counted"))
+    assert state is not None
+    assert state.state != STATE_UNKNOWN
+    assert state.attributes["event_type"] == "counted"
+    assert "source" not in state.attributes
+    assert state.attributes["count"] == 3
+    assert state.attributes["observed_at"] == observed_at.isoformat()
+    assert "record_id" not in state.attributes
+    assert "record_ref" not in state.attributes
+    assert "started_at" not in state.attributes
+    assert "ended_at" not in state.attributes
+    motion = hass.states.get(_activity_entity_id(hass, "detected_events_counted"))
+    assert motion is not None
+    assert motion.state == STATE_UNKNOWN
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_activity_wrong_station_or_unpaired_camera_is_ignored(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The event router only routes pairs of station and registered camera."""
+    fake_station.params[0].update(
+        {
+            PARAM_DETECTED_EVENTS: "0",
+            PARAM_RECORDED_EVENTS: "0",
+        }
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    for station_sn, device_sn in (
+        (_UNKNOWN_STATION_SN, SYNTHETIC.camera_sn),
+        (SYNTHETIC.station_sn, SENSOR_SN),
+    ):
+        entry.runtime_data.router.handle(
+            DetectedEventsCounted(
+                station_sn=station_sn,
+                device_sn=device_sn,
+                count=5,
+                observed_at=datetime.now(UTC),
+            )
+        )
+    await hass.async_block_till_done()
+    motion = hass.states.get(_activity_entity_id(hass, "detected_events_counted"))
+    assert motion is not None
+    assert motion.state == STATE_UNKNOWN
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_parameter_counters_reach_native_ha_events_without_detection_push(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """Real fake-P2P parameter dumps propagate through library, router and HA.
+
+    This deliberately sends no detection push: activity counters can be useful when
+    a HomeBase security mode suppresses notification delivery.
+    """
+    fake_station.params[0][PARAM_DETECTED_EVENTS] = "100"
+    fake_station.params[0][PARAM_RECORDED_EVENTS] = "50"
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[SYNTHETIC.station_sn].station
+    await station.async_update()  # establish both baselines, never fire on startup
+    await hass.async_block_till_done()
+    detected_id = _activity_entity_id(hass, "detected_events_counted")
+    recorded_id = _activity_entity_id(hass, "recorded_events_counted")
+    detection_id = _activity_entity_id(hass, "detection")
+    baseline_detection = hass.states.get(detection_id)
+    assert baseline_detection is not None
+    initial_detected = hass.states.get(detected_id)
+    initial_recorded = hass.states.get(recorded_id)
+    assert initial_detected is not None and initial_detected.state == STATE_UNKNOWN
+    assert initial_recorded is not None and initial_recorded.state == STATE_UNKNOWN
+
+    fake_station.params[0][PARAM_DETECTED_EVENTS] = "103"
+    await station.async_update()
+    await hass.async_block_till_done()
+    detected = hass.states.get(detected_id)
+    assert detected is not None
+    assert detected.attributes["event_type"] == "counted"
+    assert detected.attributes["count"] == 3
+    assert "source" not in detected.attributes
+    recorded = hass.states.get(recorded_id)
+    assert recorded is not None
+    assert recorded.state == STATE_UNKNOWN
+    unchanged_detection = hass.states.get(detection_id)
+    assert unchanged_detection is not None
+    assert unchanged_detection.state == baseline_detection.state
+    assert unchanged_detection.attributes == baseline_detection.attributes
+
+    fake_station.params[0][PARAM_RECORDED_EVENTS] = "52"
+    await station.async_update()
+    await hass.async_block_till_done()
+    recorded = hass.states.get(recorded_id)
+    assert recorded is not None
+    assert recorded.attributes["event_type"] == "counted"
+    assert "source" not in recorded.attributes
+    assert recorded.attributes["count"] == 2
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("first_param", "first_sensor", "second_param", "second_sensor"),
+    [
+        (PARAM_DETECTED_EVENTS, "detected_events", PARAM_RECORDED_EVENTS, "recorded_events"),
+        (PARAM_RECORDED_EVENTS, "recorded_events", PARAM_DETECTED_EVENTS, "detected_events"),
+    ],
+)
+async def test_activity_entities_appear_only_when_their_counter_is_reported(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    first_param: int,
+    first_sensor: str,
+    second_param: int,
+    second_sensor: str,
+) -> None:
+    """Each reported counter independently creates its sensor and event."""
+    fake_station.params[0].pop(first_param, None)
+    fake_station.params[0].pop(second_param, None)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[SYNTHETIC.station_sn].station
+    registry = er.async_get(hass)
+
+    def registered(domain: str, key: str) -> str | None:
+        return registry.async_get_entity_id(
+            domain, DOMAIN, entity_unique_id(SYNTHETIC.camera_sn, key)
+        )
+
+    def assert_reported(key: str, reported: bool) -> None:
+        assert (registered("sensor", key) is not None) == reported
+        assert (registered(EVENT_DOMAIN, key + "_counted") is not None) == reported
+
+    assert_reported(first_sensor, False)
+    assert_reported(second_sensor, False)
+    assert registered(EVENT_DOMAIN, DETECTION_EVENT_KEY) is not None
+
+    fake_station.params[0][first_param] = "0"
+    await station.async_update()
+    await hass.async_block_till_done()
+
+    assert_reported(first_sensor, True)
+    assert_reported(second_sensor, False)
+    first_id = registered(EVENT_DOMAIN, first_sensor + "_counted")
+    assert first_id is not None
+    initial = hass.states.get(first_id)
+    assert initial is not None and initial.state == STATE_UNKNOWN
+
+    fake_station.params[0][second_param] = "0"
+    await station.async_update()
+    await hass.async_block_till_done()
+
+    assert_reported(first_sensor, True)
+    assert_reported(second_sensor, True)
+    second_id = registered(EVENT_DOMAIN, second_sensor + "_counted")
+    assert second_id is not None
+    initial = hass.states.get(second_id)
+    assert initial is not None and initial.state == STATE_UNKNOWN
+
+    fake_station.params[0][first_param] = "1"
+    await station.async_update()
+    await hass.async_block_till_done()
+
+    assert registered(EVENT_DOMAIN, first_sensor + "_counted") == first_id
+    state = hass.states.get(first_id)
+    assert state is not None
+    assert state.attributes["count"] == 1
+    state = hass.states.get(second_id)
+    assert state is not None and state.state == STATE_UNKNOWN
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("activity_type", "key"),
+    [
+        (DetectedEventsCounted, "detected_events_counted"),
+        (RecordedEventsCounted, "recorded_events_counted"),
+    ],
+)
+async def test_activity_requires_consuming_and_the_owning_station(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    activity_type: type[DetectedEventsCounted | RecordedEventsCounted],
+    key: str,
+) -> None:
+    """A listening camera cannot receive another station's observation."""
+    fake_station.params[0].update(
+        {
+            PARAM_DETECTED_EVENTS: "0",
+            PARAM_RECORDED_EVENTS: "0",
+        }
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[SYNTHETIC.station_sn].station
+
+    async def no_credentials(*, refresh: bool, cipher_id: int | None = None) -> Never:
+        raise AssertionError("Routing must not open a session")
+
+    # A real second station and coordinator, deliberately not started.
+    # This station exists in the router but does not own the camera.
+    other = Station(
+        replace(station.device, device_sn=_UNKNOWN_STATION_SN),
+        StationSession(_UNKNOWN_STATION_SN, no_credentials),
+    )
+    router = EventRouter(
+        hass,
+        entry,
+        {
+            **entry.runtime_data.coordinators,
+            other.serial: StationCoordinator(hass, entry, other),
+        },
+    )
+    entity_id = _activity_entity_id(hass, key)
+    states = record_states(hass, entity_id)
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+
+    def observation(station_sn: str) -> DetectedEventsCounted | RecordedEventsCounted:
+        return activity_type(
+            station_sn=station_sn,
+            device_sn=SYNTHETIC.camera_sn,
+            count=1,
+            observed_at=datetime.now(UTC),
+        )
+
+    router.async_start_consuming()
+    router.handle(observation(other.serial))
+    await hass.async_block_till_done()
+    assert states == []
+
+    router.async_stop_consuming()
+    router.handle(observation(station.serial))
+    await hass.async_block_till_done()
+    assert states == []
+    assert fallback == []
+
+    # Positive control: the same subscribed entity accepts its owner's event.
+    router.async_start_consuming()
+    router.handle(observation(station.serial))
+    await hass.async_block_till_done()
+    assert len(states) == 1
+    assert fallback == []
     await _unload(hass, entry)

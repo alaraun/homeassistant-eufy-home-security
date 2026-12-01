@@ -47,7 +47,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import async_fire_time_changed
 
-from custom_components.eufy_home_security.const import CONNECTION_LOSS_GRACE_SECONDS
+from custom_components.eufy_home_security.const import (
+    CONF_FAST_ACTIVITY_POLL,
+    CONF_FAST_ACTIVITY_POLL_INTERVAL,
+    CONNECTION_LOSS_GRACE_SECONDS,
+)
+from custom_components.eufy_home_security.coordinator import activity_poll_interval
 
 # The loggers whose lines a user's log would carry: the integration's and the library's.
 _OUR_LOGGERS = ("custom_components.eufy_home_security", "eufy_home_security")
@@ -669,6 +674,78 @@ async def test_a_session_back_within_the_grace_never_shows_unavailable(
         if record.name.startswith("custom_components.eufy_home_security")
         and record.levelno >= logging.ERROR
     ] == []
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("enabled", "seconds", "on_demand", "expected"),
+    [
+        (False, None, False, 45),
+        (True, None, False, 10),
+        (True, 1, False, 1),
+        (True, 5, False, 5),
+        (True, 15, False, 15),
+        (True, 44, False, 44),
+        (True, 5, True, 45),
+        (True, 0, False, 45),
+        (True, 45, False, 45),
+        (True, "5", False, 45),
+    ],
+)
+def test_activity_poll_interval(
+    enabled: bool,
+    seconds: object | None,
+    on_demand: bool,
+    expected: int,
+) -> None:
+    options: dict[str, object] = {CONF_FAST_ACTIVITY_POLL: enabled}
+    if seconds is not None:
+        options[CONF_FAST_ACTIVITY_POLL_INTERVAL] = seconds
+
+    assert activity_poll_interval(options, on_demand=on_demand) == expected
+
+
+async def test_fast_interval_drives_one_station_coordinator_timer(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One scheduled read after ten seconds, none before it."""
+    entry = await set_up_warm(
+        hass,
+        seed_warm_cache,
+        options={
+            CONF_FAST_ACTIVITY_POLL: True,
+            CONF_FAST_ACTIVITY_POLL_INTERVAL: 10,
+        },
+    )
+    coordinator = entry.runtime_data.coordinators[SYNTHETIC.station_sn]
+    assert not coordinator.station.connects_on_demand
+    assert coordinator.update_interval == timedelta(seconds=10)
+
+    station = coordinator.station
+    actual_update = station.async_update
+    polls = 0
+
+    async def counted_update() -> StationState:
+        nonlocal polls
+        polls += 1
+        return await actual_update()
+
+    monkeypatch.setattr(station, "async_update", counted_update)
+    anchor = dt_util.utcnow()
+
+    await advance_to_poll(hass, 6, anchor=anchor)
+    assert polls == 0, "fast station poll ran before its interval"
+
+    await advance_to_poll(hass, 13, anchor=anchor)
+    await wait_until(lambda: polls >= 1)
+    await hass.async_block_till_done()
+    assert polls == 1, "one due timer should perform one station refresh"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
