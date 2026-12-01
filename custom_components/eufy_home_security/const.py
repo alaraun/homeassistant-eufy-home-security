@@ -115,6 +115,10 @@ CONF_COUNTRY: Final = "country"
 # region: a home shared from an account in another country is listed only under that
 # country. A change reloads the entry and asks every login scope once.
 CONF_EXTRA_COUNTRIES: Final = "extra_countries"
+# Off by default, experimental: builds the stations the eufy app reaches only over WebRTC
+# (the library's ``rtc``; guard mode, settings and events, no media). Off leaves them
+# skipped with a repair. A change reloads the entry.
+CONF_WEBRTC_STATIONS: Final = "webrtc_stations"
 # The wait before a failed first push start is tried again, doubling up to the cap.
 # The library restarts a listener that has listened once by itself.
 PUSH_START_RETRY_MIN_SECONDS: Final = 60.0
@@ -145,6 +149,7 @@ OPTIONS_SECTION_LIVE_VIEW: Final = "live_view"
 OPTIONS_SECTION_HISTORY: Final = "history"
 OPTIONS_SECTION_EUFY_ACCOUNT: Final = "eufy_account"
 OPTIONS_SECTION_MORE_COUNTRIES: Final = "more_countries"
+OPTIONS_SECTION_EXPERIMENTAL: Final = "experimental"
 
 # Diagnostic entity keys, each the translation key and the key of its unique id.
 BATTERY_KEY: Final = "battery"
@@ -451,8 +456,14 @@ ISSUE_NO_DEVICES: Final = "no_devices"
 ISSUE_PENDING_INVITES: Final = "pending_invites"
 # eufy lists a station whose P2P id local connections do not accept; it is left out.
 ISSUE_STATION_P2P_ID_UNSUPPORTED: Final = "station_p2p_id_unsupported"
-# eufy lists a station the eufy app reaches only over WebRTC; it and its devices are left out.
+# eufy lists a station the eufy app reaches only over WebRTC whose device-list entry lacks
+# what the WebRTC link needs; it and its devices are left out.
 ISSUE_STATION_WEBRTC_ONLY: Final = "station_webrtc_only"
+# Such a station the experimental WebRTC option would serve; left out while it is off.
+ISSUE_STATION_WEBRTC_OPTION: Final = "station_webrtc_option"
+# Such a station still left out with the option on: the library could not load its
+# WebRTC part.
+ISSUE_STATION_WEBRTC_UNAVAILABLE: Final = "station_webrtc_unavailable"
 # eufy lists a device whose serial is not letters and digits; it is left out.
 ISSUE_DEVICE_SERIAL_UNSUPPORTED: Final = "device_serial_unsupported"
 # Controls of a setting's versions the eufy app does not use are on; fixable by a reset

@@ -12,8 +12,10 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import re
 from collections.abc import Callable
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Final
 
 import pytest
@@ -45,6 +47,7 @@ from eufy_home_security import (
     SkippedDevice,
     redact_serial,
 )
+from eufy_home_security import client as client_module
 from eufy_home_security.testing import (
     SYNTHETIC,
     FakeCloud,
@@ -71,6 +74,7 @@ from pytest_homeassistant.common import (
 from custom_components.eufy_home_security import detections, errors, runtime
 from custom_components.eufy_home_security.const import (
     CONF_SCAN_REGIONS,
+    CONF_WEBRTC_STATIONS,
     DETECTION_EVENT_KEY,
     DOMAIN,
     POLL_INTERVAL_SECONDS,
@@ -1026,6 +1030,17 @@ def _skip_issue(hass: HomeAssistant, entry: MockConfigEntry, key: str) -> ir.Iss
     )
 
 
+def _skip_placeholders(entry: MockConfigEntry, *labels: str) -> dict[str, str]:
+    """A skip issue's placeholders: the account raw for the title, the account and the
+    redacted serials escaped for the markdown description."""
+    account = errors.account_label(entry)
+    return {
+        "account": account,
+        "account_markdown": errors.markdown_literal(account),
+        "devices": ", ".join(errors.markdown_literal(label) for label in labels),
+    }
+
+
 def _list_far_station(cloud: FakeCloud) -> None:
     cloud.devices += [
         station_device(_FAR_STATION_SN, did=_FAR_DID, name="Far"),
@@ -1052,10 +1067,9 @@ async def test_a_station_whose_p2p_id_local_connections_refuse_is_a_repair_and_t
     assert issue.is_persistent is False
     assert issue.severity is ir.IssueSeverity.WARNING
     assert issue.translation_key == "station_p2p_id_unsupported"
-    assert issue.translation_placeholders == {
-        "account": errors.account_label(entry),
-        "devices": redact_serial(_FAR_STATION_SN),
-    }
+    assert issue.translation_placeholders == _skip_placeholders(
+        entry, redact_serial(_FAR_STATION_SN)
+    )
     assert _skip_issue(hass, entry, "device_serial_unsupported") is None
 
     await _unload(hass, entry)
@@ -1094,8 +1108,11 @@ _RTC_INPUTS: Final = {"p2p_license": "SYNTHLICENSE", "signaling_servers": ["192.
 
 
 @pytest.mark.parametrize(
-    ("rtc_inputs", "reason"),
-    [({}, "webrtc_only"), (_RTC_INPUTS, "rtc_unavailable")],
+    ("rtc_inputs", "reason", "key"),
+    [
+        ({}, "webrtc_only", "station_webrtc_only"),
+        (_RTC_INPUTS, "rtc_unavailable", "station_webrtc_option"),
+    ],
     ids=["without-rtc-inputs", "rtc-not-enabled"],
 )
 async def test_a_station_reached_only_over_webrtc_is_a_repair_with_its_cameras(
@@ -1105,10 +1122,12 @@ async def test_a_station_reached_only_over_webrtc_is_a_repair_with_its_cameras(
     seed_warm_cache: Callable[..., None],
     rtc_inputs: dict[str, Any],
     reason: str,
+    key: str,
 ) -> None:
     """A HomeBase Professional or NVR gets one non-fixable issue naming it and its paired
-    devices, whether its entry lacks the WebRTC inputs or the client runs without the
-    WebRTC link; the account's other station loads, no other skip issue."""
+    devices: the one that offers the WebRTC option while the client runs without it, the
+    other when its entry lacks the WebRTC inputs; the account's other station loads, no
+    other skip issue."""
     fake_cloud.devices += [
         {**station_device(_WEBRTC_STATION_SN, name="Pro"), **rtc_inputs},
         camera_device(_WEBRTC_CAMERA_SN, station_sn=_WEBRTC_STATION_SN, name="Behind pro"),
@@ -1118,48 +1137,193 @@ async def test_a_station_reached_only_over_webrtc_is_a_repair_with_its_cameras(
     assert entry.state is ConfigEntryState.LOADED
     assert {s.reason for s in entry.runtime_data.eufy.skipped_devices} == {reason}
     assert set(entry.runtime_data.coordinators) == {SYNTHETIC.station_sn}
-    issue = _skip_issue(hass, entry, "station_webrtc_only")
+    issue = _skip_issue(hass, entry, key)
     assert issue is not None
     assert issue.is_fixable is False
     assert issue.is_persistent is False
     assert issue.severity is ir.IssueSeverity.WARNING
-    assert issue.translation_placeholders == {
-        "account": errors.account_label(entry),
-        "devices": f"{redact_serial(_WEBRTC_STATION_SN)}, {redact_serial(_WEBRTC_CAMERA_SN)}",
-    }
-    assert _skip_issue(hass, entry, "station_p2p_id_unsupported") is None
+    assert issue.translation_key == key
+    assert issue.translation_placeholders == _skip_placeholders(
+        entry, redact_serial(_WEBRTC_STATION_SN), redact_serial(_WEBRTC_CAMERA_SN)
+    )
+    assert [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN and issue_id.endswith(entry.entry_id)
+    ] == [errors.skipped_devices_issue_id(entry.entry_id, key)]
 
     await _unload(hass, entry)
-    assert _skip_issue(hass, entry, "station_webrtc_only") is None
+    assert _skip_issue(hass, entry, key) is None
 
 
-async def test_both_webrtc_skip_reasons_share_one_issue_and_one_alone_keeps_it(
+async def test_with_the_webrtc_option_on_a_station_still_left_out_keeps_its_repair(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    client_rtc: list[bool],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The option on but the library's WebRTC part missing (a broken install): the
+    library still skips the station as ``rtc_unavailable``; its repair is the one that
+    says the option is on, not the one that offers it, and the unload withdraws it."""
+    monkeypatch.setattr(client_module, "_rtc_extra_installed", lambda: False)
+    fake_cloud.devices += [
+        {**station_device(_WEBRTC_STATION_SN, name="Pro"), **_RTC_INPUTS},
+        camera_device(_WEBRTC_CAMERA_SN, station_sn=_WEBRTC_STATION_SN, name="Behind pro"),
+    ]
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True})
+
+    assert client_rtc == [True]
+    assert {s.reason for s in entry.runtime_data.eufy.skipped_devices} == {"rtc_unavailable"}
+    issue = _skip_issue(hass, entry, "station_webrtc_unavailable")
+    assert issue is not None
+    assert issue.is_fixable is False
+    assert issue.translation_key == "station_webrtc_unavailable"
+    assert issue.translation_placeholders == _skip_placeholders(
+        entry, redact_serial(_WEBRTC_STATION_SN), redact_serial(_WEBRTC_CAMERA_SN)
+    )
+    assert [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN and issue_id.endswith(entry.entry_id)
+    ] == [errors.skipped_devices_issue_id(entry.entry_id, "station_webrtc_unavailable")]
+
+    await _unload(hass, entry)
+    assert _skip_issue(hass, entry, "station_webrtc_unavailable") is None
+
+
+async def test_each_webrtc_skip_reason_has_its_own_issue_and_one_never_withdraws_the_other(
     hass: HomeAssistant,
 ) -> None:
-    """``webrtc_only`` and ``rtc_unavailable`` stations are named in one issue, in list
-    order; either reason alone keeps the issue, and neither withdraws it."""
+    """``webrtc_only`` stations are named in one issue and ``rtc_unavailable`` ones in
+    another, each in list order; a list with one reason withdraws only the other's issue,
+    and an empty one withdraws both."""
     entry = MockConfigEntry(domain=DOMAIN, title="t", unique_id="u")
     entry.add_to_hass(hass)
     inputs_missing = SkippedDevice(redact_serial(_WEBRTC_STATION_SN), "webrtc_only")
     link_off = SkippedDevice(redact_serial(_FAR_STATION_SN), "rtc_unavailable")
+    link_off_camera = SkippedDevice(redact_serial(_FAR_CAMERA_SN), "rtc_unavailable")
+    by_key = {"station_webrtc_only": inputs_missing, "station_webrtc_option": link_off}
 
-    errors.sync_skipped_devices_issues(hass, entry, [link_off, inputs_missing])
-    issue = _skip_issue(hass, entry, "station_webrtc_only")
-    assert issue is not None
-    assert issue.translation_placeholders is not None
-    assert issue.translation_placeholders["devices"] == (
-        f"{redact_serial(_FAR_STATION_SN)}, {redact_serial(_WEBRTC_STATION_SN)}"
-    )
-
-    for alone in (inputs_missing, link_off):
-        errors.sync_skipped_devices_issues(hass, entry, [alone])
-        issue = _skip_issue(hass, entry, "station_webrtc_only")
-        assert issue is not None
+    errors.sync_skipped_devices_issues(hass, entry, [link_off, inputs_missing, link_off_camera])
+    for key, labels in (
+        ("station_webrtc_only", inputs_missing.device_sn_redacted),
+        (
+            "station_webrtc_option",
+            f"{link_off.device_sn_redacted}, {link_off_camera.device_sn_redacted}",
+        ),
+    ):
+        issue = _skip_issue(hass, entry, key)
+        assert issue is not None, key
+        assert issue.translation_key == key
         assert issue.translation_placeholders is not None
-        assert issue.translation_placeholders["devices"] == alone.device_sn_redacted
+        assert issue.translation_placeholders["devices"] == labels.replace("*", "\\*")
+
+    for key, alone in by_key.items():
+        errors.sync_skipped_devices_issues(hass, entry, [alone])
+        issue = _skip_issue(hass, entry, key)
+        assert issue is not None, key
+        assert issue.translation_placeholders is not None
+        assert issue.translation_placeholders["devices"] == errors.markdown_literal(
+            alone.device_sn_redacted
+        )
+        (other,) = set(by_key) - {key}
+        assert _skip_issue(hass, entry, other) is None, other
 
     errors.sync_skipped_devices_issues(hass, entry, [])
-    assert _skip_issue(hass, entry, "station_webrtc_only") is None
+    for key in by_key:
+        assert _skip_issue(hass, entry, key) is None, key
+
+
+async def test_with_the_option_on_a_skipped_webrtc_station_gets_the_issue_that_says_so(
+    hass: HomeAssistant,
+) -> None:
+    """``rtc_unavailable`` goes to the issue that says the option is on while the entry's
+    option is on, and to the one that offers the option while it is off (never saved
+    included); each sync withdraws the other, and the reload cleanup removes both."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="t", unique_id="u", options={CONF_WEBRTC_STATIONS: True}
+    )
+    entry.add_to_hass(hass)
+    link_off = SkippedDevice(redact_serial(_FAR_STATION_SN), "rtc_unavailable")
+
+    errors.sync_skipped_devices_issues(hass, entry, [link_off])
+    issue = _skip_issue(hass, entry, "station_webrtc_unavailable")
+    assert issue is not None
+    assert issue.translation_key == "station_webrtc_unavailable"
+    assert _skip_issue(hass, entry, "station_webrtc_option") is None
+
+    for options in ({CONF_WEBRTC_STATIONS: False}, {}):
+        hass.config_entries.async_update_entry(entry, options=options)
+        errors.sync_skipped_devices_issues(hass, entry, [link_off])
+        assert _skip_issue(hass, entry, "station_webrtc_option") is not None, options
+        assert _skip_issue(hass, entry, "station_webrtc_unavailable") is None, options
+
+    hass.config_entries.async_update_entry(entry, options={CONF_WEBRTC_STATIONS: True})
+    errors.sync_skipped_devices_issues(hass, entry, [link_off])
+    assert _skip_issue(hass, entry, "station_webrtc_unavailable") is not None
+    errors.delete_reload_scoped_issues(hass, entry)
+    assert _skip_issue(hass, entry, "station_webrtc_unavailable") is None
+
+
+# Every skip issue key the integration raises.
+_SKIP_ISSUE_KEYS: Final = (
+    "station_p2p_id_unsupported",
+    "device_serial_unsupported",
+    "station_webrtc_only",
+    "station_webrtc_option",
+    "station_webrtc_unavailable",
+)
+
+
+@pytest.mark.parametrize(
+    ("reason", "webrtc_option", "key"),
+    [
+        ("bad_did", False, "station_p2p_id_unsupported"),
+        ("bad_serial", False, "device_serial_unsupported"),
+        ("webrtc_only", False, "station_webrtc_only"),
+        ("rtc_unavailable", False, "station_webrtc_option"),
+        ("rtc_unavailable", True, "station_webrtc_unavailable"),
+    ],
+)
+async def test_every_skip_issue_escapes_its_description_placeholders_and_not_its_title(
+    hass: HomeAssistant, reason: client_module.SkipReason, webrtc_option: bool, key: str
+) -> None:
+    """The description is markdown: the account and the redacted serials (``***``) are
+    escaped there, so ``T9000***0003`` does not turn bold; the title is plain text and
+    gets the account as it is."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Home *main* acc_1",
+        unique_id="u",
+        options={CONF_WEBRTC_STATIONS: webrtc_option},
+    )
+    entry.add_to_hass(hass)
+    skipped = [SkippedDevice("T9000***0003", reason), SkippedDevice("T8160***_1", reason)]
+
+    errors.sync_skipped_devices_issues(hass, entry, skipped)
+
+    issue = _skip_issue(hass, entry, key)
+    assert issue is not None
+    assert issue.translation_placeholders == {
+        "account": "Home *main* acc_1",
+        "account_markdown": "Home \\*main\\* acc\\_1",
+        "devices": "T9000\\*\\*\\*0003, T8160\\*\\*\\*\\_1",
+    }
+
+
+def test_skip_issue_texts_use_the_escaped_placeholders_in_descriptions_only() -> None:
+    """Each skip issue's title names ``{account}`` and nothing else; its description names
+    ``{account_markdown}`` and ``{devices}``, never the raw ``{account}``."""
+    component = Path(errors.__file__).parent
+    for name in ("strings.json", "translations/en.json"):
+        issues = json.loads((component / name).read_text())["issues"]
+        for key in _SKIP_ISSUE_KEYS:
+            title = set(re.findall(r"{(\w+)}", issues[key]["title"]))
+            description = set(re.findall(r"{(\w+)}", issues[key]["description"]))
+            assert title == {"account"}, (name, key, title)
+            assert description == {"account_markdown", "devices"}, (name, key, description)
 
 
 async def test_a_device_list_refresh_without_the_refused_station_withdraws_its_issue(
@@ -1204,10 +1368,9 @@ async def test_a_device_whose_serial_cannot_name_it_is_a_repair_and_a_non_statio
     assert issue is not None
     assert issue.is_fixable is False
     assert issue.translation_key == "device_serial_unsupported"
-    assert issue.translation_placeholders == {
-        "account": errors.account_label(entry),
-        "devices": redact_serial(_ODD_CAMERA_SN),
-    }
+    assert issue.translation_placeholders == _skip_placeholders(
+        entry, redact_serial(_ODD_CAMERA_SN)
+    )
     assert _skip_issue(hass, entry, "station_p2p_id_unsupported") is None
     assert [
         issue_id

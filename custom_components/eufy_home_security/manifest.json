@@ -24,7 +24,8 @@
     "firebase_messaging"
   ],
   "requirements": [
-    "eufy-home-security[mqtt]==0.4.22"
+    "eufy-home-security[mqtt,rtc]==0.4.22",
+    "aioice>=0.15.1,<0.16"
   ],
   "version": "0.4.23"
 }
