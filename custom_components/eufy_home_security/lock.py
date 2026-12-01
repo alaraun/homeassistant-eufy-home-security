@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Coroutine
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final, override
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
@@ -54,7 +55,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
 from eufy_home_security import (
     EufySecurityError,
@@ -63,6 +64,7 @@ from eufy_home_security import (
     LockStateChanged,
     UnsupportedError,
     entity_unique_id,
+    redact_serial,
 )
 
 from . import detections, errors
@@ -71,6 +73,7 @@ from .const import (
     ATTR_RAW_VALUE,
     DOMAIN,
     LOCK_COMMAND_TIMEOUT_SECONDS,
+    LOCK_HELD_WARNING_SECONDS,
     LOCK_KEY,
 )
 from .coordinator import StationCoordinator
@@ -130,7 +133,8 @@ def _async_free_locks(
 ) -> list[_EufyLockBase]:
     """The ``locks`` no live entity of another entry holds the unique id of. Each other one
     is added once that entity is removed or left unavailable by its entry's unload, unless
-    this entry is unloading then.
+    this entry is unloading then; one still waiting after ``LOCK_HELD_WARNING_SECONDS`` is
+    logged as a WARNING.
 
     A lock moves between entries by the library's claims, and the entry that gains it can
     set up before the entry that lost it removes its entity; Home Assistant ignores an
@@ -158,7 +162,19 @@ def _async_free_locks(
             ):
                 async_add_entities([held.pop(entity_id)])
 
+        @callback
+        def _async_still_held(_now: datetime) -> None:
+            for entity_id, lock in held.items():
+                _LOGGER.warning(
+                    "Lock %s is not added: %s of another entry still holds its unique ID "
+                    "after %s s; it is added once that entity is removed",
+                    redact_serial(lock._serial),
+                    entity_id,
+                    LOCK_HELD_WARNING_SECONDS,
+                )
+
         entry.async_on_unload(async_track_state_change_event(hass, list(held), _async_changed))
+        entry.async_on_unload(async_call_later(hass, LOCK_HELD_WARNING_SECONDS, _async_still_held))
     return free
 
 

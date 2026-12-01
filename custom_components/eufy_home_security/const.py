@@ -380,6 +380,9 @@ EXC_SIREN_DURATION_INVALID: Final = "siren_duration_invalid"
 # MQTT 15 s for the broker to take the command, 20 s for the lock's answer, 30 s for its
 # state; over a station 50 s after the send).
 LOCK_COMMAND_TIMEOUT_SECONDS: Final = 75.0
+# Seconds a lock waits for another entry's entity holding its unique id before a WARNING;
+# a hand-over ends with the losing entry's unload, within Home Assistant's 10 s unload wait.
+LOCK_HELD_WARNING_SECONDS: Final = 120
 # Seconds an unload waits for the locks' MQTT account to stop before the client closes; a
 # stop given up on still stops every client (the library tells each to stop before it
 # waits). Inside Home Assistant's 10 s wait for an entry's unload tasks, with the client's
