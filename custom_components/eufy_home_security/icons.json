@@ -104,6 +104,9 @@
           "schedule": "mdi:calendar-clock",
           "disarmed": "mdi:shield-off"
         }
+      },
+      "quick_response": {
+        "default": "mdi:account-voice"
       }
     },
     "number": {
@@ -200,6 +203,9 @@
     },
     "stop_recording": {
       "service": "mdi:stop-circle-outline"
+    },
+    "play_quick_response": {
+      "service": "mdi:account-voice"
     }
   }
 }
