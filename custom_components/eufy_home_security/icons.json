@@ -138,6 +138,12 @@
         "state": {
           "on": "mdi:alarm-light"
         }
+      },
+      "alarm_test": {
+        "default": "mdi:bullhorn-outline",
+        "state": {
+          "on": "mdi:bullhorn"
+        }
       }
     },
     "lock": {

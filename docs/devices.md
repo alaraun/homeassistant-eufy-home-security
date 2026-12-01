@@ -85,8 +85,8 @@ are offered, but none is tested:
 | T8900 | Entry Sensor, on a HomeBase | door (binary sensor, on = open; follows each open and close), low battery |
 | T90E0 | eufy Entry Sensor E20, on a HomeBase | door (binary sensor, on = open; follows each open and close), tamper |
 | T84A1 | Wall Light Cam S100, standalone | **Light** light turns the lamp on and off and sets its brightness (the **Lighting** switch is a separate setting); **Microphone** switch, write-only (assumed state), also behind a HomeBase, where its lamp is no light but a read-only diagnostic binary sensor, off by default |
-| T90S0 | eufy Smoke Sensor E10, on a HomeBase | **Smoke** (on in an alarm), **Problem**, **End of life**, **Low battery**, **Alarm muted** and **Testing** binary sensors, from its status; the eufy app's card shows all but **Testing**, the library's reading of the test flags. The HomeBase reports a change at once |
-| T8931 | Smoke Alarm Listener, on a HomeBase | as the T90S0 |
+| T90S0 | eufy Smoke Sensor E10, on a HomeBase | **Smoke** (on in an alarm), **Problem**, **End of life**, **Low battery**, **Alarm muted** and **Testing** binary sensors, from its status; the eufy app's card shows all but **Testing**, the library's reading of the test flags. The HomeBase reports a change at once; also an **Alarm test** siren ([usage.md](usage.md#sirens)) |
+| T8931 | Smoke Alarm Listener, on a HomeBase | the T90S0's binary sensors; no **Alarm test** siren |
 
 Report what works and what does not ([below](#reporting-a-new-device)).
 
@@ -99,7 +99,7 @@ model list (declared from eufy's own model data):
 |---|---|
 | Camera, doorbell, video smart lock (T8530, T8531, T8532, T853A, T85M0, T85M1, T85M2, T85V0: the eufy app shows them as cameras) | camera with stills, detection sensors and event, a **Refresh event image** button, and a **Capture live image** button where it has live video; a doorbell and a video smart lock also a ring event (a video smart lock's press is declared from the eufy app, not tested). Live video where the library sends the live open the eufy app uses for that model on its station; pan/tilt, presets and zoom as [below](#pan-tilt-presets-and-zoom) (declared from the eufy app, not tested); a **Siren** where the eufy app offers the model an alarm ([usage.md](usage.md#sirens)); a light for its lamp where the library can switch it ([usage.md](usage.md#device-settings)); a video smart lock with a lock state (T8530, T8531, T8532, T85M0, T85M1, T85V0) also a **Lock** with that state, and lock and unlock as for a smart lock ([usage.md](usage.md#locks)); a garage-door camera (T8452, T8453) a **Garage door** cover per door ([usage.md](usage.md#garage-doors)) |
 | Smart lock | a **Lock** showing its state, where the library reads it (the eufy smart locks of the library's support matrix), with lock and unlock where the library sends the lock's command (over its station or eufy's MQTT broker); a lock it cannot send to refuses both and says why (declared from the eufy app, not tested on hardware; [usage.md](usage.md#locks)) |
-| HomeBase, keypad, sensor, other | none of a camera; a HomeBase gets its **Siren** where the library sounds its model |
+| HomeBase, keypad, sensor, other | none of a camera; a HomeBase gets its **Siren** where the library sounds its model; a siren or sensor whose alarm is the eufy app's short alarm test (T8970, T8920, T90R0, T90G0, T90S0) gets an **Alarm test** siren ([usage.md](usage.md#sirens)) |
 
 No live video yet: cameras behind a HomeBase 4, NVR or other recorder station, cameras the
 eufy app streams only over WebRTC (decided per camera, station and firmware as the
