@@ -5,6 +5,28 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.24](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.23...v0.4.24) (2026-12-01)
+
+
+### Features
+
+* **config:** an experimental option serves stations the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, MindBase): guard mode, settings and events, no video; not tested on hardware ([df4fa52](https://github.com/alaraun/homeassistant-eufy-home-security/commit/df4fa5221298316f310e9f7ff70ae42c07bfaa08))
+* **event:** Motion Activity and Recording Activity events fire when a camera's detected-events or recorded-events counter rises, with count and observed_at; each appears once the camera reports its counter (verified on a HomeBase 2) by [@screamerbg](https://github.com/screamerbg) in [#167](https://github.com/alaraun/homeassistant-eufy-home-security/issues/167) ([91937e5](https://github.com/alaraun/homeassistant-eufy-home-security/commit/91937e53815c8aca0464cf9c3fb9df09eeb32fcb))
+* **lock:** Wi-Fi locks without a HomeBase of the entry (served over eufy's MQTT broker) get a lock entity on a device of their own, with lock and unlock ([12f497e](https://github.com/alaraun/homeassistant-eufy-home-security/commit/12f497e8c065352c5233f62afb8fa3324040e867))
+* **options:** Camera activity polling, off by default, reads HomeBases and other stations not reached on demand every 1-44 s (10 s by default) instead of every 45 s by [@screamerbg](https://github.com/screamerbg) in [#167](https://github.com/alaraun/homeassistant-eufy-home-security/issues/167) ([91937e5](https://github.com/alaraun/homeassistant-eufy-home-security/commit/91937e53815c8aca0464cf9c3fb9df09eeb32fcb))
+* **select:** doorbells get a Quick response select and a play_quick_response action that play the responses the doorbell holds ([97823a1](https://github.com/alaraun/homeassistant-eufy-home-security/commit/97823a1c8fbcff842b05918394afd8e176c9376a))
+* **siren:** the T8970 and T90R0 sirens and the T8920, T90G0 and T90S0 sensors get an "Alarm test" siren that runs the eufy app's short alarm test ([68b0a8d](https://github.com/alaraun/homeassistant-eufy-home-security/commit/68b0a8d33c25d5e7008eb035c1663b2c16d8e039))
+
+
+### Bug Fixes
+
+* **card:** fall back to HLS when WebRTC shows no picture in time ([#242](https://github.com/alaraun/homeassistant-eufy-home-security/issues/242)) ([a8cbe8b](https://github.com/alaraun/homeassistant-eufy-home-security/commit/a8cbe8bb99b6d9527ceba12b81a2c2088a9f4aea))
+* **card:** point a recording cut at a format change to the eufy app ([#237](https://github.com/alaraun/homeassistant-eufy-home-security/issues/237)) ([b2565c9](https://github.com/alaraun/homeassistant-eufy-home-security/commit/b2565c9fd6cb221470eaff13febd1f474b688b82))
+* **lock:** a lock another entry's leftover entity keeps from being added is logged as a warning after 2 minutes ([3405e77](https://github.com/alaraun/homeassistant-eufy-home-security/commit/3405e7745c5e6b0b3393369c4db5ed6ccf543645))
+* **repairs:** a station the eufy app reaches only over WebRTC keeps its "eufy station needs WebRTC" repair with library 0.4.22, and one skip reason no longer withdraws the repair another raised ([a6b4000](https://github.com/alaraun/homeassistant-eufy-home-security/commit/a6b40002b979f872dbdb61f6b9b9000920443f4d))
+* **repairs:** the device serials in the skipped-device repairs no longer render as bold or italic text ([df4fa52](https://github.com/alaraun/homeassistant-eufy-home-security/commit/df4fa5221298316f310e9f7ff70ae42c07bfaa08))
+* stop importing UNDEFINED from homeassistant.helpers.typing ([#240](https://github.com/alaraun/homeassistant-eufy-home-security/issues/240)) ([af1de9c](https://github.com/alaraun/homeassistant-eufy-home-security/commit/af1de9c5cb971dc5866a556ccb281833a46a847d))
+
 ## [0.4.23](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.22...v0.4.23) (2026-11-27)
 
 
