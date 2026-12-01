@@ -16,6 +16,7 @@ import asyncio
 import functools
 import logging
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from ipaddress import IPv4Network
 from typing import Any, Final
 
@@ -56,16 +57,19 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.eufy_home_security import errors, runtime
+from custom_components.eufy_home_security import lock as lock_platform
 from custom_components.eufy_home_security.const import (
     DOMAIN,
     EXC_LOCK_SERVED_BY_NO_ACCOUNT,
     EXC_LOCK_SERVED_BY_OTHER_ACCOUNT,
     EXC_LOCK_UNREACHABLE,
+    LOCK_HELD_WARNING_SECONDS,
     LOCK_KEY,
     REFRESH_DEVICE_LIST_KEY,
 )
@@ -1018,6 +1022,101 @@ async def test_the_stations_entry_adds_the_lock_once_the_lock_entry_dropped_its_
     await hass.async_block_till_done()
 
     assert served_by(lock_entry) == {LOCK_SN: "other_account"}
+    assert lock_entry_ids(hass) == [station_entry.entry_id]
+    assert hand_over_errors(caplog) == []
+
+
+def held_lock_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The lock platform's warnings about a lock another entry's entity still holds."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "custom_components.eufy_home_security.lock"
+        and record.levelno == logging.WARNING
+    ]
+
+
+@dataclass
+class _Later:
+    """A timer the lock platform scheduled: its delay, its action, whether it was cancelled."""
+
+    delay: float
+    action: Callable[[Any], None]
+    cancelled: bool = False
+
+
+def record_call_later(monkeypatch: pytest.MonkeyPatch) -> list[_Later]:
+    """The lock platform's ``async_call_later`` timers, run by the test instead of the clock
+    (moving the clock would also end Home Assistant's wait on a held unload)."""
+    timers: list[_Later] = []
+
+    def call_later(_hass: HomeAssistant, delay: float, action: Callable[[Any], None]) -> Any:
+        timer = _Later(delay, action)
+        timers.append(timer)
+
+        def cancel() -> None:
+            timer.cancelled = True
+
+        return cancel
+
+    monkeypatch.setattr(lock_platform, "async_call_later", call_later)
+    return timers
+
+
+@pytest.mark.parametrize("ending", ["released-in-time", "entry-unloaded", "still-held"])
+async def test_a_lock_another_entry_holds_past_the_bound_is_logged(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    fake_station: FakeStation,
+    accounts: list[RecordingMqttAccount],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    ending: str,
+) -> None:
+    """C's list adds the lock while A, which lost it, keeps its entity (A's unload held): C's
+    setup arms one ``LOCK_HELD_WARNING_SECONDS`` timer, whose end logs a WARNING naming A's
+    entity and the lock while it still waits; none when A's entity went in time, and C's
+    unload cancels it."""
+    del accounts
+    station_cloud, station_entry, lock_entry = await lock_and_station_entries(
+        hass, hass_storage, clouds, fake_station
+    )
+    timers = record_call_later(monkeypatch)
+    release_lock_entry = asyncio.Event()
+    hold_platform_unload(hass, monkeypatch, lock_entry, release_lock_entry)
+    station_reloaded = reloaded(station_entry)
+    add_the_lock(station_cloud, fake_station)
+    await press_button(hass, station_entry)
+    await wait_for(station_reloaded)
+    lock_entity = lock_id(hass)
+    (timer,) = timers
+    assert timer.delay == LOCK_HELD_WARNING_SECONDS == 120  # docs/usage.md: 2 minutes
+    assert held_lock_warnings(caplog) == []
+
+    if ending == "released-in-time":
+        release_lock_entry.set()
+        await hass.async_block_till_done()
+        assert lock_entry_ids(hass) == [station_entry.entry_id]
+        timer.action(dt_util.utcnow())
+        assert held_lock_warnings(caplog) == []
+        return
+    if ending == "entry-unloaded":
+        cancelled_before_unload = timer.cancelled
+        assert await hass.config_entries.async_unload(station_entry.entry_id)
+        assert (cancelled_before_unload, timer.cancelled) == (False, True)
+        release_lock_entry.set()
+        await hass.async_block_till_done()
+        return
+
+    timer.action(dt_util.utcnow())
+    (warning,) = held_lock_warnings(caplog)
+    assert lock_entity in warning
+    assert redact_serial(LOCK_SN) in warning
+    assert lock_entry_ids(hass) == [lock_entry.entry_id]
+
+    release_lock_entry.set()
+    await hass.async_block_till_done()
     assert lock_entry_ids(hass) == [station_entry.entry_id]
     assert hand_over_errors(caplog) == []
 
