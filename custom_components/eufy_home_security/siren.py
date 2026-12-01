@@ -1,4 +1,5 @@
-"""Sirens: a camera's own alarm and the HomeBase siren, where the eufy app offers them.
+"""Sirens: a camera's own alarm, an accessory's alarm test and the HomeBase siren, where
+the eufy app offers them.
 
 **Camera siren.** One per camera whose model the eufy app offers an alarm
 (``Station.device_alarms``), a standalone camera's own serial included. ``tone`` picks
@@ -7,6 +8,14 @@ preselected alarm sounds, for 30 s. On while the library reports the device's al
 (``Station.device_alarm_on``, followed on the device's alarm signal), whoever started it;
 unknown before the first report. A stop the device does not confirm (the alarm already
 over) is no failure.
+
+**Alarm test.** One per accessory (a siren, a sensor) whose alarm the library runs as
+the eufy app's short alarm test (:func:`detections.runs_alarm_test`): ``turn_on`` runs it
+on that accessory alone, once, with no tone or duration, and the station ends it;
+``turn_off`` sends the accessory's stop, which ends only that test. Its state is
+``Station.device_alarm_on`` as for a camera siren, and ``alarm_test`` says whether an on
+state comes from such a test. An alarm the station runs can sound the accessory too; the
+HomeBase siren's ``turn_off``, the camera's siren or a mode change ends that.
 
 **HomeBase siren.** One per station whose model the library sounds
 (``StationFeature.SOUND_ALARM`` not unknown), never on a standalone camera, whose siren
@@ -45,7 +54,7 @@ from eufy_home_security import (
 )
 
 from . import detections, errors
-from .const import SIREN_KEY, STATION_SIREN_DEFAULT_SECONDS
+from .const import ALARM_TEST_KEY, ATTR_ALARM_TEST, SIREN_KEY, STATION_SIREN_DEFAULT_SECONDS
 from .coordinator import StationCoordinator
 from .entity import EufyDeviceEntity, EufyPushAvailability, EufyStationEntity
 
@@ -77,7 +86,7 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add each station's HomeBase siren and its cameras' sirens, where offered."""
+    """Add each station's HomeBase siren and its devices' sirens, where offered."""
     del hass  # the coordinators carry everything this platform needs
     entities: list[SirenEntity] = []
     for coordinator in entry.runtime_data.coordinators.values():
@@ -85,7 +94,9 @@ async def async_setup_entry(
         if detections.has_station_siren(station):
             entities.append(EufyStationSiren(coordinator))
         entities.extend(
-            EufyCameraSiren(coordinator, serial, alarms)
+            (EufyAlarmTest if detections.runs_alarm_test(serial) else EufyCameraSiren)(
+                coordinator, serial, alarms
+            )
             for serial, alarms in detections.device_siren_alarms(station).items()
         )
     async_add_entities(entities)
@@ -244,6 +255,41 @@ class EufyCameraSiren(EufyPushAvailability, EufyDeviceEntity, _EufySiren):
         if not targets:
             targets = [self._last] if self._last is not None else list(self._alarms)
         return list(dict.fromkeys(targets))
+
+
+class EufyAlarmTest(EufyCameraSiren):
+    """An accessory's siren: the eufy app's short alarm test, on while the library reports
+    the accessory's alarm on.
+
+    No tones (the one offered alarm) and no duration (the station ends the test).
+    ``alarm_test`` is True while on from a test, False while an alarm the station runs
+    sounds the accessory (its stop does not end that) and while off. An alarm the station
+    starts during a test keeps it True until the accessory goes off: the library reports
+    no change for it.
+    """
+
+    _attr_translation_key = ALARM_TEST_KEY
+    _attr_supported_features = SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
+
+    def __init__(
+        self, coordinator: StationCoordinator, device_sn: str, alarms: tuple[DeviceAlarm, ...]
+    ) -> None:
+        super().__init__(coordinator, device_sn, alarms)
+        # The last report's ``alarm_test``; shown only while on.
+        self._alarm_test = False
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """``alarm_test``: on from an alarm test (False while off or unknown)."""
+        return {ATTR_ALARM_TEST: bool(self.is_on) and self._alarm_test}
+
+    @callback
+    @override
+    def _async_on_alarm_changed(self, event: DeviceAlarmChanged) -> None:
+        """Note whether the transition comes from an alarm test, then show it."""
+        self._alarm_test = event.alarm_test
+        super()._async_on_alarm_changed(event)
 
 
 class EufyStationSiren(EufyPushAvailability, EufyStationEntity, _EufySiren):

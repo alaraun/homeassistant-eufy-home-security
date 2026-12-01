@@ -695,6 +695,14 @@
     "siren": {
       "siren": {
         "name": "Siren"
+      },
+      "alarm_test": {
+        "name": "Alarm test",
+        "state_attributes": {
+          "alarm_test": {
+            "name": "Alarm test running"
+          }
+        }
       }
     },
     "lock": {

@@ -670,3 +670,10 @@ ATTR_IN_USE: Final = "in_use"
 # is ended so the next open starts at the new size (an MPEG-TS stream cannot carry a
 # size change).
 PICTURE_CHANGING_SETTINGS: Final = frozenset({"live_streaming_resolution"})
+
+# The translation key of an accessory's siren, which runs the short alarm test (its
+# unique-id key stays ``SIREN_KEY``).
+ALARM_TEST_KEY: Final = "alarm_test"
+# On an accessory's siren: whether its on state comes from an alarm test, not from an
+# alarm the station runs; False while off.
+ATTR_ALARM_TEST: Final = "alarm_test"
