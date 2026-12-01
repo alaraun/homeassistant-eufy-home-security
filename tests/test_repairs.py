@@ -1089,21 +1089,34 @@ _WEBRTC_STATION_SN: Final = "T9000P3000000003"
 _WEBRTC_CAMERA_SN: Final = "T8113P3000000004"
 
 
+# The device-list fields the library's WebRTC link needs besides serial and P2P id.
+_RTC_INPUTS: Final = {"p2p_license": "SYNTHLICENSE", "signaling_servers": ["192.0.2.10"]}
+
+
+@pytest.mark.parametrize(
+    ("rtc_inputs", "reason"),
+    [({}, "webrtc_only"), (_RTC_INPUTS, "rtc_unavailable")],
+    ids=["without-rtc-inputs", "rtc-not-enabled"],
+)
 async def test_a_station_reached_only_over_webrtc_is_a_repair_with_its_cameras(
     hass: HomeAssistant,
     fake_cloud: FakeCloud,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    rtc_inputs: dict[str, Any],
+    reason: str,
 ) -> None:
-    """A HomeBase Professional or NVR (webrtc_only) gets one non-fixable issue naming it
-    and its paired devices; the account's other station loads, no other skip issue."""
+    """A HomeBase Professional or NVR gets one non-fixable issue naming it and its paired
+    devices, whether its entry lacks the WebRTC inputs or the client runs without the
+    WebRTC link; the account's other station loads, no other skip issue."""
     fake_cloud.devices += [
-        station_device(_WEBRTC_STATION_SN, name="Pro"),
+        {**station_device(_WEBRTC_STATION_SN, name="Pro"), **rtc_inputs},
         camera_device(_WEBRTC_CAMERA_SN, station_sn=_WEBRTC_STATION_SN, name="Behind pro"),
     ]
     entry = await set_up_warm(hass, seed_warm_cache)
 
     assert entry.state is ConfigEntryState.LOADED
+    assert {s.reason for s in entry.runtime_data.eufy.skipped_devices} == {reason}
     assert set(entry.runtime_data.coordinators) == {SYNTHETIC.station_sn}
     issue = _skip_issue(hass, entry, "station_webrtc_only")
     assert issue is not None
@@ -1117,6 +1130,35 @@ async def test_a_station_reached_only_over_webrtc_is_a_repair_with_its_cameras(
     assert _skip_issue(hass, entry, "station_p2p_id_unsupported") is None
 
     await _unload(hass, entry)
+    assert _skip_issue(hass, entry, "station_webrtc_only") is None
+
+
+async def test_both_webrtc_skip_reasons_share_one_issue_and_one_alone_keeps_it(
+    hass: HomeAssistant,
+) -> None:
+    """``webrtc_only`` and ``rtc_unavailable`` stations are named in one issue, in list
+    order; either reason alone keeps the issue, and neither withdraws it."""
+    entry = MockConfigEntry(domain=DOMAIN, title="t", unique_id="u")
+    entry.add_to_hass(hass)
+    inputs_missing = SkippedDevice(redact_serial(_WEBRTC_STATION_SN), "webrtc_only")
+    link_off = SkippedDevice(redact_serial(_FAR_STATION_SN), "rtc_unavailable")
+
+    errors.sync_skipped_devices_issues(hass, entry, [link_off, inputs_missing])
+    issue = _skip_issue(hass, entry, "station_webrtc_only")
+    assert issue is not None
+    assert issue.translation_placeholders is not None
+    assert issue.translation_placeholders["devices"] == (
+        f"{redact_serial(_FAR_STATION_SN)}, {redact_serial(_WEBRTC_STATION_SN)}"
+    )
+
+    for alone in (inputs_missing, link_off):
+        errors.sync_skipped_devices_issues(hass, entry, [alone])
+        issue = _skip_issue(hass, entry, "station_webrtc_only")
+        assert issue is not None
+        assert issue.translation_placeholders is not None
+        assert issue.translation_placeholders["devices"] == alone.device_sn_redacted
+
+    errors.sync_skipped_devices_issues(hass, entry, [])
     assert _skip_issue(hass, entry, "station_webrtc_only") is None
 
 

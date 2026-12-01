@@ -61,7 +61,7 @@ _REQUIRED_MANIFEST_KEYS = (
 # An exact pin: Home Assistant installs a requirement only when the installed
 # version does not satisfy it, so a wildcard never upgrades an existing install.
 # The `mqtt` extra brings the MQTT client the locks served over eufy's broker need.
-_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt]==0.4.21"
+_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt]==0.4.22"
 _SANCTIONED_REQUIREMENTS = [_LIBRARY_REQUIREMENT]
 
 
