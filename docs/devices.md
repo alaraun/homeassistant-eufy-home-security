@@ -97,7 +97,7 @@ model list (declared from eufy's own model data):
 
 | Kind | Entities |
 |---|---|
-| Camera, doorbell, video smart lock (T8530, T8531, T8532, T853A, T85M0, T85M1, T85M2, T85V0: the eufy app shows them as cameras) | camera with stills, detection sensors and event, a **Refresh event image** button, and a **Capture live image** button where it has live video; a doorbell and a video smart lock also a ring event (a video smart lock's press is declared from the eufy app, not tested). Live video where the library sends the live open the eufy app uses for that model on its station; pan/tilt, presets and zoom as [below](#pan-tilt-presets-and-zoom) (declared from the eufy app, not tested); a **Siren** where the eufy app offers the model an alarm ([usage.md](usage.md#sirens)); a light for its lamp where the library can switch it ([usage.md](usage.md#device-settings)); a video smart lock with a lock state (T8530, T8531, T8532, T85M0, T85M1, T85V0) also a **Lock** with that state, and lock and unlock as for a smart lock ([usage.md](usage.md#locks)); a garage-door camera (T8452, T8453) a **Garage door** cover per door ([usage.md](usage.md#garage-doors)) |
+| Camera, doorbell, video smart lock (T8530, T8531, T8532, T853A, T85M0, T85M1, T85M2, T85V0: the eufy app shows them as cameras) | camera with stills, detection sensors and event, a **Refresh event image** button, and a **Capture live image** button where it has live video; a doorbell and a video smart lock also a ring event (a video smart lock's press is declared from the eufy app, not tested). Live video where the library sends the live open the eufy app uses for that model on its station; pan/tilt, presets and zoom as [below](#pan-tilt-presets-and-zoom) (declared from the eufy app, not tested); quick responses as [below](#doorbell-quick-responses); a **Siren** where the eufy app offers the model an alarm ([usage.md](usage.md#sirens)); a light for its lamp where the library can switch it ([usage.md](usage.md#device-settings)); a video smart lock with a lock state (T8530, T8531, T8532, T85M0, T85M1, T85V0) also a **Lock** with that state, and lock and unlock as for a smart lock ([usage.md](usage.md#locks)); a garage-door camera (T8452, T8453) a **Garage door** cover per door ([usage.md](usage.md#garage-doors)) |
 | Smart lock | a **Lock** showing its state, where the library reads it (the eufy smart locks of the library's support matrix), with lock and unlock where the library sends the lock's command (over its station or eufy's MQTT broker); a lock it cannot send to refuses both and says why (declared from the eufy app, not tested on hardware; [usage.md](usage.md#locks)) |
 | HomeBase, keypad, sensor, other | none of a camera; a HomeBase gets its **Siren** where the library sounds its model; a siren or sensor whose alarm is the eufy app's short alarm test (T8970, T8920, T90R0, T90G0, T90S0) gets an **Alarm test** siren ([usage.md](usage.md#sirens)) |
 
@@ -137,6 +137,41 @@ entities stay empty: a preset picture is taken from live video.
 A T8173 cannot save a view as a preset, and a T8419, T8423 or T8W11 cannot change its
 default preset (their eufy app handlers have no such action). The station matters
 too: behind a HomeBase 4 only the T8115 gets these entities, behind an NVR none.
+
+### Doorbell quick responses
+
+A doorbell or video smart lock gets the [quick response](usage.md#doorbell-quick-responses)
+select and action where the library sends its model's quick responses on its station, as
+the model's eufy app handler does. Declared from the eufy app, not tested. The stations
+are a HomeBase 3 (T8030), HomeBase 2 (T8010), HomeBase Mini (T8025), Wi-Fi Doorbell Chime
+(T8020) or Wi-Fi Bridge & Doorbell Chime (T8021):
+
+| Models | Offered |
+|---|---|
+| T8214, T8214C, T8531, T85M0, T85V0 | behind any of these stations, and on their own |
+| T8215, T8217, T8223, T8224 | behind any of these stations; none on their own |
+| T8532, T85M1 | behind any of these stations, and on their own below doorbell firmware 2.0.0.0 |
+| T8210, T8210C, T8213, T8220, T8222, T8530 | behind any of these stations at or above its firmware bound (below); none on their own |
+| T8221 | the action only (it holds no list), behind any of these stations at or above its bound; none on their own |
+
+| Station | Lowest firmware |
+|---|---|
+| HomeBase 3 (T8030) | 3.8.2.8 |
+| HomeBase 2 (T8010) | 3.4.1.8 |
+| HomeBase Mini (T8025) | 4.0.6.6 |
+| Wi-Fi Doorbell Chime (T8020) | 3.3.0.6 |
+| Wi-Fi Bridge & Doorbell Chime (T8021) | 3.2.8.2 |
+
+None behind a HomeBase Professional S1 (T9000) or an NVR (T8N00, T7000): the eufy app
+reaches them over WebRTC, and the integration leaves such stations out
+([troubleshooting](troubleshooting.md)). A T8215, T8217, T8223, T8224, T8532 or T85M1
+behind a HomeBase 3 or HomeBase Mini gets none on the firmware the eufy app reaches it
+over WebRTC on (decided per model, station and firmware, as for live video). Every other
+model gets none.
+
+Whether a doorbell gets the select is decided when the integration starts or reloads, so
+a station firmware update counts for it from the next reload; the action checks at each
+call.
 
 Every device also gets:
 
