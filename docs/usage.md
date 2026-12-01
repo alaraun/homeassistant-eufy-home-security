@@ -108,7 +108,8 @@ reloads the integration.
 ## Locks
 
 - **Lock** of a smart lock, a video smart lock included, where the library reads the
-  lock's state.
+  lock's state; a Wi-Fi lock no HomeBase of the entry serves gets one on a device of its
+  own (below).
 - Lock and unlock where the library sends the lock's command over the route the eufy app
   uses for it: through the lock's HomeBase or its own station session (T8501, T8502,
   T8503, T8506, T8520, T8530, and T8531, T8532, T85M0, T85M1, T85V0 behind a HomeBase),
@@ -160,7 +161,19 @@ reloads the integration.
   lock reported; none for a state from a push) tell them apart.
 - The state follows the lock's reports and pushes; nothing is polled. A jammed push shows
   until the lock's next report.
-- A Wi-Fi lock the library reaches through no station gets no entity yet.
+- A Wi-Fi lock no HomeBase of the entry serves (it has none, or one the integration does
+  not build, such as a station reached only over WebRTC) is served over eufy's MQTT
+  broker, on a device of its own. No station connection carries it, so it stays available.
+  While the broker connection is not up, a command for the state it already shows returns
+  at once with nothing sent, and any other ends, after up to 10 s, with the
+  lock-unreachable message. eufy's device list as cached at setup holds no lock state, so
+  after a restart it shows unknown until the lock or a push reports, or the device list is
+  fetched again (**Refresh device list**). A **Refresh device list** that adds or drops
+  such a lock reloads the entry.
+- When several account entries list one such lock, one of them serves it: the entry of
+  the HomeBase it is paired to when that account lists the lock too, else the owner's
+  account, else the entry set up first. The others build nothing for it; when the
+  serving entry unloads or its list drops the lock, they reload and one takes it over.
 - Based on the eufy app's behaviour, not tested on a real lock.
 
 ## Garage doors

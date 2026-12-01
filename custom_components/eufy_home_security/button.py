@@ -355,7 +355,9 @@ class EufyRefreshDeviceListButton(ButtonEntity):
         not asked. Never retried. A changed paired-device list reaches the router as
         ``DevicesChanged`` during the fetch, a station built or no longer listed as
         ``StationsChanged``, and the router schedules the reload; a station added is
-        also found here by comparing the served stations with the client's. Every
+        also found here by comparing the served stations with the client's, and a lock
+        no station serves that the entry serves over MQTT, added or gone, by comparing
+        those locks before and after the fetch. Every
         device of the entry the list no longer names is removed at once, the station
         itself included. The locks' MQTT account, when the entry runs one, follows the new
         list unless the router has a reload pending (the reload builds the next account).
@@ -375,6 +377,7 @@ class EufyRefreshDeviceListButton(ButtonEntity):
             return
         self._refreshing = True
         before = set(runtime_data.coordinators)
+        locks_before = _station_less_locks(runtime_data)
         _LOGGER.debug("Device list refresh requested (%d station(s) served)", len(before))
         try:
             await runtime_data.eufy.async_discover(refresh=True)
@@ -383,6 +386,10 @@ class EufyRefreshDeviceListButton(ButtonEntity):
             raise errors.device_list_refresh_failed(self.hass, self._entry, err) from err
         finally:
             self._refreshing = False
+        if _station_less_locks(runtime_data) != locks_before:
+            # A lock no station serves came or went: no station or paired-device event
+            # names it, so the reload is asked for here.
+            router.async_reload_soon("station-less locks changed")
         if not router.reload_pending:
             await runtime.async_update_lock_mqtt(runtime_data.eufy, runtime_data.lock_mqtt)
         stale_devices.async_remove_unlisted(
@@ -415,3 +422,8 @@ class EufyRefreshDeviceListButton(ButtonEntity):
                 ):
                     runtime.remember_invites(self.hass, self._entry.entry_id, invites)
                     errors.sync_pending_invites_issue(self.hass, self._entry, invites)
+
+
+def _station_less_locks(runtime_data: runtime.EufyRuntimeData) -> frozenset[str]:
+    """The serials of the locks no station of the entry serves that it serves over MQTT."""
+    return frozenset(lock.device_sn for lock in runtime.station_less_locks(runtime_data.eufy))

@@ -22,6 +22,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from eufy_home_security import (
     AuthenticationError,
+    CloudDevice,
     EufySecurityError,
     LoginNeed,
     PtzAction,
@@ -202,6 +203,29 @@ def _async_register_devices(
                 **first_version(sub.device_sn, sub.main_sw_version),
                 via_device_id=parent.id,
             )
+
+
+@callback
+def _async_register_lock_devices(
+    hass: HomeAssistant, entry: EufyConfigEntry, locks: Iterable[CloudDevice]
+) -> None:
+    """Register each lock no station of the entry serves (``runtime.station_less_locks``)
+    as a device of its own: no station to link to, so no ``via_device_id``. The fields are
+    :func:`_async_register_devices`', but ``sw_version`` is the device list's at every
+    setup: no station reports a newer firmware for such a lock.
+    """
+    device_registry = dr.async_get(hass)
+    for lock in locks:
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, lock.device_sn)},
+            manufacturer="eufy",
+            name=lock.name,
+            model=lock.model_name,
+            model_id=lock.model_id,
+            serial_number=lock.device_sn,
+            sw_version=lock.main_sw_version,
+        )
 
 
 @callback
@@ -525,6 +549,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     # before this attempt registers them.
     first_ever = not dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     _async_register_devices(hass, entry, eufy.stations.values())
+    # The locks no station of this entry serves that its client serves over MQTT; a lock
+    # another entry's account serves is not among them (the library's claims decide).
+    station_less_locks = runtime.station_less_locks(eufy)
+    _async_register_lock_devices(hass, entry, station_less_locks)
     # The account's own service device, which carries the "Refresh device list"
     # button. Identified by the entry id: the entry's unique id is the e-mail
     # address, which must never become an identifier. This is the device row's one
@@ -615,16 +643,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
 
     plays = recording_plays.RecordingPlays(hass, entry)
     entry.async_on_unload(plays.async_stop)
-    # An MQTT connection only for an account with a lock the library commands over it.
+    # An MQTT connection only for an account with a lock the library commands over it:
+    # a lock of a built station, or one no station of the entry serves.
+    mqtt_locks = tuple(lock.device_sn for lock in station_less_locks)
     mqtt_account = runtime.start_lock_mqtt(
         hass,
         entry,
         eufy,
         (
-            device_sn
-            for coordinator in coordinators.values()
-            for device_sn in detections.paired_device_kinds(coordinator.station)
-            if detections.has_lock(device_sn)
+            *(
+                device_sn
+                for coordinator in coordinators.values()
+                for device_sn in detections.paired_device_kinds(coordinator.station)
+                if detections.has_lock(device_sn)
+            ),
+            *mqtt_locks,
         ),
     )
     if mqtt_account is not None:
@@ -642,6 +675,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         station_recordings=station_recordings.StationRecordings(hass, stored_recordings, plays),
         lock_mqtt=mqtt_account,
         recording_matches=matches,
+        mqtt_locks=mqtt_locks,
     )
     _async_move_lamp_switch_rows(hass, entry, coordinators.values())
     _async_forget_moved_setting_entities(hass, entry, coordinators.values())

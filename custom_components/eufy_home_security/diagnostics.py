@@ -238,6 +238,9 @@ async def async_get_config_entry_diagnostics(
                 device.as_redacted_dict() for device in eufy.stations_served_elsewhere
             ],
             "skipped_devices": [dataclasses.asdict(device) for device in eufy.skipped_devices],
+            # Each listed device no built station serves, with what serves it (an MQTT
+            # lock: "mqtt"); it carries the device's name, redacted below.
+            "unserved_devices": [device.as_redacted_dict() for device in eufy.unserved_devices],
             "models": [
                 {**dataclasses.asdict(status), "newer_vendor_data": status.newer_vendor_data}
                 for status in eufy.model_status()
