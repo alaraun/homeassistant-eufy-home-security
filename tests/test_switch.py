@@ -26,6 +26,7 @@ from eufy_home_security.devices import Setting
 from eufy_home_security.devices.model_settings import settings_of
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.testing import SYNTHETIC, FakeStation
+from eufy_home_security.testing.station import request_params
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
@@ -263,7 +264,7 @@ async def test_the_homebase_alarm_delay_is_a_switch_and_its_sensor_row_is_forgot
     await set_switch(hass, entity_id, True)
     await hass.async_block_till_done()
     sent = fake_station.received[-1]
-    assert (sent["cmd"], sent["mChannel"], sent["payload"]) == (
+    assert (sent["cmd"], sent["mChannel"], request_params(sent)) == (
         setting_param(_ALARM_DELAY, model="T8030"),
         _STATION_CHANNEL,
         {"notify_alarm_delay": 1},
@@ -435,14 +436,14 @@ async def test_a_shared_bit_switch_keeps_the_other_bits_of_its_parameter(
 
     await set_switch(hass, entity_id, True)
     await hass.async_block_till_done()
-    assert fake_station.received[-1]["payload"] == {"arm_push_mode": 464}
+    assert request_params(fake_station.received[-1]) == {"arm_push_mode": 464}
     assert state_of(hass, entity_id) == STATE_ON
 
     # The fake does not store this command's value; the next fresh read must see it.
     seed_setting(fake_station, _IGNORE_SWITCH, 464, channel=_STATION_CHANNEL)
     await set_switch(hass, entity_id, False)
     await hass.async_block_till_done()
-    assert fake_station.received[-1]["payload"] == {"arm_push_mode": 208}
+    assert request_params(fake_station.received[-1]) == {"arm_push_mode": 208}
     assert state_of(hass, entity_id) == STATE_OFF
 
     assert await hass.config_entries.async_unload(entry.entry_id)

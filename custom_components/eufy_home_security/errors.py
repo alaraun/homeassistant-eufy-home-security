@@ -1666,11 +1666,14 @@ def sync_no_devices_issue(
 # The skip reasons of the library's ``SkippedDevice`` that get an issue, and its key.
 # None for ``no_did`` (no station, paired to none: another eufy product, no fault) or
 # ``orphan`` (a skipped station's issue says its paired devices are left out with it;
-# one paired to an unlisted station shows in diagnostics only).
+# one paired to an unlisted station shows in diagnostics only). ``rtc_unavailable`` is a
+# WebRTC-only station the client could reach with its WebRTC link, which the integration
+# does not enable.
 _SKIP_ISSUES: Final[Mapping[str, str]] = {
     "bad_did": ISSUE_STATION_P2P_ID_UNSUPPORTED,
     "bad_serial": ISSUE_DEVICE_SERIAL_UNSUPPORTED,
     "webrtc_only": ISSUE_STATION_WEBRTC_ONLY,
+    "rtc_unavailable": ISSUE_STATION_WEBRTC_ONLY,
 }
 
 
@@ -1682,17 +1685,21 @@ def skipped_devices_issue_id(entry_id: str, key: str) -> str:
 def sync_skipped_devices_issues(
     hass: HomeAssistant, entry: ConfigEntry[Any], skipped: Iterable[SkippedDevice]
 ) -> None:
-    """Show one issue per skip reason of :data:`_SKIP_ISSUES` the device list has; withdraw
-    the others.
+    """Show one issue per issue key of :data:`_SKIP_ISSUES` the device list's skip reasons
+    map to (its devices in list order); withdraw the others.
 
     Non-fixable: nothing in Home Assistant or the eufy app makes local connections
     accept such a device. The placeholders are the account's label and the devices'
     serials as the library redacts them (model prefix and last four characters).
     """
     skipped = tuple(skipped)
-    for reason, key in _SKIP_ISSUES.items():
+    for key in dict.fromkeys(_SKIP_ISSUES.values()):
         issue_id = skipped_devices_issue_id(entry.entry_id, key)
-        labels = [device.device_sn_redacted for device in skipped if device.reason == reason]
+        labels = [
+            device.device_sn_redacted
+            for device in skipped
+            if _SKIP_ISSUES.get(device.reason) == key
+        ]
         if not labels:
             ir.async_delete_issue(hass, DOMAIN, issue_id)
             continue
