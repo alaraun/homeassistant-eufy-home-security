@@ -1,5 +1,16 @@
 """Smart locks: one lock entity per device the library grades ``Capability.LOCK``.
 
+A lock of a built station is an entity of the station's devices. A lock no station of the
+entry serves that the entry's client serves over eufy's MQTT broker (``served_by``
+``mqtt`` in ``EufySecurity.unserved_devices``: a Wi-Fi lock without a HomeBase, say) is an
+entity on a device of its own; the library decides which entry serves a lock several
+accounts list, and the others build nothing for it. An entry that gains a lock adds its
+entity once the entity of the entry that lost it is gone. Such a lock has no station
+session: it is always available. While its MQTT connection is not up, a command for the
+state the reading already shows returns at once with nothing sent, and any other is
+refused with the library's error after its connect wait (the library reports no change of
+that connection).
+
 The state is the library's one merged reading of the lock (``EufySecurity.lock_state``:
 its station's reports, the device list's copy, pushes and the lock's own reports over its
 station or eufy's MQTT broker, the newest winning), written on each ``LockStateChanged``,
@@ -33,11 +44,17 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any, Final, override
 
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockEntity
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_RESTORED
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
 
 from eufy_home_security import (
     EufySecurityError,
@@ -45,10 +62,17 @@ from eufy_home_security import (
     LockState,
     LockStateChanged,
     UnsupportedError,
+    entity_unique_id,
 )
 
 from . import detections, errors
-from .const import ATTR_LOCK_STATE, ATTR_RAW_VALUE, LOCK_COMMAND_TIMEOUT_SECONDS, LOCK_KEY
+from .const import (
+    ATTR_LOCK_STATE,
+    ATTR_RAW_VALUE,
+    DOMAIN,
+    LOCK_COMMAND_TIMEOUT_SECONDS,
+    LOCK_KEY,
+)
 from .coordinator import StationCoordinator
 from .entity import EufyDeviceEntity, EufyPushAvailability
 
@@ -84,34 +108,90 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add a lock per device of each station that the library grades as a lock."""
-    del hass  # the coordinators carry everything this platform needs
-    async_add_entities(
+    """Add a lock per device of each station that the library grades as a lock, and one
+    per lock no station of the entry serves that it serves over MQTT."""
+    runtime_data = entry.runtime_data
+    locks: list[_EufyLockBase] = [
         EufyLock(coordinator, serial)
-        for coordinator in entry.runtime_data.coordinators.values()
+        for coordinator in runtime_data.coordinators.values()
         for serial in detections.paired_device_kinds(coordinator.station)
         if detections.has_lock(serial)
-    )
+    ]
+    locks.extend(EufyStationLessLock(entry, serial) for serial in runtime_data.mqtt_locks)
+    async_add_entities(_async_free_locks(hass, entry, async_add_entities, locks))
 
 
-class EufyLock(EufyPushAvailability, EufyDeviceEntity, LockEntity):
-    """A smart lock's state, with lock and unlock where the library can send them."""
+@callback
+def _async_free_locks(
+    hass: HomeAssistant,
+    entry: EufyConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    locks: list[_EufyLockBase],
+) -> list[_EufyLockBase]:
+    """The ``locks`` no live entity of another entry holds the unique id of. Each other one
+    is added once that entity is removed or left unavailable by its entry's unload, unless
+    this entry is unloading then.
+
+    A lock moves between entries by the library's claims, and the entry that gains it can
+    set up before the entry that lost it removes its entity; Home Assistant ignores an
+    entity whose unique id a live one holds.
+    """
+    registry = er.async_get(hass)
+    free: list[_EufyLockBase] = []
+    held: dict[str, _EufyLockBase] = {}
+    for lock in locks:
+        entity_id = registry.async_get_entity_id(LOCK_DOMAIN, DOMAIN, str(lock.unique_id))
+        if entity_id is not None and _is_live(hass, entity_id):
+            _LOGGER.debug("Lock added once %s of another entry goes", entity_id)
+            held[entity_id] = lock
+        else:
+            free.append(lock)
+    if held:
+
+        @callback
+        def _async_changed(event: Event[EventStateChangedData]) -> None:
+            entity_id = event.data["entity_id"]
+            if (
+                entity_id in held
+                and not _is_live(hass, entity_id)
+                and entry.state is not ConfigEntryState.UNLOAD_IN_PROGRESS
+            ):
+                async_add_entities([held.pop(entity_id)])
+
+        entry.async_on_unload(async_track_state_change_event(hass, list(held), _async_changed))
+    return free
+
+
+def _is_live(hass: HomeAssistant, entity_id: str) -> bool:
+    """Whether ``entity_id`` has a state an entity writes (not the unavailable state an
+    unloaded entry leaves, marked restored)."""
+    state = hass.states.get(entity_id)
+    return state is not None and not state.attributes.get(ATTR_RESTORED)
+
+
+class _EufyLockBase(LockEntity):
+    """A smart lock's state, with lock and unlock where the library can send them; the
+    subclass names the entry and words the library's errors."""
 
     _attr_translation_key = LOCK_KEY
+    _serial: str
+    # The running lock or unlock of this lock: one at a time.
+    _command: asyncio.Task[_Outcome] | None = None
 
-    def __init__(self, coordinator: StationCoordinator, serial: str) -> None:
-        station = coordinator.station
-        super().__init__(coordinator, None if serial == station.serial else serial, LOCK_KEY)
-        self._serial = serial
-        # The running lock or unlock of this lock: one at a time.
-        self._command: asyncio.Task[_Outcome] | None = None
+    @property
+    def _entry(self) -> EufyConfigEntry:
+        raise NotImplementedError
+
+    def _failed(self, err: EufySecurityError) -> HomeAssistantError:
+        """The translated error for ``err``."""
+        raise NotImplementedError
 
     @property
     def _reading(self) -> LockReading | None:
         """The library's merged reading of the lock; None before a report, or for a device
         the latest device list no longer names (the reload follows)."""
         try:
-            return self.coordinator.config_entry.runtime_data.eufy.lock_state(self._serial)
+            return self._entry.runtime_data.eufy.lock_state(self._serial)
         except UnsupportedError:
             return None
 
@@ -164,7 +244,7 @@ class EufyLock(EufyPushAvailability, EufyDeviceEntity, LockEntity):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                detections.lock_signal(self.coordinator.config_entry.entry_id, self._serial),
+                detections.lock_signal(self._entry.entry_id, self._serial),
                 self._async_on_lock_state,
             )
         )
@@ -180,15 +260,13 @@ class EufyLock(EufyPushAvailability, EufyDeviceEntity, LockEntity):
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock; returns once the lock reports locked, else raises the mapped error."""
         del kwargs  # no code: the library sends the account's own command
-        eufy = self.coordinator.config_entry.runtime_data.eufy
-        await self._async_command(_LOCK, eufy.async_lock)
+        await self._async_command(_LOCK, self._entry.runtime_data.eufy.async_lock)
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock; returns once the lock reports unlocked, else raises the mapped error."""
         del kwargs  # no code: the library sends the account's own command
-        eufy = self.coordinator.config_entry.runtime_data.eufy
-        await self._async_command(_UNLOCK, eufy.async_unlock)
+        await self._async_command(_UNLOCK, self._entry.runtime_data.eufy.async_unlock)
 
     async def _async_command(self, action: str, send: _Send) -> None:
         """Start ``action`` unless a command of this lock waits or the library cannot send
@@ -198,7 +276,7 @@ class EufyLock(EufyPushAvailability, EufyDeviceEntity, LockEntity):
         command = self._command
         if command is not None and not command.done():
             raise errors.lock_command_waiting()
-        entry = self.coordinator.config_entry
+        entry = self._entry
         try:
             control = entry.runtime_data.eufy.lock_control(self._serial)
         except UnsupportedError as err:
@@ -216,6 +294,34 @@ class EufyLock(EufyPushAvailability, EufyDeviceEntity, LockEntity):
         if failure is not None:
             raise self._failed(failure) from failure
 
+    async def _async_run(self, send: _Send, action: str) -> _Outcome:
+        """Send the command and wait for the lock, the whole call capped by the library at
+        ``LOCK_COMMAND_TIMEOUT_SECONDS`` (``DeviceTimeoutError``); the library's error is
+        returned, so a caller that stopped waiting leaves no unretrieved exception."""
+        try:
+            await send(self._serial, timeout=LOCK_COMMAND_TIMEOUT_SECONDS)
+        except EufySecurityError as err:
+            _LOGGER.debug(
+                "%s: the %s command failed: %s", self.entity_id, action, type(err).__name__
+            )
+            return err
+        return None
+
+
+class EufyLock(EufyPushAvailability, EufyDeviceEntity, _EufyLockBase):
+    """A lock of a built station: its availability is the station's session."""
+
+    def __init__(self, coordinator: StationCoordinator, serial: str) -> None:
+        station = coordinator.station
+        super().__init__(coordinator, None if serial == station.serial else serial, LOCK_KEY)
+        self._serial = serial
+
+    @property
+    @override
+    def _entry(self) -> EufyConfigEntry:
+        return self.coordinator.config_entry
+
+    @override
     def _failed(self, err: EufySecurityError) -> HomeAssistantError:
         """The translated error for ``err``; a message naming the station names this lock
         with its device's name, never a serial."""
@@ -233,15 +339,38 @@ class EufyLock(EufyPushAvailability, EufyDeviceEntity, LockEntity):
             ),
         )
 
-    async def _async_run(self, send: _Send, action: str) -> _Outcome:
-        """Send the command and wait for the lock, the whole call capped by the library at
-        ``LOCK_COMMAND_TIMEOUT_SECONDS`` (``DeviceTimeoutError``); the library's error is
-        returned, so a caller that stopped waiting leaves no unretrieved exception."""
-        try:
-            await send(self._serial, timeout=LOCK_COMMAND_TIMEOUT_SECONDS)
-        except EufySecurityError as err:
-            _LOGGER.debug(
-                "%s: the %s command failed: %s", self.entity_id, action, type(err).__name__
-            )
-            return err
-        return None
+
+class EufyStationLessLock(_EufyLockBase):
+    """A lock no station of the entry serves, served over eufy's MQTT broker, on a device
+    of its own (registered at setup). Always available: no station session carries it."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, entry: EufyConfigEntry, serial: str) -> None:
+        self._config_entry = entry
+        self._serial = serial
+        self._attr_unique_id = entity_unique_id(serial, LOCK_KEY)
+        # Identifiers only: setup writes the device row.
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    @override
+    def _entry(self) -> EufyConfigEntry:
+        return self._config_entry
+
+    @override
+    def _failed(self, err: EufySecurityError) -> HomeAssistantError:
+        """The translated error for ``err``; the lock is its own station in a message that
+        names one."""
+        own = self.name
+        target = own if isinstance(own, str) else LOCK_KEY
+        device = self.device_entry
+        name = errors.station_label(device) if device is not None else ""
+        return errors.lock_failed(
+            self.hass,
+            self._config_entry,
+            err,
+            station_name=name or target,
+            station_target=target,
+        )

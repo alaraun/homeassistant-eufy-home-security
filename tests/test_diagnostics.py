@@ -66,6 +66,7 @@ _TOP_LEVEL_KEYS = frozenset(
         "stations",
         "stations_served_elsewhere",
         "skipped_devices",
+        "unserved_devices",
         "models",
         "push",
         "deduplicator",

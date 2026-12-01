@@ -79,6 +79,7 @@ from eufy_home_security import (
     RateLimitedError,
     RefreshCooldownError,
     RegionStatus,
+    ServedByOtherAccountError,
     SessionRejectedError,
     SessionReplacedError,
     SkippedDevice,
@@ -132,6 +133,8 @@ from .const import (
     EXC_LOCK_MQTT_REQUIRED,
     EXC_LOCK_NOT_MOVED,
     EXC_LOCK_NOT_WRITABLE,
+    EXC_LOCK_SERVED_BY_NO_ACCOUNT,
+    EXC_LOCK_SERVED_BY_OTHER_ACCOUNT,
     EXC_LOCK_SESSION_REPLACED,
     EXC_LOCK_TIMEOUT,
     EXC_LOCK_UNREACHABLE,
@@ -631,7 +634,8 @@ def lock_failed(
       (placeholder ``code``; ``CommandUnsupportedError`` is also an ``UnsupportedError``
       but was sent), any other a generic failure.
     - Refused before sending (a ``ServiceValidationError``): ``GuestAccessError``,
-      ``MqttAccountRequiredError``, any other ``UnsupportedError``, ``DeviceBusyError``.
+      ``MqttAccountRequiredError``, ``ServedByOtherAccountError`` (:func:`lock_served_elsewhere`),
+      any other ``UnsupportedError``, ``DeviceBusyError``.
     - ``KeyRejectedError`` and ``CipherUnusableError``: the station's key repairs.
     - ``CloudError`` (the lock's public key, the MQTT certificate, a sign-in): routed
       through :func:`route_cloud_error` (reauth, or the account's repair issue).
@@ -664,6 +668,8 @@ def lock_failed(
             key = EXC_LOCK_COMMAND_FAILED
     else:
         refused: str | None = None
+        if isinstance(err, ServedByOtherAccountError):
+            return lock_served_elsewhere(hass, err.account)
         if isinstance(err, GuestAccessError):
             refused = EXC_LOCK_GUEST
         elif isinstance(err, MqttAccountRequiredError):
@@ -690,6 +696,23 @@ def lock_failed(
         translation_domain=DOMAIN,
         translation_key=key,
         translation_placeholders=placeholders or None,
+    )
+
+
+def lock_served_elsewhere(hass: HomeAssistant, account: str | None) -> ServiceValidationError:
+    """A lock or unlock of a lock another entry's eufy account serves; nothing was sent.
+    ``account`` is the serving account as the library's claims name it, the unique id of
+    that entry, which the message names by its title; None while no account holds the
+    lock (this entry reloads and takes it then)."""
+    if account is None:
+        return ServiceValidationError(
+            translation_domain=DOMAIN, translation_key=EXC_LOCK_SERVED_BY_NO_ACCOUNT
+        )
+    serving = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, account)
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key=EXC_LOCK_SERVED_BY_OTHER_ACCOUNT,
+        translation_placeholders={"account": serving.title if serving is not None else account},
     )
 
 

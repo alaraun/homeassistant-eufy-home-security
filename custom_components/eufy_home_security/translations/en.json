@@ -361,7 +361,7 @@
     },
     "station_webrtc_only": {
       "title": "eufy station needs WebRTC for {account}",
-      "description": "The eufy account {account} lists a station the eufy app reaches only over its WebRTC connection, which this integration does not support yet: {devices} (the station and the devices paired to it). They are left out; the account's other stations work as usual. This repair is checked again on every reload and on Refresh device list."
+      "description": "The eufy account {account} lists a station the eufy app reaches only over its WebRTC connection, which this integration does not support yet: {devices} (the station and the devices paired to it). They are left out, except a Wi-Fi lock paired to the station, which the integration serves over eufy's MQTT broker and does not list here; the account's other stations work as usual. This repair is checked again on every reload and on Refresh device list."
     },
     "station_p2p_id_unsupported": {
       "title": "eufy station not supported for {account}",
@@ -549,6 +549,12 @@
     },
     "lock_unsupported": {
       "message": "eufy's device list or sign-in gives this account no lock control of this lock yet, so nothing was sent. Use the eufy app."
+    },
+    "lock_served_by_other_account": {
+      "message": "The eufy account of the integration entry {account} serves this lock, so this entry sent nothing. Use the lock entity of that entry; this entry reloads and no longer shows the lock."
+    },
+    "lock_served_by_no_account": {
+      "message": "No eufy account of this Home Assistant serves this lock right now, so nothing was sent. This entry reloads and takes the lock over unless another entry does first; try again once one has."
     },
     "lock_device_busy": {
       "message": "Another command for this lock is still waiting for the lock, so nothing was sent. Try again when the lock has reported its state."

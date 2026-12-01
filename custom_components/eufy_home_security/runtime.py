@@ -35,6 +35,7 @@ from eufy_home_security import (
     DEFAULT_STATION_SESSIONS,
     MIN_STATION_SESSIONS,
     STATION_SESSION_LIMIT,
+    CloudDevice,
     CloudInvite,
     EufySecurity,
     EufySecurityError,
@@ -205,12 +206,16 @@ def station_claims(hass: HomeAssistant) -> StationClaims:
 
     When the library moves a station between accounts it names the account whose
     stations changed; that is the normalised e-mail, which is exactly the entry's
-    unique id, so the entry is found and reloaded.
+    unique id, so the entry is found and reloaded. Not while Home Assistant stops: each
+    entry's client closes then and releases its claims, which would reload the entries
+    waiting for them (a station or a lock several accounts list) into the shutdown.
     """
     claims = hass.data.get(CLAIMS)
     if claims is None:
 
         def _on_change(account: str) -> None:
+            if hass.is_stopping:
+                return
             entry = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, account)
             if entry is not None:
                 hass.config_entries.async_schedule_reload(entry.entry_id)
@@ -408,10 +413,16 @@ async def async_run_push(eufy: EufySecurity) -> None:
 
 
 def mqtt_lock_serials(eufy: EufySecurity, serials: Iterable[str]) -> list[str]:
-    """The locks among ``serials`` (devices of the client's built stations, which
-    ``lock_control`` always finds) the library commands over eufy's MQTT broker
-    (``lock_control(...).path`` ``mqtt``)."""
+    """The locks among ``serials`` (listed devices, which ``lock_control`` always finds)
+    the library commands over eufy's MQTT broker (``lock_control(...).path`` ``mqtt``)."""
     return [serial for serial in serials if eufy.lock_control(serial).path == "mqtt"]
+
+
+def station_less_locks(eufy: EufySecurity) -> tuple[CloudDevice, ...]:
+    """The locks no built station of the client serves that the client serves itself over
+    eufy's MQTT broker (``unserved_devices`` rows whose ``served_by`` is ``mqtt``), in list
+    order. A lock another entry's account serves reads ``other_account`` and is not here."""
+    return tuple(u.device for u in eufy.unserved_devices if u.served_by == "mqtt")
 
 
 def start_lock_mqtt(
@@ -513,8 +524,10 @@ class EufyRuntimeData:
     a viewer connects. ``history`` writes every still and clip file; ``recordings``
     copies each HomeBase recording into it, None while the event-videos option is off;
     ``station_recordings`` lists and fetches them on request. ``lock_mqtt`` is the MQTT
-    account serving the entry's MQTT locks, None when it runs none. ``recording_matches``
-    waits for the recording of each detection whose push names none.
+    account serving the entry's MQTT locks, None when it runs none. ``mqtt_locks`` are the
+    serials of the locks no station of the entry serves that it serves over MQTT
+    (:func:`station_less_locks`), as setup found them. ``recording_matches`` waits for the
+    recording of each detection whose push names none.
     """
 
     eufy: EufySecurity
@@ -529,6 +542,7 @@ class EufyRuntimeData:
     station_recordings: StationRecordings | None = None
     lock_mqtt: EufyMqttAccount | None = None
     recording_matches: RecordingMatcher | None = None
+    mqtt_locks: tuple[str, ...] = ()
 
 
 type EufyConfigEntry = ConfigEntry[EufyRuntimeData]
