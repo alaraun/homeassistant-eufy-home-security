@@ -1618,7 +1618,10 @@ def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) ->
         push_needed_issue_id(entry.entry_id),
         mode_holds_detections_issue_prefix(entry.entry_id),
         recordings_pin_protected_issue_id(entry.entry_id, ""),
-        *(skipped_devices_issue_id(entry.entry_id, key) for key in _SKIP_ISSUES.values()),
+        *(
+            skipped_devices_issue_id(entry.entry_id, key)
+            for key in dict.fromkeys(_SKIP_ISSUES.values())
+        ),
     )
     cancel_login_limited_expiry(hass, entry.entry_id)
     stale = [
@@ -1667,8 +1670,8 @@ def sync_no_devices_issue(
 # None for ``no_did`` (no station, paired to none: another eufy product, no fault) or
 # ``orphan`` (a skipped station's issue says its paired devices are left out with it;
 # one paired to an unlisted station shows in diagnostics only). ``rtc_unavailable`` is a
-# WebRTC-only station the client could reach with its WebRTC link, which the integration
-# does not enable.
+# WebRTC-only station whose entry has the WebRTC inputs; the library builds it only with its
+# opt-in WebRTC link, which the integration does not enable.
 _SKIP_ISSUES: Final[Mapping[str, str]] = {
     "bad_did": ISSUE_STATION_P2P_ID_UNSUPPORTED,
     "bad_serial": ISSUE_DEVICE_SERIAL_UNSUPPORTED,
