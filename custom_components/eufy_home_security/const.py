@@ -677,3 +677,22 @@ ALARM_TEST_KEY: Final = "alarm_test"
 # On an accessory's siren: whether its on state comes from an alarm test, not from an
 # alarm the station runs; False while off.
 ATTR_ALARM_TEST: Final = "alarm_test"
+# A doorbell's quick responses (``quick_responses.py``): the select, the action and its fields.
+QUICK_RESPONSE_KEY: Final = "quick_response"
+SERVICE_PLAY_QUICK_RESPONSE: Final = "play_quick_response"
+ATTR_DEVICE_ID: Final = "device_id"
+ATTR_VOICE_ID: Final = "voice_id"
+# On the quick response select: option -> the response's id, for the action; unrecorded.
+ATTR_VOICE_IDS: Final = "voice_ids"
+# The library sends no quick response to this device (``reason``); nothing was sent.
+EXC_QUICK_RESPONSE_UNSUPPORTED: Final = "quick_response_unsupported"
+# The action's device is no device a station of a loaded account serves; nothing was sent.
+EXC_QUICK_RESPONSE_DEVICE_UNKNOWN: Final = "quick_response_device_unknown"
+# A response id that is no 32-bit integer; nothing was sent.
+EXC_QUICK_RESPONSE_ID_INVALID: Final = "quick_response_id_invalid"
+# The station refused the play or the list query (its code).
+EXC_QUICK_RESPONSE_REJECTED: Final = "quick_response_rejected"
+# No result for the play, or no list, within the library's command timeout.
+EXC_QUICK_RESPONSE_NO_ANSWER: Final = "quick_response_no_answer"
+# The station could not be reached (session, key or cloud); see its repairs.
+EXC_QUICK_RESPONSE_UNREACHABLE: Final = "quick_response_unreachable"

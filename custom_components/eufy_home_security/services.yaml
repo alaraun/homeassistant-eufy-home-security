@@ -123,3 +123,21 @@ stop_recording:
     entity:
       integration: eufy_home_security
       domain: camera
+
+play_quick_response:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: eufy_home_security
+    voice_id:
+      required: true
+      example: 1
+      selector:
+        number:
+          min: -2147483648
+          max: 2147483647
+          step: 1
+          mode: box

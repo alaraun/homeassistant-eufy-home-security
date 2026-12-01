@@ -613,6 +613,29 @@ Which cameras get these: [devices.md](devices.md#pan-tilt-presets-and-zoom).
   default preset (T8419, T8423, T8W11) shows its **Default preset** but refuses a
   change and `make_default`. Nothing is sent.
 
+## Doorbell quick responses
+
+Quick responses are the short recorded messages a doorbell plays to a visitor ("We will
+be right there", your own recordings). Which doorbells, stations and firmware get them:
+[devices.md](devices.md#doorbell-quick-responses). Declared from the eufy app, not tested
+on a doorbell.
+
+| Entity or action | Effect |
+|---|---|
+| **Quick response** select | Picking a response plays it. Shows no current option: playing is an action. Its `voice_ids` attribute maps each option to its id |
+| `eufy_home_security.play_quick_response` | `device_id` (the doorbell's device) and `voice_id`: plays that response, also on a doorbell without a list (T8221) |
+
+- The select reads the doorbell's list once after Home Assistant starts and after each
+  reload of the entry, and again on `homeassistant.update_entity` for it (after recording
+  a new response in the eufy app). A failed read logs one warning and keeps the last list;
+  a failed first read leaves the select without options until a read succeeds. Whether a
+  read wakes a battery doorbell is not measured.
+- A play returns once the station took it; nothing reports that the doorbell played it.
+- A doorbell its station gives no quick responses refuses the action with the reason
+  (such as a station firmware below the bound), and so does an id outside
+  -2147483648 to 2147483647. Nothing is sent.
+- A response without a name shows as its id; a name used twice gets its id appended.
+
 ## Standalone battery cameras and doorbells
 
 - A camera or doorbell without a HomeBase is its own device with an alarm panel,

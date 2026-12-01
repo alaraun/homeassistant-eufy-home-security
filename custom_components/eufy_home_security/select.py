@@ -28,16 +28,29 @@ plus the current mode when it is another one (Off, an unknown code), which is sh
 refused on write. Picking one calls ``Station.async_set_guard_mode`` with the mode's
 code and shows the mode the station applied; ``GuardModeChanged`` and
 ``StationStateChanged`` reach it through the coordinator, as they reach the panel.
+
+**Quick response** (one per doorbell the library sends quick responses and their list
+to, ``quick_responses.offers_list``): picking an option plays that response
+(``Station.async_play_quick_response``); playing is an action, so no option is ever
+current. Options are the responses' names from the doorbell's list
+(``quick_responses.option_ids``), read once after the entity is added and again on
+``homeassistant.update_entity``, a failure logged once and keeping the last list (a
+removal cancels the first read); the ``voice_ids``
+attribute maps each option to the id the ``play_quick_response`` action takes.
+Available while the station's session is up.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import TYPE_CHECKING, override
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -56,11 +69,13 @@ from eufy_home_security import (
     redact_serial,
 )
 
-from . import detections, errors, presets, runtime
+from . import detections, errors, presets, quick_responses, runtime
 from .const import (
+    ATTR_VOICE_IDS,
     DEFAULT_PRESET_KEY,
     LIVE_PRESET_CAMERA_DEFAULT,
     LIVE_PRESET_KEY,
+    QUICK_RESPONSE_KEY,
     SECURITY_MODE_KEY,
 )
 from .coordinator import StationCoordinator
@@ -105,7 +120,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add every writable enum setting of every station and paired device, each station's
-    security mode, and the default preset of every pan/tilt camera."""
+    security mode, the default preset of every pan/tilt camera and the quick response
+    select of every doorbell that has one."""
     del hass  # the coordinators carry everything this platform needs
     entities: list[SelectEntity] = [
         EufySettingSelect(coordinator, spec)
@@ -122,6 +138,12 @@ async def async_setup_entry(
     entities.extend(
         EufySecurityModeSelect(coordinator)
         for coordinator in entry.runtime_data.coordinators.values()
+    )
+    entities.extend(
+        EufyQuickResponseSelect(coordinator, device_sn)
+        for coordinator in entry.runtime_data.coordinators.values()
+        for device_sn in detections.paired_device_kinds(coordinator.station)
+        if quick_responses.offers_list(coordinator.station, device_sn)
     )
     streams = runtime.streaming(entry)
     if streams is not None:
@@ -415,3 +437,71 @@ class EufySecurityModeSelect(EufyStationEntity, SelectEntity):
             ) from err
         self.coordinator.async_apply_guard_mode(applied)
         self.async_write_ha_state()
+
+
+def _cancel(task: asyncio.Task[None]) -> None:
+    task.cancel()
+
+
+class EufyQuickResponseSelect(EufyPushAvailability, EufyDeviceEntity, SelectEntity):
+    """A doorbell's quick responses: picking one plays it; no option is current."""
+
+    _attr_translation_key = QUICK_RESPONSE_KEY
+    # No current option (SelectEntity's default None): playing is an action.
+    _unrecorded_attributes = frozenset({ATTR_VOICE_IDS})
+
+    def __init__(self, coordinator: StationCoordinator, device_sn: str) -> None:
+        super().__init__(coordinator, device_sn, QUICK_RESPONSE_KEY)
+        self._serial = device_sn
+
+    def _choices(self) -> dict[str, int]:
+        return quick_responses.option_ids(self.coordinator.station.quick_responses(self._serial))
+
+    @property
+    @override
+    def options(self) -> list[str]:
+        """The responses of the last list read, in the doorbell's order; empty before one."""
+        return list(self._choices())
+
+    @property
+    @override
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        """``voice_ids``: option -> the id ``play_quick_response`` takes."""
+        return {ATTR_VOICE_IDS: self._choices()}
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Read the doorbell's list once in the background; setup does not wait for it.
+        Removing the entity cancels a read still running, so nothing writes its state."""
+        await super().async_added_to_hass()
+        task = self.coordinator.config_entry.async_create_background_task(
+            self.hass,
+            self._async_read_at_setup(),
+            f"{QUICK_RESPONSE_KEY} list {redact_serial(self._serial)}",
+        )
+        self.async_on_remove(lambda: _cancel(task))
+
+    async def _async_read_at_setup(self) -> None:
+        if await self._async_read():
+            self.async_write_ha_state()
+
+    async def _async_read(self) -> bool:
+        """Read the list; a failure is one WARNING line, no traceback, and the last list
+        (none before a first read) stays."""
+        try:
+            await quick_responses.async_read(self.coordinator, self._serial)
+        except HomeAssistantError as err:
+            _LOGGER.warning("%s: quick responses not read: %s", self.entity_id, err)
+            return False
+        return True
+
+    @override
+    async def async_update(self) -> None:
+        """Read the list again (``homeassistant.update_entity``). Home Assistant does not
+        raise an update's error to the caller, so a failure is only logged."""
+        await self._async_read()
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Play the response named ``option``; Home Assistant has checked it is an option."""
+        await quick_responses.async_play(self.coordinator, self._serial, self._choices()[option])

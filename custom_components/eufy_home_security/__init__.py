@@ -42,6 +42,7 @@ from . import (
     history,
     homebase,
     preset_upload,
+    quick_responses,
     recording_match,
     recording_plays,
     recordings,
@@ -244,13 +245,14 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Serve the bundled dashboard cards, keep their resources current, and register the
     websocket commands (station recordings, preset pictures, settings layout, HomeBase
-    and arming groups) and the thumbnail view."""
+    and arming groups), the thumbnail view and the ``play_quick_response`` action."""
     del config  # config entries only
     await card.async_setup_card(hass)
     station_recordings.async_setup(hass)
     preset_upload.async_setup(hass)
     settings_layout.async_setup(hass)
     homebase.async_setup(hass)
+    quick_responses.async_setup(hass)
     return True
 
 

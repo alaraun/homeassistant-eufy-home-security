@@ -591,6 +591,24 @@
     },
     "garage_other_door_moving": {
       "message": "The other garage door on this camera is still moving. Try again when it has stopped."
+    },
+    "quick_response_unsupported": {
+      "message": "{device} gets no quick responses through its station: {reason}. Nothing was sent."
+    },
+    "quick_response_device_unknown": {
+      "message": "The device is not a doorbell of a loaded eufy account, so nothing was sent. Pick the doorbell's own device; after changing devices in the eufy app, use Refresh device list."
+    },
+    "quick_response_id_invalid": {
+      "message": "{voice_id} is not a quick response id, so nothing was sent. Use a whole number from -2147483648 to 2147483647, as the doorbell's Quick response select lists them."
+    },
+    "quick_response_rejected": {
+      "message": "{station} refused the quick response request for {device} with code {code}. Check in the eufy app that the doorbell is online and offers quick responses, then try again."
+    },
+    "quick_response_no_answer": {
+      "message": "{station} did not answer the quick response request for {device} in time, so it may or may not have reached the doorbell. Try again later."
+    },
+    "quick_response_unreachable": {
+      "message": "The quick response request for {device} did not reach {station}. Home Assistant keeps reconnecting; check that the station is powered on and reachable and look under Settings > System > Repairs for this account, then try again."
     }
   },
   "entity": {
@@ -690,6 +708,9 @@
       },
       "security_mode": {
         "name": "Security mode"
+      },
+      "quick_response": {
+        "name": "Quick response"
       }
     },
     "siren": {
@@ -980,6 +1001,20 @@
     "stop_recording": {
       "name": "Stop recording",
       "description": "Ends the clip the camera is recording now. The part recorded so far is saved in the event history as a complete clip, and the Record clip action returns."
+    },
+    "play_quick_response": {
+      "name": "Play quick response",
+      "description": "Plays one of a doorbell's quick responses, the short recorded messages the eufy app offers a visitor. Returns once the station took the request; nothing reports that the doorbell played it. Declared from the eufy app, not tested on a doorbell.",
+      "fields": {
+        "device_id": {
+          "name": "Doorbell",
+          "description": "The doorbell's device."
+        },
+        "voice_id": {
+          "name": "Response id",
+          "description": "The response's id: the doorbell's Quick response select lists them in its voice_ids attribute."
+        }
+      }
     }
   }
 }
