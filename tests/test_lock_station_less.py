@@ -198,6 +198,7 @@ def clients(
         scan_regions: bool = False,
         country: str | Sequence[str] = "",
         local_networks: Sequence[IPv4Network] | None = None,
+        rtc: bool = False,
     ) -> EufySecurity:
         cloud = clouds[email]
         stamp_product_codes(cloud)
@@ -214,6 +215,7 @@ def clients(
             country=country,
             timezone=hass.config.time_zone,
             local_networks=local_networks,
+            rtc=rtc,
         )
         built.append(eufy)
         return eufy
@@ -458,8 +460,8 @@ async def test_a_lock_behind_a_station_only_webrtc_reaches_leaves_the_repair(
     assert issue is not None
     assert issue.translation_placeholders is not None
     listed = issue.translation_placeholders["devices"]
-    assert redact_serial(WEBRTC_STATION_SN) in listed
-    assert redact_serial(LOCK_SN) not in listed
+    assert errors.markdown_literal(redact_serial(WEBRTC_STATION_SN)) in listed
+    assert errors.markdown_literal(redact_serial(LOCK_SN)) not in listed
     assert state_of(hass, lock_id(hass)) == STATE_UNKNOWN
     assert len(accounts) == 1
 

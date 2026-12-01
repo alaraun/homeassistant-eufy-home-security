@@ -163,6 +163,16 @@
               "extra_countries": "Empty by default. eufy lists a home shared with this account only to a sign-in with the country of the account that shared it. Add that country when it differs from the sign-in country. A change asks eufy once for the devices under every country.",
               "scan_regions": "Off by default. A sign-in country that listed no devices is not asked again. On: every device list asks each of them (Refresh device list, the session check, the hourly refresh for a camera without a HomeBase), so a device added later shows up; asking one whose session has run out signs in to it."
             }
+          },
+          "experimental": {
+            "name": "WebRTC stations (experimental)",
+            "description": "Not tested on hardware.",
+            "data": {
+              "webrtc_stations": "Stations reached only over WebRTC"
+            },
+            "data_description": {
+              "webrtc_stations": "Off by default. Adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices. You get guard mode, settings and events, but no video: no live view, recordings or snapshots. Not tested on hardware, so turn it off if the station misbehaves."
+            }
           }
         }
       }
@@ -361,15 +371,23 @@
     },
     "station_webrtc_only": {
       "title": "eufy station needs WebRTC for {account}",
-      "description": "The eufy account {account} lists a station the eufy app reaches only over its WebRTC connection, which this integration does not support yet: {devices} (the station and the devices paired to it). They are left out, except a Wi-Fi lock paired to the station, which the integration serves over eufy's MQTT broker and does not list here; the account's other stations work as usual. This repair is checked again on every reload and on Refresh device list."
+      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). Its entry in eufy's device list lacks the details Home Assistant needs to connect over WebRTC, so it and its devices are left out, except a Wi-Fi lock paired to the station, which the integration serves over eufy's MQTT broker and does not list here; the account's other stations work as usual. This repair is checked again on every reload and on Refresh device list."
+    },
+    "station_webrtc_option": {
+      "title": "eufy station needs an experimental option for {account}",
+      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). Home Assistant leaves them out, except a Wi-Fi lock paired to the station, which it serves over eufy's MQTT broker. To add them, turn on the option Stations reached only over WebRTC (the integration → Configure). They then get guard mode, settings and events, but no video. The option is experimental and not tested on hardware."
+    },
+    "station_webrtc_unavailable": {
+      "title": "eufy WebRTC station still missing for {account}",
+      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). The option Stations reached only over WebRTC is on, but Home Assistant could not load the WebRTC part of the eufy library (the aioice package), so they are still left out, except a Wi-Fi lock paired to the station, which is served over eufy's MQTT broker. Restart Home Assistant, which installs a missing aioice. If this repair stays, open an issue with the diagnostics download."
     },
     "station_p2p_id_unsupported": {
       "title": "eufy station not supported for {account}",
-      "description": "The eufy account {account} lists a station whose P2P id local connections do not accept: {devices}. The eufy app does not connect to it locally either, so Home Assistant leaves it and the devices paired to it out; the account's other stations work as usual. Nothing in Home Assistant can change that. This repair is checked again on every reload and on Refresh device list."
+      "description": "The eufy account {account_markdown} lists a station whose P2P id local connections do not accept: {devices}. The eufy app does not connect to it locally either, so Home Assistant leaves it and the devices paired to it out; the account's other stations work as usual. Nothing in Home Assistant can change that. This repair is checked again on every reload and on Refresh device list."
     },
     "device_serial_unsupported": {
       "title": "eufy device not supported for {account}",
-      "description": "The eufy account {account} lists a device whose serial number is not only letters and digits: {devices}. Home Assistant cannot name it, so it leaves it out (and, for a station, the devices paired to it); the account's other devices work as usual. This repair is checked again on every reload and on Refresh device list. If the device shows in the eufy app, open an issue with the diagnostics download."
+      "description": "The eufy account {account_markdown} lists a device whose serial number is not only letters and digits: {devices}. Home Assistant cannot name it, so it leaves it out (and, for a station, the devices paired to it); the account's other devices work as usual. This repair is checked again on every reload and on Refresh device list. If the device shows in the eufy app, open an issue with the diagnostics download."
     }
   },
   "exceptions": {

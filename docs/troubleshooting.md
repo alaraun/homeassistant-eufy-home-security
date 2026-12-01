@@ -38,7 +38,10 @@ given up for Local Advanced Encryption in `pin_protected_by_camera`), cloud push
 (`detection_delivery`), whether each camera gets a live stream and why (`live_support`:
 its grade, `verified`, `declared` or `unknown`, and the library's reason), options,
 `models` (how the library knows each product code; see
-[devices.md](devices.md#other-models)) and `account_report`: every device eufy's lists
+[devices.md](devices.md#other-models)), `skipped_devices` (each device the integration
+builds nothing for, by shortened serial, and the library's reason: `webrtc_only` and
+`rtc_unavailable` are the stations of the three WebRTC repairs below and their devices)
+and `account_report`: every device eufy's lists
 name for the account, whether the integration serves it, its firmware, and whether
 eufy's keys for it are usable; `unserved_devices` lists each device no station of the
 entry serves and what serves it (`mqtt`: a Wi-Fi lock served over eufy's MQTT broker;
@@ -64,7 +67,9 @@ an account where no device was found too.
 | No eufy devices found | no eufy region lists a device for the account | check the account sees the devices in the eufy app and the **eufy sign-in country** option matches the country the app signs in with, add the country of anyone who shared a home with it as an extra country (experimental; [network.md](network.md#eufy-sign-in-country)), or turn on **Look for devices under every sign-in country on each refresh**, press **Refresh device list**; see [network.md](network.md#eufy-regions). Still none: open an issue with the diagnostics download |
 | eufy invitation not accepted | the account has an invitation it has not accepted (a home or device shared with it; with devices listed, read on **Refresh device list**); the repair names the home or device and who sent it | **Fix** shows each open invitation in turn, with a code field when the sender protected it; after the last one Home Assistant reloads and asks eufy once more for the devices. Or accept it in the eufy app, signed in with this account, then **Fix** loads the devices. See [network.md](network.md#eufy-account) |
 | eufy station not supported | eufy lists a station whose P2P id local connections do not accept; the eufy app does not connect to it locally either. The repair names it by its model and last four serial characters. It and its paired devices are left out; the account's other stations work | none in Home Assistant; it is checked again on every reload and **Refresh device list** |
-| eufy station needs WebRTC | eufy lists a station the eufy app reaches only over its WebRTC connection (decided per station as the eufy app does, e.g. the HomeBase Professional S1 T9000 or the NVR T8N00), which the integration does not support yet. It and its paired devices are left out, named by model and last four serial characters, except a Wi-Fi lock paired to it, which is served over eufy's MQTT broker ([usage.md](usage.md#locks)); the account's other stations work | none in Home Assistant; it is checked again on every reload and **Refresh device list** |
+| eufy station needs WebRTC | eufy lists a station the eufy app reaches only over its WebRTC connection (decided per station as the eufy app does, e.g. the HomeBase Professional S1 T9000 or the NVR T8N00), but its entry in eufy's device list lacks what Home Assistant needs to connect that way (`webrtc_only` in the diagnostics). It and its paired devices are left out, named by model and last four serial characters, except a Wi-Fi lock paired to it, which is served over eufy's MQTT broker ([usage.md](usage.md#locks)); the account's other stations work | none in Home Assistant, the WebRTC stations option included; it is checked again on every reload and **Refresh device list**. If it stays, open an issue with the diagnostics download |
+| eufy station needs an experimental option | eufy lists such a station whose entry has what the connection needs, while the option **Stations reached only over WebRTC** is off (`rtc_unavailable` in the diagnostics). It and its paired devices are left out, named as above | turn the option on: experimental, no video, not tested on hardware; see [usage.md](usage.md#webrtc-stations) |
+| eufy WebRTC station still missing | the option **Stations reached only over WebRTC** is on, but Home Assistant could not load the WebRTC part of the eufy library (the `aioice` package), so such a station is still left out (`rtc_unavailable` in the diagnostics) | restart Home Assistant, which installs a missing `aioice`. If the repair stays, look in the log for `aioice` or `Requirements for eufy_home_security` errors, and open an issue with the diagnostics download (`skipped_devices` shows `rtc_unavailable`) |
 | eufy device not supported | eufy lists a device whose serial number is not only letters and digits; it is left out (a station with its paired devices) | none in Home Assistant; if the device shows in the eufy app, open an issue with the diagnostics download |
 | Camera event history is not kept | no host directory mounted at `/media` (Container) | see [usage.md](usage.md#event-history) |
 | eufy detections need cloud push | cloud push is off, and a station does not send its cameras' detections over the LAN (a standalone camera, a HomeBase 2, a model not yet checked); their detection sensors stay off | **Fix** switches cloud push on and reloads; or ignore it to leave push off; see [usage.md](usage.md#cloud-push) |
@@ -147,4 +152,7 @@ link took.
 - **Recordings protected by the eufy app's Local Advanced Encryption** are not saved
   or played in Home Assistant (a repair names the camera); see
   [usage.md](usage.md#event-videos).
+- **Stations the eufy app reaches only over WebRTC** (HomeBase Professional S1, NVR):
+  only with an experimental option, without video, not tested on hardware; see
+  [usage.md](usage.md#webrtc-stations).
 - Not supported: firmware installation.

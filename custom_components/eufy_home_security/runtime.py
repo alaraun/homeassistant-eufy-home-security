@@ -235,6 +235,7 @@ def build_client(
     scan_regions: bool = False,
     country: str | Sequence[str] = "",
     local_networks: Sequence[IPv4Network] | None = None,
+    rtc: bool = False,
 ) -> EufySecurity:
     """Build a ``EufySecurity`` on the account store: the single construction site.
 
@@ -254,6 +255,8 @@ def build_client(
     sends Home Assistant's time zone, as the eufy app sends the phone's.
     ``local_networks`` are this host's networks (:func:`async_local_networks`), passed
     only by entry setup; ``None`` leaves the library to read the host's interfaces.
+    ``rtc`` builds the stations the eufy app reaches only over WebRTC (the entry's
+    experimental option); a flow's client keeps the library default.
     """
     return EufySecurity(
         async_get_clientsession(hass),
@@ -266,6 +269,7 @@ def build_client(
         country=country,
         timezone=hass.config.time_zone,
         local_networks=local_networks,
+        rtc=rtc,
     )
 
 

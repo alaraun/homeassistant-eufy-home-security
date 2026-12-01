@@ -96,6 +96,7 @@ from . import detections
 from .const import (
     CONF_COUNTRY,
     CONF_MODE_HOLDS_DETECTIONS_REPAIR,
+    CONF_WEBRTC_STATIONS,
     DOMAIN,
     ERROR_CANNOT_CONNECT,
     ERROR_INVALID_AUTH,
@@ -203,6 +204,8 @@ from .const import (
     ISSUE_SESSION_REPLACED,
     ISSUE_STATION_P2P_ID_UNSUPPORTED,
     ISSUE_STATION_WEBRTC_ONLY,
+    ISSUE_STATION_WEBRTC_OPTION,
+    ISSUE_STATION_WEBRTC_UNAVAILABLE,
     ISSUE_VARIANT_RESET,
     MEDIA_DOCS_URL,
 )
@@ -1641,10 +1644,7 @@ def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) ->
         push_needed_issue_id(entry.entry_id),
         mode_holds_detections_issue_prefix(entry.entry_id),
         recordings_pin_protected_issue_id(entry.entry_id, ""),
-        *(
-            skipped_devices_issue_id(entry.entry_id, key)
-            for key in dict.fromkeys(_SKIP_ISSUES.values())
-        ),
+        *(skipped_devices_issue_id(entry.entry_id, key) for key in _SKIP_ISSUE_KEYS),
     )
     cancel_login_limited_expiry(hass, entry.entry_id)
     stale = [
@@ -1693,14 +1693,24 @@ def sync_no_devices_issue(
 # None for ``no_did`` (no station, paired to none: another eufy product, no fault) or
 # ``orphan`` (a skipped station's issue says its paired devices are left out with it;
 # one paired to an unlisted station shows in diagnostics only). ``rtc_unavailable`` is a
-# WebRTC-only station whose entry has the WebRTC inputs; the library builds it only with its
-# opt-in WebRTC link, which the integration does not enable.
+# WebRTC-only station whose entry has the WebRTC inputs: the experimental WebRTC option
+# serves it. ``webrtc_only`` lacks those inputs, so the option cannot.
 _SKIP_ISSUES: Final[Mapping[str, str]] = {
     "bad_did": ISSUE_STATION_P2P_ID_UNSUPPORTED,
     "bad_serial": ISSUE_DEVICE_SERIAL_UNSUPPORTED,
     "webrtc_only": ISSUE_STATION_WEBRTC_ONLY,
-    "rtc_unavailable": ISSUE_STATION_WEBRTC_ONLY,
+    "rtc_unavailable": ISSUE_STATION_WEBRTC_OPTION,
 }
+# With the option on, ``rtc_unavailable`` means the library could not load its WebRTC
+# part (aioice): an issue that says the option is on, not one that offers it.
+_SKIP_ISSUES_WEBRTC_ON: Final[Mapping[str, str]] = {
+    **_SKIP_ISSUES,
+    "rtc_unavailable": ISSUE_STATION_WEBRTC_UNAVAILABLE,
+}
+# Every skip issue key, in a fixed order: each sync and the reload cleanup cover all.
+_SKIP_ISSUE_KEYS: Final[tuple[str, ...]] = tuple(
+    dict.fromkeys([*_SKIP_ISSUES.values(), *_SKIP_ISSUES_WEBRTC_ON.values()])
+)
 
 
 def skipped_devices_issue_id(entry_id: str, key: str) -> str:
@@ -1711,21 +1721,24 @@ def skipped_devices_issue_id(entry_id: str, key: str) -> str:
 def sync_skipped_devices_issues(
     hass: HomeAssistant, entry: ConfigEntry[Any], skipped: Iterable[SkippedDevice]
 ) -> None:
-    """Show one issue per issue key of :data:`_SKIP_ISSUES` the device list's skip reasons
-    map to (its devices in list order); withdraw the others.
+    """Show one issue per issue key the device list's skip reasons map to (its devices in
+    list order); withdraw the others.
 
-    Non-fixable: nothing in Home Assistant or the eufy app makes local connections
-    accept such a device. The placeholders are the account's label and the devices'
-    serials as the library redacts them (model prefix and last four characters).
+    The keys are :data:`_SKIP_ISSUES`, or :data:`_SKIP_ISSUES_WEBRTC_ON` while the entry's
+    WebRTC stations option is on (read as setup reads it). Non-fixable: the WebRTC option
+    issue names the option that serves its stations; for the others nothing in Home
+    Assistant or the eufy app makes local connections accept such a device. The
+    placeholders are the account's label as it is for the title, and escaped for the
+    markdown description with the devices' serials as the library redacts them (model
+    prefix, ``***`` and the last four characters).
     """
     skipped = tuple(skipped)
-    for key in dict.fromkeys(_SKIP_ISSUES.values()):
+    webrtc_on = entry.options.get(CONF_WEBRTC_STATIONS, False) is True
+    keys = _SKIP_ISSUES_WEBRTC_ON if webrtc_on else _SKIP_ISSUES
+    account = account_label(entry)
+    for key in _SKIP_ISSUE_KEYS:
         issue_id = skipped_devices_issue_id(entry.entry_id, key)
-        labels = [
-            device.device_sn_redacted
-            for device in skipped
-            if _SKIP_ISSUES.get(device.reason) == key
-        ]
+        labels = [device.device_sn_redacted for device in skipped if keys.get(device.reason) == key]
         if not labels:
             ir.async_delete_issue(hass, DOMAIN, issue_id)
             continue
@@ -1738,8 +1751,9 @@ def sync_skipped_devices_issues(
             severity=ir.IssueSeverity.WARNING,
             translation_key=key,
             translation_placeholders={
-                "account": account_label(entry),
-                "devices": ", ".join(labels),
+                "account": account,
+                "account_markdown": markdown_literal(account),
+                "devices": ", ".join(markdown_literal(label) for label in labels),
             },
         )
 

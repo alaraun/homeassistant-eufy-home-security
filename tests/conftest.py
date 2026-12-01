@@ -310,6 +310,12 @@ def client_local_networks() -> list[Sequence[IPv4Network] | None]:
 
 
 @pytest.fixture
+def client_rtc() -> list[bool]:
+    """The ``rtc`` each client of ``built_clients`` was built with, in order."""
+    return []
+
+
+@pytest.fixture
 def client_options() -> dict[str, Any]:
     """Extra ``EufySecurity`` keyword arguments for every client ``built_clients`` builds."""
     return {}
@@ -322,6 +328,7 @@ def built_clients(
     fake_station: FakeStation,
     client_countries: list[str | list[str]],
     client_local_networks: list[Sequence[IPv4Network] | None],
+    client_rtc: list[bool],
     client_options: dict[str, Any],
 ) -> list[EufySecurity]:
     """Replace ``runtime.build_client``; returns every client built, in order.
@@ -329,8 +336,9 @@ def built_clients(
     The replacement keeps Home Assistant's real account ``Store`` and forwards the
     caller's password as it is, ``None`` from setup included, never the testing
     helper's synthetic default. It sends Home Assistant's time zone, as the real one
-    does, records the login country in ``client_countries`` and the host networks in
-    ``client_local_networks``, and passes ``client_options`` on.
+    does, records the login country in ``client_countries``, the host networks in
+    ``client_local_networks`` and the WebRTC opt-in in ``client_rtc``, and passes
+    ``client_options`` on.
     """
     built: list[EufySecurity] = []
 
@@ -344,6 +352,7 @@ def built_clients(
         scan_regions: bool = False,
         country: str | Sequence[str] = "",
         local_networks: Sequence[IPv4Network] | None = None,
+        rtc: bool = False,
     ) -> EufySecurity:
         stamp_product_codes(fake_cloud)
         eufy = build_eufy_security(
@@ -358,11 +367,13 @@ def built_clients(
             country=country,
             timezone=hass.config.time_zone,
             local_networks=local_networks,
+            rtc=rtc,
             **client_options,
         )
         built.append(eufy)
         client_countries.append(country if isinstance(country, str) else list(country))
         client_local_networks.append(local_networks)
+        client_rtc.append(rtc)
         return eufy
 
     monkeypatch.setattr(runtime, "build_client", build)

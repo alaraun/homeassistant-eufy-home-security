@@ -1,4 +1,4 @@
-"""The entry's eighteen options, driven through the real options flow.
+"""The entry's nineteen options, driven through the real options flow.
 
 Each option but the recording length and the sessions per HomeBase is read once at
 setup, so the automatic reload is what applies a change.
@@ -52,6 +52,7 @@ from custom_components.eufy_home_security.const import (
     CONF_SCAN_REGIONS,
     CONF_SESSION_PROBE,
     CONF_STATION_SESSIONS,
+    CONF_WEBRTC_STATIONS,
     DEFAULT_ALARM_TIMEOUT_MINUTES,
     DEFAULT_DETECTION_HOLD_SECONDS,
     DEFAULT_EVENT_HISTORY_DAYS,
@@ -63,6 +64,7 @@ from custom_components.eufy_home_security.const import (
     OPTIONS_SECTION_CAMERA_IMAGES,
     OPTIONS_SECTION_DETECTIONS,
     OPTIONS_SECTION_EUFY_ACCOUNT,
+    OPTIONS_SECTION_EXPERIMENTAL,
     OPTIONS_SECTION_HISTORY,
     OPTIONS_SECTION_LIVE_VIEW,
     OPTIONS_SECTION_MORE_COUNTRIES,
@@ -93,7 +95,7 @@ def _registered(hass: HomeAssistant, domain: str, serial: str, key: str) -> str 
     return er.async_get(hass).async_get_entity_id(domain, DOMAIN, entity_unique_id(serial, key))
 
 
-async def test_the_options_form_offers_its_sixteen_options_with_their_defaults(
+async def test_the_options_form_offers_its_options_with_their_defaults(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
@@ -109,7 +111,8 @@ async def test_the_options_form_offers_its_sixteen_options_with_their_defaults(
     configuration. The refresh keyframe defaults to 1, the recording's first.
     The event history keeps 7 days, and the form's
     description names the folder it is written to. Event videos are off by default
-    (storage); the recording length is 30 s, HA's own camera.record default.
+    (storage); the recording length is 30 s, HA's own camera.record default. The
+    WebRTC stations are off by default: experimental, not tested on hardware.
     """
     entry = await set_up_warm(hass, seed_warm_cache)
 
@@ -126,7 +129,8 @@ async def test_the_options_form_offers_its_sixteen_options_with_their_defaults(
         OPTIONS_SECTION_HISTORY,
         OPTIONS_SECTION_EUFY_ACCOUNT,
         OPTIONS_SECTION_MORE_COUNTRIES,
-    ], "the options form does not show its seven sections, in order"
+        OPTIONS_SECTION_EXPERIMENTAL,
+    ], "the options form does not show its eight sections, in order"
     assert all(
         isinstance(group, section) and group.options["collapsed"] for group in sections.values()
     ), "every options section starts collapsed"
@@ -154,7 +158,8 @@ async def test_the_options_form_offers_its_sixteen_options_with_their_defaults(
         CONF_CLOUD_PUSH,
         CONF_EXTRA_COUNTRIES,
         CONF_SCAN_REGIONS,
-    ], "the options form does not offer exactly its eighteen options, in order"
+        CONF_WEBRTC_STATIONS,
+    ], "the options form does not offer exactly its nineteen options, in order"
     (
         hold,
         timeout,
@@ -174,6 +179,7 @@ async def test_the_options_form_offers_its_sixteen_options_with_their_defaults(
         push,
         extra_countries,
         scan_regions,
+        webrtc_stations,
     ) = markers
     assert hold.default() == DEFAULT_DETECTION_HOLD_SECONDS == 10
     assert timeout.default() == DEFAULT_ALARM_TIMEOUT_MINUTES == 10
@@ -199,6 +205,7 @@ async def test_the_options_form_offers_its_sixteen_options_with_their_defaults(
     assert videos.default() is False, "event videos take storage: opt-in only"
     assert length.default() == DEFAULT_RECORD_LENGTH_SECONDS == 30
     assert sessions.default() == DEFAULT_STATION_SESSIONS
+    assert webrtc_stations.default() is False, "the WebRTC stations are experimental: opt-in only"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -216,7 +223,12 @@ async def test_the_form_shows_each_stored_option_in_its_section(
     entry = await set_up_warm(
         hass,
         seed_warm_cache,
-        options={CONF_DETECTION_HOLD: 42, CONF_EXTRA_COUNTRIES: ["CH"], CONF_SCAN_REGIONS: True},
+        options={
+            CONF_DETECTION_HOLD: 42,
+            CONF_EXTRA_COUNTRIES: ["CH"],
+            CONF_SCAN_REGIONS: True,
+            CONF_WEBRTC_STATIONS: True,
+        },
     )
 
     result = await _open_options(hass, entry)
@@ -228,6 +240,7 @@ async def test_the_form_shows_each_stored_option_in_its_section(
     assert suggested[OPTIONS_SECTION_DETECTIONS, CONF_DETECTION_HOLD] == 42
     assert suggested[OPTIONS_SECTION_MORE_COUNTRIES, CONF_EXTRA_COUNTRIES] == ["CH"]
     assert suggested[OPTIONS_SECTION_MORE_COUNTRIES, CONF_SCAN_REGIONS] is True
+    assert suggested[OPTIONS_SECTION_EXPERIMENTAL, CONF_WEBRTC_STATIONS] is True
     assert suggested[OPTIONS_SECTION_EUFY_ACCOUNT, CONF_COUNTRY] == "EE"
     assert suggested[OPTIONS_SECTION_DETECTIONS, CONF_ALARM_TIMEOUT] is None, (
         "an option never stored shows its default, not a suggestion"
@@ -280,14 +293,14 @@ async def test_hold_and_timeout_outside_their_ranges_are_refused(
     await hass.async_block_till_done()
 
 
-async def test_the_saved_options_are_exactly_the_eighteen_offered(
+async def test_the_saved_options_are_exactly_the_nineteen_offered(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The save is rebuilt from the eighteen keys, eight bools, seven ints, a choice, a
+    """The save is rebuilt from the nineteen keys, nine bools, seven ints, a choice, a
     country and a country list; it reloads."""
 
     async def no_push(_eufy: EufySecurity) -> None:
@@ -319,6 +332,7 @@ async def test_the_saved_options_are_exactly_the_eighteen_offered(
             CONF_EVENT_VIDEOS: True,
             CONF_RECORD_LENGTH: 44.5,
             CONF_STATION_SESSIONS: 3.4,
+            CONF_WEBRTC_STATIONS: True,
         },
     )
 
@@ -341,8 +355,10 @@ async def test_the_saved_options_are_exactly_the_eighteen_offered(
         CONF_EVENT_VIDEOS: True,
         CONF_RECORD_LENGTH: 45,
         CONF_STATION_SESSIONS: 3,
+        CONF_WEBRTC_STATIONS: True,
     }
     assert type(entry.options[CONF_FAST_ACTIVITY_POLL]) is bool
+    assert type(entry.options[CONF_WEBRTC_STATIONS]) is bool
     assert type(entry.options[CONF_FAST_ACTIVITY_POLL_INTERVAL]) is int
     assert entry.runtime_data.coordinators[SYNTHETIC.station_sn].update_interval == timedelta(
         seconds=9
@@ -471,6 +487,51 @@ async def test_the_region_option_reaches_the_client_at_setup_and_on_a_reload(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_the_webrtc_option_reaches_the_client_at_setup_and_on_each_reload(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    client_rtc: list[bool],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """An entry that never saved it builds the client without WebRTC; turning it on and
+    off again each reload the entry with the new value."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    assert client_rtc == [False]
+
+    await _submit_options(hass, entry, {CONF_WEBRTC_STATIONS: True})
+    assert entry.options[CONF_WEBRTC_STATIONS] is True
+    assert client_rtc == [False, True]
+
+    await _submit_options(hass, entry, {CONF_WEBRTC_STATIONS: False})
+    assert dict(entry.options)[CONF_WEBRTC_STATIONS] is False
+    assert client_rtc == [False, True, False]
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("rtc", [False, True])
+async def test_build_client_hands_the_webrtc_option_to_the_library(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, rtc: bool
+) -> None:
+    """The real construction site passes ``rtc`` through, both values; a flow's client
+    (no argument) keeps the library default, off."""
+    seen: list[dict[str, Any]] = []
+
+    def capture(*_args: Any, **kwargs: Any) -> object:
+        seen.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(runtime, "EufySecurity", capture)
+
+    runtime.build_client(hass, SYNTHETIC.email, None, rtc=rtc)
+    runtime.build_client(hass, SYNTHETIC.email, None)
+
+    assert seen[0]["rtc"] is rtc
+    assert seen[1]["rtc"] is False
 
 
 @pytest.mark.parametrize("scan_regions", [False, True])

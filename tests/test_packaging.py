@@ -54,15 +54,22 @@ _REQUIRED_MANIFEST_KEYS = (
     "version",
 )
 
-# The integration's one runtime dependency: the eufy-home-security library,
-# which owns all eufy logic. cryptography is not declared: Home Assistant core
+# The integration's runtime dependency: the eufy-home-security library, which owns all
+# eufy logic, plus one package of its `rtc` extra (below). cryptography is not declared: Home Assistant core
 # pins it, and hassfest rejects a custom integration re-declaring a core
 # requirement. These tests hold the rule locally, including the PEP 440 shape.
 # An exact pin: Home Assistant installs a requirement only when the installed
 # version does not satisfy it, so a wildcard never upgrades an existing install.
-# The `mqtt` extra brings the MQTT client the locks served over eufy's broker need.
-_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt]==0.4.22"
-_SANCTIONED_REQUIREMENTS = [_LIBRARY_REQUIREMENT]
+# The `mqtt` extra brings the MQTT client the locks served over eufy's broker need, the
+# `rtc` extra the WebRTC link of the experimental WebRTC stations option (aioice).
+# Extras sorted, as `packaging` writes them.
+_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt,rtc]==0.4.22"
+# aioice again, on its own: Home Assistant's is_installed ignores extras, so an install
+# that already has the pinned library never gets the `rtc` extra's packages. Its own entry
+# is checked by name and installed at the next start where it is missing. The library's
+# range, not a pin: the two cannot conflict, and a test holds them equal.
+_AIOICE_REQUIREMENT = "aioice>=0.15.1,<0.16"
+_SANCTIONED_REQUIREMENTS = [_LIBRARY_REQUIREMENT, _AIOICE_REQUIREMENT]
 
 
 def _load_manifest() -> dict[str, Any]:
@@ -273,7 +280,7 @@ def test_manifest_key_order() -> None:
     )
 
 
-def test_requirements_declare_only_the_library() -> None:
+def test_requirements_declare_only_the_library_and_its_webrtc_dependency() -> None:
     requirements = _load_manifest()["requirements"]
 
     assert _requirement_violations(requirements) == [], (
@@ -293,22 +300,71 @@ def test_requirements_declare_only_the_library() -> None:
         "the requirement guard failed to flag a staged extra dependency — the "
         "detector stopped detecting"
     )
-    assert _requirement_violations([]) == [f"missing: {_LIBRARY_REQUIREMENT}"], (
-        "an empty requirements list must be refused as missing the library"
-    )
-    assert _requirement_violations([_LIBRARY_REQUIREMENT, _LIBRARY_REQUIREMENT]) == [
+    assert _requirement_violations([]) == [
+        f"missing: {entry}" for entry in _SANCTIONED_REQUIREMENTS
+    ], "an empty requirements list must be refused as missing the library"
+    assert _requirement_violations([*_SANCTIONED_REQUIREMENTS, _LIBRARY_REQUIREMENT]) == [
         f"duplicate: {_LIBRARY_REQUIREMENT}"
     ], "a duplicated entry must be refused even though every element is sanctioned"
-    assert _requirement_violations(["eufy-home-security>=0.1"]) == [
+    assert _requirement_violations(["eufy-home-security>=0.1", _AIOICE_REQUIREMENT]) == [
         "eufy-home-security>=0.1",
         f"missing: {_LIBRARY_REQUIREMENT}",
     ], (
         "the guard compares exact strings, not package names: the right package "
         "with the wrong specifier must be refused"
     )
-    assert _requirement_violations(["cryptography>=44.0.0", _LIBRARY_REQUIREMENT]) == [
+    assert _requirement_violations(["cryptography>=44.0.0", *_SANCTIONED_REQUIREMENTS]) == [
         "cryptography>=44.0.0"
     ], "re-adding cryptography, which Home Assistant core pins, must be refused"
+
+
+def _extra_requirement_mismatches(
+    manifest: list[str], library_requires: list[str], extra: str
+) -> list[str]:
+    """How the manifest's own entries for the packages of the library's ``extra`` differ
+    from the library's Requires-Dist under that extra: each package missing, or with
+    another specifier set, or with a marker or extras of its own.
+
+    Compared as parsed specifier sets, so ``<0.16,>=0.15.1`` equals ``>=0.15.1,<0.16``.
+    """
+    own = {canonicalize_name(req.name): req for req in map(Requirement, manifest)}
+    problems: list[str] = []
+    for entry in library_requires:
+        wanted = Requirement(entry)
+        if wanted.marker is None or not wanted.marker.evaluate({"extra": extra}):
+            continue
+        name = canonicalize_name(wanted.name)
+        have = own.get(name)
+        if have is None:
+            problems.append(f"missing: {name}{wanted.specifier}")
+        elif have.specifier != wanted.specifier or have.marker or have.extras:
+            problems.append(f"{have} is not {name}{wanted.specifier}")
+    return problems
+
+
+def test_the_manifest_declares_the_webrtc_extra_packages_with_the_library_ranges() -> None:
+    """Every package of the library's ``rtc`` extra is a manifest requirement of its own,
+    with the library's range (read from the installed library's metadata), so a pin bump
+    that moves the range fails here."""
+    library_requires = importlib.metadata.requires("eufy-home-security") or []
+    rtc = [r for r in library_requires if "extra == 'rtc'" in r or 'extra == "rtc"' in r]
+    assert rtc, f"the installed library declares no rtc extra: {library_requires}"
+    requirements = _load_manifest()["requirements"]
+
+    assert _extra_requirement_mismatches(requirements, library_requires, "rtc") == []
+
+    # Fail-first: a missing entry, another range and a marker are each flagged.
+    lib = ["aioice>=0.15.1,<0.16 ; extra == 'rtc'", "aiomqtt>=2.2,<3 ; extra == 'mqtt'"]
+    assert _extra_requirement_mismatches([_LIBRARY_REQUIREMENT], lib, "rtc") == [
+        "missing: aioice<0.16,>=0.15.1"
+    ]
+    assert _extra_requirement_mismatches(["aioice>=0.15.1,<0.17"], lib, "rtc") == [
+        "aioice<0.17,>=0.15.1 is not aioice<0.16,>=0.15.1"
+    ]
+    assert _extra_requirement_mismatches(
+        ["aioice>=0.15.1,<0.16; python_version<'3'"], lib, "rtc"
+    ) == ['aioice<0.16,>=0.15.1; python_version < "3" is not aioice<0.16,>=0.15.1']
+    assert _extra_requirement_mismatches(["aioice<0.16,>=0.15.1"], lib, "rtc") == []
 
 
 def test_requirements_are_valid_pep_440_and_not_pinned_by_home_assistant() -> None:
@@ -398,6 +454,14 @@ def test_component_tree_is_integration_only(tmp_path: Path) -> None:
     assert not _defines_argument_parser(
         '"""A docstring merely naming ArgumentParser must not trip the guard."""\n'
     ), "the tree guard flags a mention in a docstring — it is grepping, not parsing"
+
+
+def test_the_dev_environment_pins_the_manifest_requirements() -> None:
+    """The dev group carries every manifest requirement exactly as the manifest writes
+    it, extras included, so the tests run with what Home Assistant installs."""
+    pyproject = tomllib.loads(_PYPROJECT_PATH.read_text())
+    dev = pyproject["dependency-groups"]["dev"]
+    assert [entry for entry in _SANCTIONED_REQUIREMENTS if entry not in dev] == []
 
 
 def test_hacs_and_test_harness_pin_the_same_core() -> None:
@@ -684,8 +748,8 @@ def _option_texts(step: dict[str, Any], part: str) -> dict[str, str]:
     return {key: text for texts in step["sections"].values() for key, text in texts[part].items()}
 
 
-def test_the_options_flow_offers_exactly_its_eighteen_options() -> None:
-    """The entry's options are exactly these eighteen; a new one needs a deliberate change here.
+def test_the_options_flow_offers_exactly_its_nineteen_options() -> None:
+    """The entry's options are exactly these nineteen; a new one needs a deliberate change here.
 
     The detection hold (seconds) and the alarm safety-net timeout (minutes) default
     to 10. The mode-holds-detections repair shows by default. The live snapshot is
@@ -700,8 +764,9 @@ def test_the_options_flow_offers_exactly_its_eighteen_options() -> None:
     folder. Event videos are off by default (storage) and
     the recording length defaults to 30 s, HA's own camera.record default. The
     sessions per HomeBase take the library's range and default, applied to running
-    stations. No config entry update listener is registered beside the reloading
-    options flow.
+    stations. The WebRTC stations are off by default, in the experimental section: the
+    link is not tested on hardware. No config entry update listener is registered beside
+    the reloading options flow.
     """
     from eufy_home_security import DEFAULT_STATION_SESSIONS
     from homeassistant.config_entries import OptionsFlowWithReload
@@ -731,10 +796,12 @@ def test_the_options_flow_offers_exactly_its_eighteen_options() -> None:
         CONF_SCAN_REGIONS,
         CONF_SESSION_PROBE,
         CONF_STATION_SESSIONS,
+        CONF_WEBRTC_STATIONS,
         DEFAULT_EVENT_HISTORY_DAYS,
         DEFAULT_FAST_ACTIVITY_POLL_SECONDS,
         DEFAULT_RECORD_LENGTH_SECONDS,
         DEFAULT_REFRESH_KEYFRAME,
+        OPTIONS_SECTION_EXPERIMENTAL,
         OPTIONS_SECTION_MORE_COUNTRIES,
         OPTIONS_STEP_INIT,
     )
@@ -767,10 +834,11 @@ def test_the_options_flow_offers_exactly_its_eighteen_options() -> None:
         CONF_CLOUD_PUSH,
         CONF_EXTRA_COUNTRIES,
         CONF_SCAN_REGIONS,
+        CONF_WEBRTC_STATIONS,
     ]
     keys = [str(key) for key in OPTIONS_SCHEMA.schema]
     assert keys == expected, (
-        f"the options schema offers {keys}; this entry has exactly eighteen options, and "
+        f"the options schema offers {keys}; this entry has exactly nineteen options, and "
         f"another one added here without a decision would ship unannounced"
     )
     assert [key for keys in OPTIONS_SECTIONS.values() for key in keys] == expected, (
@@ -795,7 +863,11 @@ def test_the_options_flow_offers_exactly_its_eighteen_options() -> None:
         push,
         extra_countries,
         scan_regions,
+        webrtc_stations,
     ) = OPTIONS_SCHEMA.schema
+    assert webrtc_stations.default() is False, (
+        "the WebRTC stations are not tested on hardware: opt-in only"
+    )
     assert push.default() is False, "cloud push uses eufy's cloud: opt-in only"
     assert country.default() == "", "an empty login country means Home Assistant's"
     assert extra_countries.default() == [], "each extra country costs a sign-in: none by default"
@@ -845,6 +917,34 @@ def test_the_options_flow_offers_exactly_its_eighteen_options() -> None:
         )
         assert "session" in more_countries["description"], (
             f"{path.name}: the extra countries section does not warn that it can end a session"
+        )
+        experimental = step["sections"][OPTIONS_SECTION_EXPERIMENTAL]
+        assert "(experimental)" in experimental["name"], (
+            f"{path.name}: the experimental section's title does not say (experimental)"
+        )
+        webrtc_text = experimental["data_description"][CONF_WEBRTC_STATIONS]
+        for fact in ("HomeBase Professional S1", "NVR", "WebRTC", "no video", "not tested"):
+            assert fact.lower() in webrtc_text.lower(), (
+                f"{path.name}: the WebRTC stations description does not say {fact!r}"
+            )
+        webrtc_label = experimental["data"][CONF_WEBRTC_STATIONS]
+        option_repair = document["issues"]["station_webrtc_option"]["description"]
+        for needed in (webrtc_label, "Configure", "no video", "not tested"):
+            assert needed.lower() in option_repair.lower(), (
+                f"{path.name}: the station_webrtc_option repair does not say {needed!r}"
+            )
+        unavailable = document["issues"]["station_webrtc_unavailable"]["description"]
+        for needed in (webrtc_label, "is on", "Restart Home Assistant", "diagnostics"):
+            assert needed in unavailable, (
+                f"{path.name}: the station_webrtc_unavailable repair does not say {needed!r}"
+            )
+        assert "turn on" not in unavailable.lower(), (
+            f"{path.name}: the station_webrtc_unavailable repair offers the option, "
+            f"which is already on when it shows"
+        )
+        assert webrtc_label not in document["issues"]["station_webrtc_only"]["description"], (
+            f"{path.name}: the station_webrtc_only repair offers the option, which cannot "
+            f"serve a station whose device-list entry lacks the WebRTC inputs"
         )
         repair_label = _option_texts(step, "data")[CONF_MODE_HOLDS_DETECTIONS_REPAIR]
         for issue_key in ("mode_holds_detections", "mode_holds_detections_nowhere"):

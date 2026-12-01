@@ -68,6 +68,7 @@ from .const import (
     CONF_SESSION_PROBE,
     CONF_STATION_SESSIONS,
     CONF_VERIFY_CODE,
+    CONF_WEBRTC_STATIONS,
     DEFAULT_ALARM_TIMEOUT_MINUTES,
     DEFAULT_CAMERA_IMAGE,
     DEFAULT_DETECTION_HOLD_SECONDS,
@@ -94,6 +95,7 @@ from .const import (
     OPTIONS_SECTION_CAMERA_IMAGES,
     OPTIONS_SECTION_DETECTIONS,
     OPTIONS_SECTION_EUFY_ACCOUNT,
+    OPTIONS_SECTION_EXPERIMENTAL,
     OPTIONS_SECTION_HISTORY,
     OPTIONS_SECTION_LIVE_VIEW,
     OPTIONS_SECTION_MORE_COUNTRIES,
@@ -150,7 +152,7 @@ def _whole(unit: UnitOfTime, low: int, high: int) -> NumberSelector:
     )
 
 
-# The entry's eighteen options, flat, in form order. Read once at setup, so a change
+# The entry's nineteen options, flat, in form order. Read once at setup, so a change
 # applies on the reload, except the recording length and the sessions per HomeBase.
 # Ranges and defaults of the sessions are the library's; an empty country means Home
 # Assistant's; each extra country is one more sign-in (a change of either country
@@ -208,6 +210,7 @@ OPTIONS_SCHEMA = vol.Schema(
             )
         ),
         vol.Required(CONF_SCAN_REGIONS, default=False): BooleanSelector(),
+        vol.Required(CONF_WEBRTC_STATIONS, default=False): BooleanSelector(),
     }
 )
 # The form's collapsible sections, in form order: each option of OPTIONS_SCHEMA in
@@ -233,6 +236,7 @@ OPTIONS_SECTIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         OPTIONS_SECTION_HISTORY: (CONF_EVENT_HISTORY_DAYS, CONF_EVENT_VIDEOS),
         OPTIONS_SECTION_EUFY_ACCOUNT: (CONF_COUNTRY, CONF_SESSION_PROBE, CONF_CLOUD_PUSH),
         OPTIONS_SECTION_MORE_COUNTRIES: (CONF_EXTRA_COUNTRIES, CONF_SCAN_REGIONS),
+        OPTIONS_SECTION_EXPERIMENTAL: (CONF_WEBRTC_STATIONS,),
     }
 )
 
@@ -803,7 +807,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
-    """The entry's eighteen options, in seven collapsible sections, stored flat.
+    """The entry's nineteen options, in eight collapsible sections, stored flat.
 
     Three things worth knowing about this class:
 
@@ -822,10 +826,10 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
     """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Show the options in their sections, and save exactly the eighteen they offer
-        flat: eight bools, seven ints, a choice, a country and a country list.
+        """Show the options in their sections, and save exactly the nineteen they offer
+        flat: nine bools, seven ints, a choice, a country and a country list.
 
-        The saved mapping is rebuilt from those eighteen keys rather than passing
+        The saved mapping is rebuilt from those nineteen keys rather than passing
         ``user_input`` through, so a submission carrying more than the schema asked
         for cannot persist anything else into the entry's options. The selectors
         have already refused a duration outside its range.
@@ -859,6 +863,7 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
                 CONF_CLOUD_PUSH: bool(flat[CONF_CLOUD_PUSH]),
                 CONF_EXTRA_COUNTRIES: [str(code) for code in flat.get(CONF_EXTRA_COUNTRIES) or []],
                 CONF_SCAN_REGIONS: bool(flat[CONF_SCAN_REGIONS]),
+                CONF_WEBRTC_STATIONS: bool(flat[CONF_WEBRTC_STATIONS]),
             }
             if self._login_country_changed(data):
                 # The reload below logs in with the new country and lists every scope.

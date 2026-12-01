@@ -3,7 +3,7 @@
 ## Options
 
 **Settings → Devices & services → Anker eufy Home Security → Configure**. The options
-sit in seven collapsible sections.
+sit in eight collapsible sections.
 
 | Section | Option | Default | Description |
 |---|---|---|---|
@@ -25,6 +25,7 @@ sit in seven collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
+| WebRTC stations (experimental) | Stations reached only over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings and events, no video. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -668,6 +669,38 @@ on a doorbell.
   Their rows from an earlier release are removed at the next start.
 - Its detections reach Home Assistant only with
   [Cloud push](#cloud-push) on; without it, its detection sensors stay off.
+
+## WebRTC stations
+
+Experimental: declared from the eufy app, not tested on hardware.
+
+- The eufy app reaches some stations only over WebRTC: the HomeBase Professional S1
+  (T9000), the Network Video Recorder S4 (T8N00) and E5 (T7000) and the MindBase
+  (T8040). With the option **Stations reached only over WebRTC** off (the default), such
+  a station and its devices are left out, and the repair **eufy station needs an
+  experimental option** names them.
+- With it on, they get the entities of any station and its devices: the alarm panel
+  (arm Home, arm Away and disarm), settings and events. Custom modes and schedules are
+  shown, not set, as for every station.
+- No video: no live view, no recordings or event videos, no HD event images (those come
+  from the recording). Its cameras offer no stream and get no **Capture live image**
+  button.
+- Detections of its cameras need [Cloud push](#cloud-push): the library has no proof
+  the station sends them locally, and the repair **eufy detections need cloud push**
+  says so.
+- The link goes through eufy's WebRTC signaling server, as the eufy app does; see
+  [network.md](network.md#lan).
+- The station's storage is not read over WebRTC yet: each read, at every start and
+  every 30 minutes, waits 30 s without an answer, and a command sent meanwhile (arming
+  too) waits with it. The log shows one error per start (`Error fetching
+  eufy_home_security storage`), and the station gets no storage entities.
+- **Refresh event image** shows nothing for its cameras while **Event image** is
+  "Thumbnail, then HD" (the default) or "HD only".
+- With the option on and the station still left out, the repair **eufy WebRTC station
+  still missing** says what to do; see
+  [troubleshooting.md](troubleshooting.md#repair-issues).
+- Turn the option off if such a station misbehaves; the reload leaves it out again.
+  Its debug log is under `eufy_home_security.rtc`.
 
 ## Cloud push
 

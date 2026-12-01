@@ -15,11 +15,12 @@ Control of eufy Security HomeBases and the devices paired to them, and of standa
 eufy cameras: alarm panel, detections, camera stills, live video, pan/tilt presets,
 lights and device settings.
 
-Where a device allows it, Home Assistant talks to it directly on your network. The
-eufy cloud is still used for sign-in, the device list and device keys; for detections
-from standalone cameras and a HomeBase 2 (cloud push, when switched on); and for a
-station that Home Assistant cannot find on its own network and to wake a battery
-camera, both through eufy's servers. The protocol work is done by the
+Where a device allows it, Home Assistant talks to it directly on your network. The eufy
+cloud is still used for sign-in, the device list and device keys; for detections from
+standalone cameras and a HomeBase 2 (cloud push, when switched on); for a station that
+Home Assistant cannot find on its own network and to wake a battery camera, both
+through eufy's servers; and to connect a station the eufy app reaches only over WebRTC
+(experimental), through eufy's signaling server. The protocol work is done by the
 [`eufy-home-security`](https://pypi.org/project/eufy-home-security/) library
 ([source](https://github.com/alaraun/python-eufy-home-security)), which Home Assistant
 installs automatically. Library bugs that show without Home Assistant go to [its issue
@@ -48,6 +49,7 @@ tracker](https://github.com/alaraun/python-eufy-home-security/issues).
 | Smart locks, video smart locks and Wi-Fi locks without a HomeBase included, where the library reads their state | lock showing locked, unlocked or jammed, with lock and unlock where the library sends the lock's command (declared from the eufy app, not tested on hardware) |
 | Garage door cameras (T8452, T8453) | a garage door per door, open and close where a motor is connected |
 | Sirens, water and freeze, glass-break and smoke sensors (T8970, T90R0, T8920, T90G0, T90S0) | an alarm test siren that runs the eufy app's short alarm test (declared from the eufy app, not tested) |
+| Stations the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) | with an experimental option: alarm panel, settings and events, no video (not tested on hardware) |
 | Keypads and other eufy devices | added as devices, with the settings the library knows |
 
 Only some models are tested on hardware; the others follow the eufy app's own model
