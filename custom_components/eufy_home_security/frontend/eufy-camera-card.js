@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.11.30-1';
+const CARD_VERSION = '2026.11.30-2';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -36,6 +36,9 @@ const RTC_SWAP_MS = 10000;
 // there too, HLS, with the first session kept until HLS's first report (HA's stream worker holds the camera by
 // then, or HLS failed and nothing will), so the camera is not closed in between.
 const RTC_RETRY_MS = 3000;
+// A WebRTC player with no report this long after it was attached gets HLS the same way (first picture ~3-5 s): HA's
+// player reports nothing while it cannot connect (no direct path to HA and no TURN relay, e.g. behind a tunnel)
+const RTC_HLS_MS = 12000;
 // An HLS picture still this long after it played gets a new player, again every HLS_FREEZE_MS while it stays
 // still: HA's HLS player does not get past a codec change, and a new one plays once HA's playlist holds only the
 // new codec (about half a minute). HA's stream worker holds the camera, so the old player goes first.
@@ -1515,7 +1518,18 @@ class EufyCameraCard extends HTMLElement {
     }
     this._stream = el;
     this._vslot.appendChild(el);
-    if (kind === 'web_rtc') Promise.resolve(el.updateComplete).then(() => { if (this._stream === el) this._applyMute(); });
+    if (kind === 'web_rtc') {
+      L.hlsT = setTimeout(() => { L.rtcDue = true; this._rtcLate(L); }, RTC_HLS_MS);
+      Promise.resolve(el.updateComplete).then(() => { if (this._stream === el) this._applyMute(); });
+    }
+  }
+
+  // RTC_HLS_MS passed without a report from the WebRTC player: HLS beside it (_toHls). Not while the page is hidden
+  // (a hidden page may not load the video): then when it is shown.
+  _rtcLate(L) {
+    if (this._live !== L || !L.rtcDue || document.visibilityState !== 'visible') return;
+    L.rtcDue = false;
+    this._toHls(L);
   }
 
   _player(L, kind) {
@@ -1567,7 +1581,8 @@ class EufyCameraCard extends HTMLElement {
     L.next = null;
   }
 
-  // HLS after WebRTC without video: the WebRTC player stays (hidden) until HLS's first report or the view ends
+  // HLS after WebRTC without video: the WebRTC player stays (hidden) until HLS's first report or the view ends, and
+  // plays instead when it shows video first (_fromHold)
   _toHls(L) {
     L.hold = this._stream;
     this._stream = null;
@@ -1577,6 +1592,19 @@ class EufyCameraCard extends HTMLElement {
 
   _dropHold(L) {
     if (L.hold) { L.hold.remove(); L.hold = null; }
+  }
+
+  _fromHold(L) {
+    clearTimeout(L.stallT);
+    clearTimeout(L.retryT);
+    if (this._stream) this._stream.remove();
+    this._stream = L.hold;
+    L.hold = null;
+    this._stream.classList.remove('pend');
+    this._stream.fitMode = this._fit();
+    L.player = 'web_rtc';
+    this._applyMute();
+    this._firstPicture(L);
   }
 
   // Frames the live <video> has shown (0 without a picture). Not currentTime: Chrome, Firefox and Safari keep it
@@ -1631,7 +1659,7 @@ class EufyCameraCard extends HTMLElement {
   // reason: toast text ('' for none)
   _stop(reason) {
     if (!this._live && !this._stream) return;
-    if (this._live) { clearTimeout(this._live.retryT); clearTimeout(this._live.stallT); this._dropNext(this._live); this._dropHold(this._live); }
+    if (this._live) { clearTimeout(this._live.retryT); clearTimeout(this._live.stallT); clearTimeout(this._live.hlsT); this._dropNext(this._live); this._dropHold(this._live); }
     clearInterval(this._tickT);
     this._tickT = null;
     if (this._stream) { this._stream.remove(); this._stream = null; }
@@ -1680,6 +1708,7 @@ class EufyCameraCard extends HTMLElement {
     this._hidAt = null;
     if (this._live) this._live.fAt = null;
     if (at && Date.now() - at >= FS_HIDE_MS) this._hidden();
+    if (this._live) this._rtcLate(this._live);
     this._autoTry();
   }
 
@@ -1700,12 +1729,19 @@ class EufyCameraCard extends HTMLElement {
       else if (ev.detail.hasVideo === false) { this._dropNext(L); if (!L.video) this._toHls(L); }
       return;
     }
-    if (L.hold && ev.composedPath().includes(L.hold)) return;
+    if (L.hold && ev.composedPath().includes(L.hold)) {
+      if (ev.detail.hasVideo && !L.video) this._fromHold(L);
+      return;
+    }
+    clearTimeout(L.hlsT);
+    L.rtcDue = false;
     this._applyMute();  // a player that rendered a new <video> (after an error) starts unmuted
     if (ev.detail.hasAudio) L.audio = true;
     if (ev.detail.hasVideo && !L.video) { this._firstPicture(L); return; }
-    // WebRTC without video (go2rtc error, or a codec the browser cannot receive): one more session, then HLS
+    // WebRTC without video (a codec the browser cannot receive): one more session, then HLS. Without audio too, HA's
+    // player could not connect (it retries itself) or has no WebRTC: HLS at once.
     if (ev.detail.hasVideo === false && !L.video && L.player === 'web_rtc') {
+      if (!ev.detail.hasAudio && !L.next) { clearTimeout(L.retryT); this._toHls(L); return; }
       if (!L.rtcRetry) {
         L.rtcRetry = true;
         L.retryT = setTimeout(() => { if (this._live === L && !L.video) this._reattach(L); }, RTC_RETRY_MS);
