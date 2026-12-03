@@ -1,6 +1,7 @@
 """Tests for the device list refresh button."""
 
 import asyncio
+import logging
 
 import pytest
 from conftest import (
@@ -213,6 +214,31 @@ async def test_two_device_list_changes_schedule_one_reload(
 
     assert len(built_clients) == before + 1
     assert entry.state.value == "loaded"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_firmware_change_reloads_the_entry_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    fake_station,
+    built_clients,
+    seed_warm_cache,
+):
+    """The library names a device whose listed firmware changed: one reload rebuilds the
+    entry, so every firmware-dependent entity is decided again; the log counts it."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.eufy_home_security")
+    entry = await set_up_warm(hass, seed_warm_cache)
+    before = len(built_clients)
+    router = entry.runtime_data.router
+
+    router.handle(DevicesChanged(station_sn=SYNTHETIC.station_sn, firmware=(SYNTHETIC.station_sn,)))
+
+    assert router.reload_pending is True
+    [line] = [r.getMessage() for r in caplog.records if "devices of" in r.getMessage()]
+    assert line.endswith(": 0 added, 0 removed, 0 moved, 1 with other firmware")
+    await wait_until(lambda: len(built_clients) == before + 1 and entry.state.value == "loaded")
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

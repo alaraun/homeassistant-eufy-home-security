@@ -53,7 +53,9 @@ shows or what the user must be told:
   started there would close the client under it. Nothing here refreshes the list: that
   is a cloud call, made by the account's "Refresh device list" button and the library's
   own hourly refresh (which reuses the session, never a sign-in), since eufy locks the
-  account for 24 h after repeated sign-ins.
+  account for 24 h after repeated sign-ins. ``DevicesChanged`` also names a device whose
+  listed firmware changed (a lock no station serves under its own serial), so the reload
+  decides every firmware-dependent entity again.
 - ``SecurityEvent`` goes through the dispatcher, never the coordinator, to the
   entities of the device it names when one consumes it
   (``detections.device_event_consumed``) and the device is paired to the delivering
@@ -370,13 +372,15 @@ class EventRouter:
             # that changed; only their counts are logged, and they become device
             # identifiers only, as they already do at setup.
             _LOGGER.debug(
-                "Paired devices of %s changed: %d added, %d removed, %d moved",
+                "Paired devices of %s changed: %d added, %d removed, %d moved,"
+                " %d with other firmware",
                 redact_serial(event.station_sn),
                 len(event.added),
                 len(event.removed),
                 len(event.moved),
+                len(event.firmware),
             )
-            self.async_reload_soon("paired devices changed")
+            self.async_reload_soon("paired devices or firmware changed")
             self._async_check_delivery_soon(event.station_sn)
         elif isinstance(event, StationsChanged):
             # A station built or no longer listed: the setup builds from the new list

@@ -28,6 +28,7 @@ from eufy_home_security import (
     AccountRejectedError,
     CloudError,
     CommunicationError,
+    DevicesChanged,
     EufySecurity,
     EventSource,
     SecurityEvent,
@@ -500,6 +501,26 @@ async def test_the_locks_device_follows_the_firmware_of_the_device_list(
     device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, LOCK_SN), entry.entry_id)
     assert device is not None
     assert device.sw_version == "1.1.0"
+
+
+async def test_the_locks_own_firmware_change_reloads_the_entry_with_no_delivery_check(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """The library names the station-less lock under its own serial when its listed
+    firmware changes: the entry reloads; no station's delivery check runs for it."""
+    entry = await set_up_lock(hass, hass_storage, clouds)
+    router = entry.runtime_data.router
+
+    router.handle(DevicesChanged(station_sn=LOCK_SN, firmware=(LOCK_SN,)))
+
+    assert router.reload_pending is True
+    assert router._delivery_due == set()
+    await hass.async_block_till_done()
+    assert len(accounts) == 2  # rebuilt by the reload
+    assert entry.state is ConfigEntryState.LOADED
 
 
 async def test_a_device_the_mqtt_selection_takes_that_is_no_lock_gets_nothing(

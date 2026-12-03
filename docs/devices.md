@@ -24,14 +24,15 @@ generated from eufy's own model data. What the file says decides the entity:
 | neither | none |
 
 Some settings come in several versions; which one the eufy app uses depends on the
-device (its firmware, a value it reports, the station it is paired to). The
-detection types are one: with or without Human Recognition, for example. Only the
-version the eufy app uses for the device is enabled; while the library cannot tell, the
-first one. It is checked at every start: when a firmware update or a camera setting
-changes it, the controls move over at the next start and Home Assistant reloads the
-integration once. A version you enabled or disabled yourself stays as you set it from
-then on. With "Enable newly added entities" turned off, only versions the integration
-turned off itself are turned on again.
+device (its firmware, a value it reports, the station it is paired to). The detection
+types are one: with or without Human Recognition, for example. Only the version the eufy
+app uses for the device is enabled; while the library cannot tell, the first one. It is
+checked at every start: when a firmware update or a camera setting changes it, the
+controls move over at the next start and Home Assistant reloads the integration once;
+after a firmware update the integration reloads by itself within the hour of eufy's
+device list naming the new firmware. A version you enabled or disabled yourself stays as
+you set it from then on. With "Enable newly added entities" turned off, only versions
+the integration turned off itself are turned on again.
 
 Each entity of such a setting has an `in_use` attribute: `true` on the version the
 eufy app uses for the device, `false` on the others. It is missing while the library
@@ -136,9 +137,10 @@ app, not tested, except the T8170 [above](#tested-models):
 A camera the eufy app sends every command to over WebRTC (such as some standalone T8170
 from firmware 3.4.0.0) gets none of these; their entities from an earlier setup are
 removed when the integration starts or reloads (a firmware update takes effect after a
-reload). A camera with presets but no live video (such as a T8172 behind a HomeBase mini)
-gets the preset entities without **Capture preset n** buttons, and its **Preset n image**
-entities stay empty: a preset picture is taken from live video.
+reload, which follows by itself within the hour of eufy's device list naming the new
+firmware). A camera with presets but no live video (such as a T8172 behind a HomeBase
+mini) gets the preset entities without **Capture preset n** buttons, and its **Preset n
+image** entities stay empty: a preset picture is taken from live video.
 
 A T8173 cannot save a view as a preset, and a T8419, T8423 or T8W11 cannot change its
 default preset (their eufy app handlers have no such action). The station matters
@@ -176,7 +178,8 @@ reaches it over WebRTC on (decided per model, station and firmware, as for live 
 Every other model gets none.
 
 Whether a doorbell gets the select is decided when the integration starts or reloads, so
-a station firmware update counts for it from the next reload; the action checks at each
+a station firmware update counts for it from the next reload, which follows by itself
+within the hour of eufy's device list naming the new firmware; the action checks at each
 call.
 
 Every device also gets:
