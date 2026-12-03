@@ -76,7 +76,8 @@ LIVE_SNAPSHOT_COOLDOWN_SECONDS: Final = 300
 CONF_FULL_RESOLUTION_CAPTURE: Final = "full_resolution_capture"
 # On by default: one authenticated read with the saved session that says whether eufy
 # still accepts it, never a sign-in. Without it a kick-out by another client is noticed
-# only when a command next needs eufy, which on an account of HomeBases alone can be never.
+# at the library's hourly device-list refresh, or, on an account with no station or lock
+# of its own, only when a command next needs eufy.
 CONF_SESSION_PROBE: Final = "session_probe"
 # Days of stills kept as files in the media folder (history.py); 0 writes none.
 CONF_EVENT_HISTORY_DAYS: Final = "event_history_days"
@@ -133,8 +134,8 @@ FIREWALL_DOCS_URL: Final = (
 )
 # The first probe waits for the P2P starts to settle and keeps setup itself cloud-free.
 SESSION_PROBE_FIRST_DELAY_SECONDS: Final = 60
-# Four reads a day, next to the library's own 24 hourly ones on an account with an
-# on-demand station. Not user-tunable: nobody is invited to a one-minute probe.
+# Four reads a day, next to the library's own 24 hourly ones. Not user-tunable: nobody
+# is invited to a one-minute probe.
 SESSION_PROBE_INTERVAL_SECONDS: Final = 6 * 60 * 60
 # The options flow's only step. Deliberately not named ``STEP_*``: every ``STEP_``
 # constant is looked up under ``config.step`` by tests/test_packaging.py, and this
