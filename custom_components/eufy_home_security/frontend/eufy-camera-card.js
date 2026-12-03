@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.11.30-2';
+const CARD_VERSION = '2026.12.03-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -268,7 +268,7 @@ const ROW_ICONS = {
   notification_type: 'mdi:bell-outline', switching_notification: 'mdi:bell-cog-outline', device_snooze_time: 'mdi:bell-sleep-outline',
   detection_sensitivity_test_mode: 'mdi:test-tube', device_silent_ota_switch: 'mdi:update', ptz_turn_speed: 'mdi:speedometer',
   time_format_set: 'mdi:clock-outline', view_mode: 'mdi:view-split-vertical', spotlight_status: 'mdi:lightbulb-on-outline',
-  nightvision_type_new: 'mdi:weather-night',
+  nightvision_type_new: 'mdi:weather-night', watch_view_mode: 'mdi:view-split-vertical',
 };
 // Labels where the entity's name says too little on the card ("Brightness" of what) or reads like an identifier
 const ROW_LABELS = {
@@ -2882,7 +2882,8 @@ class EufyCameraCard extends HTMLElement {
       if (off) { delete stg[key]; delete stg[key + BRI]; }
       const label = this._rowLabel(id, key, sSt);
       const g = dep ? { id: 'dep', at: 0 } : this._group(id);
-      const icon = ROW_ICONS[key] || ROW_ICONS[key.replace(/__v\d+$|_new$/, '')] || (this._hass.entities[id] && this._hass.entities[id].icon) || sSt.attributes.icon
+      // A variant's key and its members' (`detection_type_set__v2_1`) take the primary's icons
+      const icon = ROW_ICONS[key] || ROW_ICONS[key.replace(/__v\d+(?=_\d+$|$)|_new$/, '')] || (this._hass.entities[id] && this._hass.entities[id].icon) || sSt.attributes.icon
         || SECTION_ICONS[g.id] || SECTION_ICON;
       const warn = RESTARTS_LIVE.test(key) && stg[key] !== undefined && !!L;
       const base = { id: key, eid: id, label, icon, group: g, off, warn, dep: dep && dep.key, unrep: !!sSt.attributes.assumed_state && !ok(sSt) && !this._pending[key],
