@@ -35,6 +35,7 @@ from eufy_home_security import (
     AlarmDelayChanged,
     AlarmPhase,
     ArmingSource,
+    CloudDevice,
     DetectedEventsCounted,
     DetectionType,
     DeviceAlarm,
@@ -242,11 +243,13 @@ def paired_device_kinds(station: Station) -> dict[str, DeviceKind | None]:
     camera, button and detection entities, and a push naming its own serial routes
     to them. A device with no serial has no identity, so no entity and no route.
     """
-    return {
-        device.device_sn: entity_kind(device.device_sn)
-        for device in station.devices
-        if device.device_sn
-    }
+    return {device_sn: entity_kind(device_sn) for device_sn in paired_devices(station)}
+
+
+def paired_devices(station: Station) -> dict[str, CloudDevice]:
+    """Every device of ``station`` that has a serial, by serial, in ``Station.devices``
+    order (see :func:`paired_device_kinds`)."""
+    return {device.device_sn: device for device in station.devices if device.device_sn}
 
 
 def has_detection_entities(kind: DeviceKind | None) -> bool:
@@ -375,29 +378,33 @@ def standalone_wake_allowed(station: Station, serial: str) -> bool:
     return device_kind(serial) in DETECTION_ENTITY_KINDS or has_live_stream(station, serial)
 
 
-def has_lock(serial: str) -> bool:
-    """Whether the device ``serial`` gets a lock entity: the library grades its
-    ``Capability.LOCK`` other than unknown."""
-    return _graded(serial, Capability.LOCK)
+def has_lock(serial: str, product_code: str | None) -> bool:
+    """Whether the device ``serial`` of product ``product_code`` gets a lock entity: the
+    library grades its ``Capability.LOCK`` other than unknown.
+
+    ``product_code`` is ``CloudDevice.product_code``, the code the library reads the
+    device's data by; None grades the code the serial names. The same for every grade below.
+    """
+    return _graded(serial, product_code, Capability.LOCK)
 
 
-def has_garage_doors(serial: str) -> bool:
-    """Whether the device ``serial`` can get garage door covers: the library grades its
-    ``Capability.GARAGE_DOOR`` other than unknown. Which doors it has is
-    ``Station.garage_doors``."""
-    return _graded(serial, Capability.GARAGE_DOOR)
+def has_garage_doors(serial: str, product_code: str | None) -> bool:
+    """Whether the device ``serial`` of product ``product_code`` can get garage door
+    covers: the library grades its ``Capability.GARAGE_DOOR`` other than unknown. Which
+    doors it has is ``Station.garage_doors``."""
+    return _graded(serial, product_code, Capability.GARAGE_DOOR)
 
 
-def _graded(serial: str, capability: Capability) -> bool:
-    profile = profile_for_serial(serial)
+def _graded(serial: str, product_code: str | None, capability: Capability) -> bool:
+    profile = profile_for_serial(serial, product_code)
     return profile is not None and profile.support(capability) is not Support.UNKNOWN
 
 
-def has_doorbell_entity(serial: str) -> bool:
-    """Whether the device ``serial`` gets the doorbell ring event: the library grades its
-    ``DOORBELL_RING`` (a doorbell, a video smart lock), never a serial-prefix list."""
-    profile = profile_for_serial(serial)
-    return profile is not None and profile.support(Capability.DOORBELL_RING) is not Support.UNKNOWN
+def has_doorbell_entity(serial: str, product_code: str | None) -> bool:
+    """Whether the device ``serial`` of product ``product_code`` gets the doorbell ring
+    event: the library grades its ``DOORBELL_RING`` (a doorbell, a video smart lock), never
+    a serial-prefix list."""
+    return _graded(serial, product_code, Capability.DOORBELL_RING)
 
 
 def detection_event_type(event: SecurityEvent) -> str | None:
@@ -423,9 +430,11 @@ def is_kind_upgrade(event: SecurityEvent, delivered_rank: int | None) -> bool:
     )
 
 
-def device_event_consumed(serial: str, kind: DeviceKind | None, event: SecurityEvent) -> bool:
-    """Whether an entity of the paired device ``serial`` (of entity kind ``kind``) consumes
-    the device event ``event``.
+def device_event_consumed(
+    serial: str, product_code: str | None, kind: DeviceKind | None, event: SecurityEvent
+) -> bool:
+    """Whether an entity of the paired device ``serial`` (of product ``product_code`` and
+    entity kind ``kind``) consumes the device event ``event``.
 
     Consumed: a catalogued detection on a device with detection entities, a motion
     detection on a motion sensor, and a doorbell press on a device with the ring event
@@ -433,7 +442,9 @@ def device_event_consumed(serial: str, kind: DeviceKind | None, event: SecurityE
     caller has already checked that the device is paired to the station that delivered
     the event.
     """
-    if event.detection is DetectionType.DOORBELL_PRESS and has_doorbell_entity(serial):
+    if event.detection is DetectionType.DOORBELL_PRESS and has_doorbell_entity(
+        serial, product_code
+    ):
         return True
     if (
         event.device_sn is not None

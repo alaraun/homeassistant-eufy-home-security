@@ -623,9 +623,12 @@ class EventRouter:
         ):
             # Only a device paired to the station that delivered the event: the serial
             # comes from the payload, which an ECB frame can forge.
-            kinds = detections.paired_device_kinds(coordinator.station)
-            if event.device_sn in kinds and detections.device_event_consumed(
-                event.device_sn, kinds[event.device_sn], event
+            device = detections.paired_devices(coordinator.station).get(event.device_sn)
+            if device is not None and detections.device_event_consumed(
+                event.device_sn,
+                device.product_code,
+                detections.entity_kind(event.device_sn),
+                event,
             ):
                 _LOGGER.debug(
                     "Push for %s dispatched to its device entities%s",

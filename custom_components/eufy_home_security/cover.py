@@ -94,8 +94,8 @@ async def async_setup_entry(
     for coordinator in entry.runtime_data.coordinators.values():
         serials = [
             serial
-            for serial in detections.paired_device_kinds(coordinator.station)
-            if detections.has_garage_doors(serial)
+            for serial, device in detections.paired_devices(coordinator.station).items()
+            if detections.has_garage_doors(serial, device.product_code)
         ]
         if serials:
             _async_add_doors_when_reported(entry, coordinator, serials, async_add_entities)

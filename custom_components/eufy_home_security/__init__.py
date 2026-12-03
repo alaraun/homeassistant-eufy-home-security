@@ -657,8 +657,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
             *(
                 device_sn
                 for coordinator in coordinators.values()
-                for device_sn in detections.paired_device_kinds(coordinator.station)
-                if detections.has_lock(device_sn)
+                for device_sn, device in detections.paired_devices(coordinator.station).items()
+                if detections.has_lock(device_sn, device.product_code)
             ),
             *mqtt_locks,
         ),

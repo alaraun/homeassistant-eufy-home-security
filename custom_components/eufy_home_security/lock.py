@@ -122,8 +122,8 @@ async def async_setup_entry(
     locks: list[_EufyLockBase] = [
         EufyLock(coordinator, serial)
         for coordinator in runtime_data.coordinators.values()
-        for serial in detections.paired_device_kinds(coordinator.station)
-        if detections.has_lock(serial)
+        for serial, device in detections.paired_devices(coordinator.station).items()
+        if detections.has_lock(serial, device.product_code)
     ]
     locks.extend(EufyStationLessLock(entry, serial) for serial in runtime_data.mqtt_locks)
     async_add_entities(_async_free_locks(hass, entry, async_add_entities, locks))
