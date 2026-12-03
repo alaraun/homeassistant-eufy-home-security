@@ -43,13 +43,13 @@ tracker](https://github.com/alaraun/python-eufy-home-security/issues).
 |---|---|
 | HomeBase | alarm panel for the security mode, siren where supported, storage, event history |
 | Cameras: battery and wired, on a HomeBase or standalone, indoor pan & tilt, floodlight and wall light cameras | camera with stills, live video where the model supports it, detections, pan/tilt and presets, the lamp as a light, settings |
-| Video doorbells | as a camera, plus a ring event and quick responses where the eufy app offers them |
-| Motion and entry sensors | motion or door binary sensor, battery or tamper where reported |
+| Video doorbells | as a camera, plus a ring event, quick responses and a siren (sound, light or both) where the eufy app offers them (the siren declared from the eufy app, not tested on hardware) |
+| Motion and entry sensors | motion or door binary sensor, battery or tamper where reported; the T870G also a siren (sound, light or both; declared from the eufy app, not tested) |
 | Smoke sensors | smoke, problem, end of life, low battery, alarm muted and testing binary sensors |
 | Smart locks, video smart locks and Wi-Fi locks without a HomeBase included, where the library reads their state | lock showing locked, unlocked or jammed, with lock and unlock where the library sends the lock's command (declared from the eufy app, not tested on hardware) |
 | Garage door cameras (T8452, T8453) | a garage door per door, open and close where a motor is connected |
 | Sirens, water and freeze, glass-break and smoke sensors (T8970, T90R0, T8920, T90G0, T90S0) | an alarm test siren that runs the eufy app's short alarm test (declared from the eufy app, not tested) |
-| Stations the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) | with an experimental option: alarm panel, settings and events, no video (not tested on hardware) |
+| Stations the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) | with an experimental option: alarm panel, settings, storage and events, no video (not tested on hardware) |
 | Keypads and other eufy devices | added as devices, with the settings the library knows |
 
 Only some models are tested on hardware; the others follow the eufy app's own model
@@ -102,7 +102,8 @@ eufy allows only a few sign-ins per account per day
 Home Assistant never signs in by itself.
 
 Devices added to the eufy account later: press **Refresh device list** on the
-**eufy account** device.
+**eufy account** device. A device paired to a HomeBase the entry already has also shows
+up by itself within the hour; a new HomeBase or standalone device needs the press.
 
 The camera card comes with the integration: edit a dashboard → **Add card** →
 **eufy camera**

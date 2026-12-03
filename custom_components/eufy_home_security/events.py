@@ -46,12 +46,16 @@ shows or what the user must be told:
 - ``AccountMismatch`` raises the station's account-id-mismatch issue. A reconnect
   never clears it; unloading the entry deletes it, so a reload re-evaluates. The
   event carries no account id, and neither does the issue.
-- ``DevicesChanged`` and ``StationsChanged`` schedule one reload of the entry on a later loop turn
-  (``async_reload_soon``): every device and entity is keyed by serial, so the entry
-  is built again from the new list. The event is emitted inside the library's
-  discover, and a reload started there would close the client under it. Nothing here
-  refreshes the list: that is a cloud call, made only by the account's "Refresh
-  device list" button, since eufy locks the account for 24 h after repeated sign-ins.
+- ``DevicesChanged`` and ``StationsChanged`` schedule one reload of the entry on a later
+  loop turn (``async_reload_soon``): every device and entity is keyed by serial, so the
+  entry is built again from the new list. The event is emitted inside the library's
+  discover or its hourly cloud-state refresh (``DevicesChanged`` only), and a reload
+  started there would close the client under it. Nothing here refreshes the list: that
+  is a cloud call, made by the account's "Refresh device list" button and the library's
+  own hourly refresh (which reuses the session, never a sign-in), since eufy locks the
+  account for 24 h after repeated sign-ins. ``DevicesChanged`` also names a device whose
+  listed firmware changed (a lock no station serves under its own serial), so the reload
+  decides every firmware-dependent entity again.
 - ``SecurityEvent`` goes through the dispatcher, never the coordinator, to the
   entities of the device it names when one consumes it
   (``detections.device_event_consumed``) and the device is paired to the delivering
@@ -84,9 +88,13 @@ shows or what the user must be told:
   device.
 - ``DeviceAlarmChanged`` goes to that device's siren on its device alarm signal, inside
   the consuming window, as ``AlarmChanged``.
-- ``LockStateChanged`` goes to that lock's entity on its lock signal, and
-  ``GarageDoorChanged`` to that door's cover on its garage door signal, inside the
-  consuming window. Outside it they are dropped: setup reads each state afresh.
+- ``LockStateChanged`` goes to that lock's entity on its lock signal, also outside the
+  consuming window: an entity added during setup listens before the window opens, and a
+  reading that lands then (the library's start fetch) repeats no change later.
+  ``MqttConnectionChanged`` goes to each named device's broker connection signal, which
+  only a lock no station serves follows.
+- ``GarageDoorChanged`` goes to that door's cover on its garage door signal, inside the
+  consuming window. Outside it the event is dropped: setup reads each state afresh.
 - ``PresetsChanged`` goes to the preset manager (``PresetManager.async_apply_presets``),
   which tells the preset platforms only inside the consuming window: they add the
   entities of a slot that appeared and mark a removed one unavailable, never
@@ -143,6 +151,7 @@ from eufy_home_security import (
     GuardModeOrigin,
     KeyRejectedError,
     LockStateChanged,
+    MqttConnectionChanged,
     PresetsChanged,
     PushChanged,
     RecordedEventsCounted,
@@ -363,13 +372,15 @@ class EventRouter:
             # that changed; only their counts are logged, and they become device
             # identifiers only, as they already do at setup.
             _LOGGER.debug(
-                "Paired devices of %s changed: %d added, %d removed, %d moved",
+                "Paired devices of %s changed: %d added, %d removed, %d moved,"
+                " %d with other firmware",
                 redact_serial(event.station_sn),
                 len(event.added),
                 len(event.removed),
                 len(event.moved),
+                len(event.firmware),
             )
-            self.async_reload_soon("paired devices changed")
+            self.async_reload_soon("paired devices or firmware changed")
             self._async_check_delivery_soon(event.station_sn)
         elif isinstance(event, StationsChanged):
             # A station built or no longer listed: the setup builds from the new list
@@ -424,9 +435,23 @@ class EventRouter:
                     event,
                 )
         elif isinstance(event, LockStateChanged):
-            if self._consuming:
+            # Also before consuming: an entity added during setup has read the state
+            # already and listens, and a reading that lands then repeats no change later.
+            async_dispatcher_send(
+                self._hass, detections.lock_signal(self._entry.entry_id, event.device_sn), event
+            )
+        elif isinstance(event, MqttConnectionChanged):
+            # Each named lock's entity decides: only a lock no station serves listens.
+            _LOGGER.debug(
+                "Broker connection %s for %d device(s)",
+                "up" if event.connected else "down",
+                len(event.device_sns),
+            )
+            for device_sn in event.device_sns:
                 async_dispatcher_send(
-                    self._hass, detections.lock_signal(self._entry.entry_id, event.device_sn), event
+                    self._hass,
+                    detections.mqtt_connection_signal(self._entry.entry_id, device_sn),
+                    event,
                 )
         elif isinstance(event, GarageDoorChanged):
             if self._consuming:
@@ -598,9 +623,12 @@ class EventRouter:
         ):
             # Only a device paired to the station that delivered the event: the serial
             # comes from the payload, which an ECB frame can forge.
-            kinds = detections.paired_device_kinds(coordinator.station)
-            if event.device_sn in kinds and detections.device_event_consumed(
-                event.device_sn, kinds[event.device_sn], event
+            device = detections.paired_devices(coordinator.station).get(event.device_sn)
+            if device is not None and detections.device_event_consumed(
+                event.device_sn,
+                device.product_code,
+                detections.entity_kind(event.device_sn),
+                event,
             ):
                 _LOGGER.debug(
                     "Push for %s dispatched to its device entities%s",

@@ -955,12 +955,12 @@ _LOCK_SN: Final = "T8510P0000000001"
 def test_doorbell_selection_follows_the_library_ring_capability(serial: str, rings: bool) -> None:
     """A device the library grades ``DOORBELL_RING`` gets the ring and its press;
     detections still follow the entity kind."""
-    assert detections.has_doorbell_entity(serial) is rings
+    assert detections.has_doorbell_entity(serial, None) is rings
     kind = detections.entity_kind(serial)
     press = detection_event(DetectionType.DOORBELL_PRESS, t_ms=now_ms())
     person = detection_event(DetectionType.PERSON, t_ms=now_ms())
-    assert detections.device_event_consumed(serial, kind, press) is rings
-    assert detections.device_event_consumed(serial, kind, person) is (
+    assert detections.device_event_consumed(serial, None, kind, press) is rings
+    assert detections.device_event_consumed(serial, None, kind, person) is (
         kind in {DeviceKind.CAMERA, DeviceKind.DOORBELL}
     )
 
@@ -980,8 +980,8 @@ async def test_a_doorbell_press_on_a_doorbell_fires_ring(
     """
     original = detections.has_doorbell_entity
 
-    def rings(serial: str) -> bool:
-        return serial == SYNTHETIC.camera_sn or original(serial)
+    def rings(serial: str, product_code: str | None) -> bool:
+        return serial == SYNTHETIC.camera_sn or original(serial, product_code)
 
     monkeypatch.setattr(detections, "has_doorbell_entity", rings)
     entry = await set_up_warm(hass, seed_warm_cache)
@@ -1055,7 +1055,7 @@ async def test_every_station_has_one_alarm_and_one_arming_event_entity(
 def test_device_event_consumption_follows_the_device_kind(kind: DeviceKind | None) -> None:
     """Only a camera or a doorbell consumes a detection; an unknown model does not."""
     event = detection_event(DetectionType.PERSON, t_ms=now_ms())
-    assert detections.device_event_consumed(SYNTHETIC.camera_sn, kind, event) is (
+    assert detections.device_event_consumed(SYNTHETIC.camera_sn, None, kind, event) is (
         kind in {DeviceKind.CAMERA, DeviceKind.DOORBELL}
     )
 

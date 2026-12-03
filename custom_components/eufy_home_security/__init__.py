@@ -34,6 +34,7 @@ from eufy_home_security import (
     entity_unique_id,
     redact_serial,
 )
+from eufy_home_security.devices import model_for_serial
 from eufy_home_security.mqtt.account import EufyMqttAccount
 
 from . import (
@@ -656,8 +657,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
             *(
                 device_sn
                 for coordinator in coordinators.values()
-                for device_sn in detections.paired_device_kinds(coordinator.station)
-                if detections.has_lock(device_sn)
+                for device_sn, device in detections.paired_devices(coordinator.station).items()
+                if detections.has_lock(device_sn, device.product_code)
             ),
             *mqtt_locks,
         ),
@@ -679,6 +680,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         recording_matches=matches,
         mqtt_locks=mqtt_locks,
     )
+    _async_migrate_renamed_setting_rows(hass, entry, coordinators.values())
     _async_move_lamp_switch_rows(hass, entry, coordinators.values())
     _async_forget_moved_setting_entities(hass, entry, coordinators.values())
     _async_forget_dropped_setting_entities(hass, entry, coordinators.values())
@@ -1001,6 +1003,67 @@ def _async_take_place(
         light.entity_id,
         target,
     )
+
+
+# Setting keys a library release renamed: (old key, new key, models it applies to, None
+# for every model). The row keeps its entity id, history and automations. view_mode
+# moves only on the T8213, whose new labels include every old one (select_option keeps
+# working); other models label watch_view_mode differently.
+_RENAMED_SETTING_KEYS: Final[tuple[tuple[str, str, frozenset[str] | None], ...]] = (
+    ("device_packages_live_check_swich", "device_packages_live_check_switch", None),
+    ("view_mode", "watch_view_mode", frozenset({"T8213"})),
+)
+
+
+def _async_migrate_renamed_setting_rows(
+    hass: HomeAssistant, entry: EufyConfigEntry, coordinators: Iterable[StationCoordinator]
+) -> None:
+    """Move this entry's rows of a renamed setting key (:data:`_RENAMED_SETTING_KEYS`) to
+    the new key's unique id, before the stale-row cleanup would forget them.
+
+    Only for a served device whose settings list the new key and not the old one, and
+    only when no row holds the new unique id yet (that row stays; the cleanup forgets the
+    old one). Logs one INFO line per moved row.
+    """
+    registry = er.async_get(hass)
+    moves: dict[str, tuple[str, str, str, str]] = {}
+    for coordinator in coordinators:
+        station = coordinator.station
+        served = {station.serial: None} | {
+            device.device_sn: device.device_sn
+            for device in station.sub_devices
+            if device.device_sn and device.device_sn != station.serial
+        }
+        for serial, device_sn in served.items():
+            model = model_for_serial(serial)
+            for old, new, models in _RENAMED_SETTING_KEYS:
+                if models is not None and (model is None or model.model not in models):
+                    continue
+                if (
+                    station.has_setting(new, device_sn) is True
+                    and station.has_setting(old, device_sn) is False
+                ):
+                    moves[entity_unique_id(serial, old)] = (
+                        entity_unique_id(serial, new),
+                        serial,
+                        old,
+                        new,
+                    )
+    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
+        move = moves.get(registered.unique_id)
+        if move is None:
+            continue
+        new_unique_id, serial, old_key, new_key = move
+        if registry.async_get_entity_id(registered.domain, DOMAIN, new_unique_id) is not None:
+            continue
+        registry.async_update_entity(registered.entity_id, new_unique_id=new_unique_id)
+        _LOGGER.info(
+            "Setting of %s renamed by the library: %s moved from key %s to %s",
+            redact_serial(serial),
+            registered.entity_id,
+            old_key,
+            new_key,
+        )
 
 
 def _async_forget_moved_setting_entities(

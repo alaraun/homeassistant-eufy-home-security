@@ -31,7 +31,7 @@ dev = [
     "av==19.0.0",
     # The library, at the manifest's pin. Editable from the sibling checkout via
     # [tool.uv.sources]; CI installs the PyPI release instead (.github/workflows/ci.yml).
-    "eufy-home-security[mqtt,rtc]==0.4.22",
+    "eufy-home-security[mqtt,rtc]==0.4.23",
     # The library's rtc extra again, as the manifest declares it: Home Assistant ignores
     # extras when it checks an installed requirement.
     "aioice>=0.15.1,<0.16",

@@ -16,7 +16,8 @@ Station pushes (arming, alarm, alarm delay) are decided by
 :func:`station_event_consumed` and travel on :func:`station_signal`, one per station.
 The alarm's own state, the library's ``AlarmChanged``, travels on
 :func:`alarm_signal`. A lock's state (``LockStateChanged``) travels on :func:`lock_signal`,
-a garage door's (``GarageDoorChanged``) on :func:`garage_door_signal`.
+its broker connection (``MqttConnectionChanged``) on :func:`mqtt_connection_signal`, a
+garage door's (``GarageDoorChanged``) on :func:`garage_door_signal`.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from eufy_home_security import (
     AlarmDelayChanged,
     AlarmPhase,
     ArmingSource,
+    CloudDevice,
     DetectedEventsCounted,
     DetectionType,
     DeviceAlarm,
@@ -41,6 +43,7 @@ from eufy_home_security import (
     GarageDoorChanged,
     GuardMode,
     LockStateChanged,
+    MqttConnectionChanged,
     PtzAction,
     PushMessageType,
     RecordedEventsCounted,
@@ -55,8 +58,6 @@ from eufy_home_security.devices import (
     model_for_serial,
     profile_for_serial,
 )
-from eufy_home_security.devices.device_alarm import device_alarms
-from eufy_home_security.devices.recipes import ConnectType
 
 from .const import (
     ATTR_PERSON_NAME,
@@ -242,11 +243,13 @@ def paired_device_kinds(station: Station) -> dict[str, DeviceKind | None]:
     camera, button and detection entities, and a push naming its own serial routes
     to them. A device with no serial has no identity, so no entity and no route.
     """
-    return {
-        device.device_sn: entity_kind(device.device_sn)
-        for device in station.devices
-        if device.device_sn
-    }
+    return {device_sn: entity_kind(device_sn) for device_sn in paired_devices(station)}
+
+
+def paired_devices(station: Station) -> dict[str, CloudDevice]:
+    """Every device of ``station`` that has a serial, by serial, in ``Station.devices``
+    order (see :func:`paired_device_kinds`)."""
+    return {device.device_sn: device for device in station.devices if device.device_sn}
 
 
 def has_detection_entities(kind: DeviceKind | None) -> bool:
@@ -321,36 +324,17 @@ def zoom_signal(entry_id: str, device_sn: str) -> SignalType[()]:
     return SignalType(f"{DOMAIN}_zoom_{entry_id}_{device_sn}")
 
 
-def runs_alarm_test(serial: str) -> bool:
-    """Whether device ``serial``'s own alarm is an accessory's short alarm test (a siren,
-    a sensor): its model's alarm is ``DeviceAlarms.alarm_test`` under every connect type
-    the library lists it for. A model-level lookup; the station's ``device_alarms`` still
-    decides whether it is offered there.
-    """
-    model = model_for_serial(serial)
-    if model is None:
-        return False
-    listed = [
-        alarms
-        for connect in ConnectType
-        if (alarms := device_alarms(model.model, connect)) is not None
-    ]
-    return bool(listed) and all(alarms.alarm_test for alarms in listed)
-
-
 def device_siren_alarms(station: Station) -> dict[str, tuple[DeviceAlarm, ...]]:
     """Each device of ``station`` that gets a device siren -> the alarms it offers.
 
-    Camera kinds (:func:`has_detection_entities`) and accessories whose alarm is an alarm
-    test (:func:`runs_alarm_test`), each with at least one alarm. A station's own serial
-    only when it is standalone: the library sends a HomeBase's own device alarm as its
-    station siren, which is the HomeBase siren's.
+    Every device ``Station.device_alarms`` offers at least one alarm, whatever its kind
+    (``Station.device_alarm_test`` tells an accessory's alarm test from the rest). A
+    station's own serial only when it is standalone: the library sends a HomeBase's own
+    device alarm as its station siren, which is the HomeBase siren's.
     """
     offered: dict[str, tuple[DeviceAlarm, ...]] = {}
-    for serial, kind in paired_device_kinds(station).items():
+    for serial in paired_device_kinds(station):
         if serial == station.serial and not station.is_standalone:
-            continue
-        if not (has_detection_entities(kind) or runs_alarm_test(serial)):
             continue
         if alarms := station.device_alarms(serial):
             offered[serial] = alarms
@@ -394,29 +378,33 @@ def standalone_wake_allowed(station: Station, serial: str) -> bool:
     return device_kind(serial) in DETECTION_ENTITY_KINDS or has_live_stream(station, serial)
 
 
-def has_lock(serial: str) -> bool:
-    """Whether the device ``serial`` gets a lock entity: the library grades its
-    ``Capability.LOCK`` other than unknown."""
-    return _graded(serial, Capability.LOCK)
+def has_lock(serial: str, product_code: str | None) -> bool:
+    """Whether the device ``serial`` of product ``product_code`` gets a lock entity: the
+    library grades its ``Capability.LOCK`` other than unknown.
+
+    ``product_code`` is ``CloudDevice.product_code``, the code the library reads the
+    device's data by; None grades the code the serial names. The same for every grade below.
+    """
+    return _graded(serial, product_code, Capability.LOCK)
 
 
-def has_garage_doors(serial: str) -> bool:
-    """Whether the device ``serial`` can get garage door covers: the library grades its
-    ``Capability.GARAGE_DOOR`` other than unknown. Which doors it has is
-    ``Station.garage_doors``."""
-    return _graded(serial, Capability.GARAGE_DOOR)
+def has_garage_doors(serial: str, product_code: str | None) -> bool:
+    """Whether the device ``serial`` of product ``product_code`` can get garage door
+    covers: the library grades its ``Capability.GARAGE_DOOR`` other than unknown. Which
+    doors it has is ``Station.garage_doors``."""
+    return _graded(serial, product_code, Capability.GARAGE_DOOR)
 
 
-def _graded(serial: str, capability: Capability) -> bool:
-    profile = profile_for_serial(serial)
+def _graded(serial: str, product_code: str | None, capability: Capability) -> bool:
+    profile = profile_for_serial(serial, product_code)
     return profile is not None and profile.support(capability) is not Support.UNKNOWN
 
 
-def has_doorbell_entity(serial: str) -> bool:
-    """Whether the device ``serial`` gets the doorbell ring event: the library grades its
-    ``DOORBELL_RING`` (a doorbell, a video smart lock), never a serial-prefix list."""
-    profile = profile_for_serial(serial)
-    return profile is not None and profile.support(Capability.DOORBELL_RING) is not Support.UNKNOWN
+def has_doorbell_entity(serial: str, product_code: str | None) -> bool:
+    """Whether the device ``serial`` of product ``product_code`` gets the doorbell ring
+    event: the library grades its ``DOORBELL_RING`` (a doorbell, a video smart lock), never
+    a serial-prefix list."""
+    return _graded(serial, product_code, Capability.DOORBELL_RING)
 
 
 def detection_event_type(event: SecurityEvent) -> str | None:
@@ -442,9 +430,11 @@ def is_kind_upgrade(event: SecurityEvent, delivered_rank: int | None) -> bool:
     )
 
 
-def device_event_consumed(serial: str, kind: DeviceKind | None, event: SecurityEvent) -> bool:
-    """Whether an entity of the paired device ``serial`` (of entity kind ``kind``) consumes
-    the device event ``event``.
+def device_event_consumed(
+    serial: str, product_code: str | None, kind: DeviceKind | None, event: SecurityEvent
+) -> bool:
+    """Whether an entity of the paired device ``serial`` (of product ``product_code`` and
+    entity kind ``kind``) consumes the device event ``event``.
 
     Consumed: a catalogued detection on a device with detection entities, a motion
     detection on a motion sensor, and a doorbell press on a device with the ring event
@@ -452,7 +442,9 @@ def device_event_consumed(serial: str, kind: DeviceKind | None, event: SecurityE
     caller has already checked that the device is paired to the station that delivered
     the event.
     """
-    if event.detection is DetectionType.DOORBELL_PRESS and has_doorbell_entity(serial):
+    if event.detection is DetectionType.DOORBELL_PRESS and has_doorbell_entity(
+        serial, product_code
+    ):
         return True
     if (
         event.device_sn is not None
@@ -664,6 +656,14 @@ def lock_signal(entry_id: str, device_sn: str) -> SignalType[LockStateChanged]:
     The name is never logged or stored.
     """
     return SignalType(f"{DOMAIN}_lock_state_changed_{entry_id}_{device_sn}")
+
+
+def mqtt_connection_signal(entry_id: str, device_sn: str) -> SignalType[MqttConnectionChanged]:
+    """The dispatcher signal of one device's broker connection changes in one entry.
+
+    The name is never logged or stored.
+    """
+    return SignalType(f"{DOMAIN}_mqtt_connection_{entry_id}_{device_sn}")
 
 
 def garage_door_signal(entry_id: str, device_sn: str, door: int) -> SignalType[GarageDoorChanged]:

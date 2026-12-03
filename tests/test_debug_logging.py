@@ -14,7 +14,8 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any, Final
+from types import SimpleNamespace
+from typing import Any, Final, cast
 
 import pytest
 from conftest import (
@@ -26,7 +27,15 @@ from conftest import (
     set_up_warm,
     wait_until,
 )
-from eufy_home_security import DetectionType, EufySecurity, FrameCipher, redact_serial
+from eufy_home_security import (
+    DetectionType,
+    EufySecurity,
+    FrameCipher,
+    ImageSource,
+    Station,
+    UnsupportedError,
+    redact_serial,
+)
 from eufy_home_security.testing import FakeStation
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.camera import async_get_image
@@ -264,6 +273,61 @@ async def test_a_walk_past_is_traced_from_push_to_image(
     )
     assert _count(messages, "Trigger frame of ", ": skipped, already shown") == 1
     _assert_no_identifiers(messages, str(RID), "occ-walk", CLIP_PATH)
+    _no_errors(caplog)
+    await _unload(hass, entry)
+
+
+def test_a_device_the_station_cannot_address_is_still_asked_for_its_trigger_frame() -> None:
+    """``Station.image_sources`` refuses a serial not paired there; the fetch then raises
+    and logs as a failed one, as before the check."""
+
+    def refused(serial: str) -> tuple[ImageSource, ...]:
+        raise UnsupportedError(f"{serial} is not paired here")
+
+    station = SimpleNamespace(image_sources=refused)
+    assert snapshots._offers_trigger_frame(cast(Station, station), SYNTHETIC.camera_sn)
+
+
+async def test_a_station_that_offers_no_trigger_frame_is_not_asked_for_one(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A camera whose station serves its thumbnail only (``Station.image_sources``, as a
+    station served over WebRTC): a detection skips the trigger frame with one line, no
+    fetch that could only fail."""
+    caplog.set_level(logging.DEBUG)
+    fetched: list[str] = []
+
+    async def trigger_frame(self: Station, *args: Any, **kwargs: Any) -> bytes:
+        del args, kwargs
+        fetched.append(self.serial)
+        raise UnsupportedError("no trigger frame")
+
+    monkeypatch.setattr(Station, "image_sources", lambda self, serial: (ImageSource.THUMBNAIL,))
+    monkeypatch.setattr(Station, "async_event_trigger_frame", trigger_frame)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    manager = _manager(entry)
+
+    entry.runtime_data.router.handle(
+        detection_event(
+            DetectionType.PERSON,
+            t_ms=now_ms(),
+            unique_id="occ-thumbnail-only",
+            record_id=RID,
+            video_path=CLIP_PATH,
+        )
+    )
+    await wait_until(lambda: _count(_ours(caplog), "Trigger frame of ", "") >= 1)
+    await wait_until(lambda: not manager.busy)
+
+    messages = _ours(caplog)
+    assert fetched == []
+    assert _count(messages, "Trigger frame of ", ": skipped, the station offers none") == 1
+    assert _count(messages, "Trigger frame of ", ": fetching") == 0
     _no_errors(caplog)
     await _unload(hass, entry)
 

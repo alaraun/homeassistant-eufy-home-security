@@ -25,7 +25,7 @@ sit in eight collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations reached only over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings and events, no video. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations reached only over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings, storage and events, no video. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -74,6 +74,11 @@ reloads the integration.
     detection's siren) and after a restart, every alarm the camera offers.
   - Tested on a T8170 behind a HomeBase 3 (sound: start and stop confirmed); the state
     and the other models follow the eufy app, not tested here.
+  - A video doorbell gets one the same way: the T8210, T8210C, T8213, T8214, T8214C,
+    T8217 and T8223 with `sound`, `light` and `sound_and_light`, the T8215 with
+    `sound_and_light` only. Declared from the eufy app, not tested on hardware.
+  - So does the sensor T870G (Sensor 870G) paired to a station, with `sound`, `light`
+    and `sound_and_light`. Declared from the eufy app, not tested on hardware.
 - **Alarm test** of an accessory: the Siren (T8970), the eufy Indoor Siren E20 (T90R0), the
   Water and Freeze Sensor (T8920), the eufy Glass Break Sensor E10 (T90G0) and the eufy
   Smoke Sensor E10 (T90S0), on any station the eufy app lists them on. A siren entity
@@ -84,13 +89,14 @@ reloads the integration.
   - On from the station's receipt of the start until the station reports the test over,
     it is turned off, or 15 s pass. Unknown after a restart until the first report. Its
     `alarm_test` attribute is `true` while it is on from a test, `false` otherwise. An
-    alarm the station starts while a test runs keeps it `true` until the accessory goes off.
+    alarm the station starts while a test runs takes it over: it stays on, and
+    `alarm_test` turns `false`.
   - Turning it off sends the accessory's stop, which ends only the test.
   - An alarm the station runs (the HomeBase's alarm, a camera's alarm, a mode's or an
     automation's alarm) can sound the accessory too: the entity shows on with `alarm_test:
     false`, and turning it off does not end that alarm. Turn off the HomeBase's **Siren** (a
     station with one) or the camera's **Siren**, or change the mode. Turning it off during a
-    test that such an alarm took over leaves it on, `alarm_test: true`, until the alarm
+    test that such an alarm took over leaves it on, `alarm_test: false`, until the alarm
     ends.
   - Declared from the eufy app, not tested here.
 - **Siren** of a HomeBase: the HomeBase's own siren, where the library sounds its model
@@ -127,8 +133,9 @@ reloads the integration.
   at setup: install the integration again.
   While the connection is still starting, or after it failed to start, a command sends
   nothing and ends with the lock-unreachable message; try again in a moment.
-- The state is the library's one reading of the lock: its station's reports, pushes and
-  the lock's own reports over its station or the broker, the newest winning.
+- The state is the library's one reading of the lock: its station's reports, eufy's
+  device list's copy, pushes and the lock's own reports over its station or the broker,
+  the newest winning.
 - A command counts only once the lock reports the asked state: the call waits for that
   report, up to 75 s in all (connecting and sending included). Once the lock has taken
   the command it shows **Locking** or **Unlocking** until its next report. As in the eufy
@@ -160,17 +167,18 @@ reloads the integration.
   Uncalibrated, calibrating and nothing reported yet show unknown. The attributes
   `lock_state` (the library's state, e.g. `passage_mode`) and `raw_value` (the value the
   lock reported; none for a state from a push) tell them apart.
-- The state follows the lock's reports and pushes; nothing is polled. A jammed push shows
-  until the lock's next report.
+- The state follows the lock's reports and pushes; nothing is polled for a lock of a
+  HomeBase. For a lock no HomeBase serves (below), the library also reads eufy's device
+  list at the start and then hourly. A jammed push shows until the lock's next report.
 - A Wi-Fi lock no HomeBase of the entry serves (it has none, or one the integration does
   not build, such as a station reached only over WebRTC) is served over eufy's MQTT
-  broker, on a device of its own. No station connection carries it, so it stays available.
-  While the broker connection is not up, a command for the state it already shows returns
-  at once with nothing sent, and any other ends, after up to 10 s, with the
-  lock-unreachable message. eufy's device list as cached at setup holds no lock state, so
-  after a restart it shows unknown until the lock or a push reports, or the device list is
-  fetched again (**Refresh device list**). A **Refresh device list** that adds or drops
-  such a lock reloads the entry.
+  broker, on a device of its own. It shows unavailable once its broker connection has been
+  down for 10 s, and available again when the connection is back; before the first change
+  it is available. While the broker connection is not up, a command for the state it
+  already shows returns at once with nothing sent, and any other ends, after up to 10 s,
+  with the lock-unreachable message. After a restart it shows its last state at once, and
+  the device list's copy within seconds of the start. A **Refresh device list** that adds
+  or drops such a lock reloads the entry.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the
@@ -675,6 +683,10 @@ on a doorbell.
   Their rows from an earlier release are removed at the next start.
 - Its detections reach Home Assistant only with
   [Cloud push](#cloud-push) on; without it, its detection sensors stay off.
+- A key problem (it rejects its key, or eufy has no usable key for it) shows as a repair,
+  as for a HomeBase ([troubleshooting.md](troubleshooting.md#repair-issues)). Its
+  entities stay available; its commands, captures and live view fail until the next
+  connection that succeeds, which also clears the repair.
 
 ## WebRTC stations
 
@@ -685,23 +697,21 @@ Experimental: declared from the eufy app, not tested on hardware.
   (T8040). With the option **Stations reached only over WebRTC** off (the default), such
   a station and its devices are left out, and the repair **eufy station needs an
   experimental option** names them.
-- With it on, they get the entities of any station and its devices: the alarm panel
-  (arm Home, arm Away and disarm), settings and events. Custom modes and schedules are
+- With it on, they get the entities of any station and its devices: the alarm panel (arm
+  Home, arm Away and disarm), settings, storage and events. Custom modes and schedules are
   shown, not set, as for every station.
 - No video: no live view, no recordings or event videos, no HD event images (those come
   from the recording). Its cameras offer no stream and get no **Capture live image**
-  button.
+  button. **Refresh event image** shows the newest event's thumbnail whatever **Event
+  image** is set to; with **Event image** on "HD only" a detection shows no image.
 - Detections of its cameras need [Cloud push](#cloud-push): the library has no proof
   the station sends them locally, and the repair **eufy detections need cloud push**
   says so.
 - The link goes through eufy's WebRTC signaling server, as the eufy app does; see
   [network.md](network.md#lan).
-- The station's storage is not read over WebRTC yet: each read, at every start and
-  every 30 minutes, waits 30 s without an answer, and a command sent meanwhile (arming
-  too) waits with it. The log shows one error per start (`Error fetching
-  eufy_home_security storage`), and the station gets no storage entities.
-- **Refresh event image** shows nothing for its cameras while **Event image** is
-  "Thumbnail, then HD" (the default) or "HD only".
+- Storage entities as for any station. A MindBase (T8040) reports no wear, health or
+  formatting state, so it gets its disk's and eMMC's size, used and free space and its
+  disk's temperature only.
 - With the option on and the station still left out, the repair **eufy WebRTC station
   still missing** says what to do; see
   [troubleshooting.md](troubleshooting.md#repair-issues).
@@ -1006,6 +1016,10 @@ the camera and its settings. The limits above apply.
 - A read-only status an earlier release created disabled is enabled at the next start
   (Home Assistant reloads the integration once), unless you disabled it yourself or
   "Enable newly added entities" is off.
+- A setting the library renames keeps its entity: at the next start the entity moves to
+  the new setting with its entity id, history and automations. This covers the package
+  check switch of the T8213, T8214 and T8214C, and the T8213's view mode
+  ([devices.md](devices.md#models-from-eufy-app-code)).
 - **Per-mode actions and delays** (what each camera, doorbell and sensor does in Home,
   Away and Custom 1–3, and each mode's entry and leaving delays) have no entities: the
   [HomeBase card](homebase-card.md) edits them. Their switches, numbers and sensors

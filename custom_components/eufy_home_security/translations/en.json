@@ -171,7 +171,7 @@
               "webrtc_stations": "Stations reached only over WebRTC"
             },
             "data_description": {
-              "webrtc_stations": "Off by default. Adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices. You get guard mode, settings and events, but no video: no live view, recordings or snapshots. Not tested on hardware, so turn it off if the station misbehaves."
+              "webrtc_stations": "Off by default. Adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices. You get guard mode, settings, storage and events, but no video: no live view, recordings or HD event images. Not tested on hardware, so turn it off if the station misbehaves."
             }
           }
         }
@@ -235,11 +235,11 @@
         "step": {
           "confirm": {
             "title": "Allow one more key fetch for {station}",
-            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so its entities are unavailable; Home Assistant does not fetch the key again by itself. Confirm to reload the eufy account and allow one more key fetch, for example after the station was reset or moved to another account. If it still rejects the key, this repair comes back."
+            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. Home Assistant does not fetch the key again by itself. Confirm to reload the eufy account and allow one more key fetch, for example after the device was reset or moved to another account. If it still rejects the key, this repair comes back."
           }
         },
         "abort": {
-          "entry_not_loaded": "The eufy account or this station is not loaded in Home Assistant right now. Wait until it has finished loading, then open this repair again.",
+          "entry_not_loaded": "The eufy account or this device is not loaded in Home Assistant right now. Wait until it has finished loading, then open this repair again.",
           "reset_failed": "Home Assistant could not allow another key fetch, so nothing changed and this repair stays open. Try again later."
         }
       }
@@ -296,15 +296,15 @@
     },
     "cipher_unavailable": {
       "title": "eufy has no key for {station}",
-      "description": "{station} uses key number {cipher} for its local connection, but eufy holds no such key for the station's owner, so Home Assistant cannot connect to it and its entities are unavailable. Signing in again does not help. In the eufy app, on the account that set the station up, check that the station is still there and shared with the account Home Assistant uses; share it again if needed. Then reload the integration: Home Assistant asks eufy again on every reload, and on its own at most once an hour."
+      "description": "{station} uses key number {cipher} for its local connection, but eufy holds no such key for the device's owner, so Home Assistant cannot connect to it. Signing in again does not help. In the eufy app, on the account that set the device up, check that the device is still there and shared with the account Home Assistant uses; share it again if needed. Then reload the integration: Home Assistant asks eufy again on every reload, and on its own at most once an hour."
     },
     "cipher_key_missing": {
       "title": "eufy sends no key for {station}",
-      "description": "{station} uses key number {cipher} for its local connection. eufy answers for that key number but without the key itself, so Home Assistant cannot connect to it and its entities are unavailable. Signing in again does not help. Home Assistant asks eufy again on every reload, and on its own at most once an hour. If it stays, please open an issue with the integration's diagnostics download."
+      "description": "{station} uses key number {cipher} for its local connection. eufy answers for that key number but without the key itself, so Home Assistant cannot connect to it. Signing in again does not help. Home Assistant asks eufy again on every reload, and on its own at most once an hour. If it stays, please open an issue with the integration's diagnostics download."
     },
     "key_unusable": {
       "title": "eufy serves no usable key for {station}",
-      "description": "{station} needs a key for its connection method that eufy does not serve for it, so Home Assistant cannot connect to it and its entities are unavailable. Fetching the key again returns the same, and signing in again does not help. Please open an issue with the integration's diagnostics download."
+      "description": "{station} needs a key for its connection method that eufy does not serve for it, so Home Assistant cannot connect to it. Fetching the key again returns the same, and signing in again does not help. Please open an issue with the integration's diagnostics download."
     },
     "no_devices": {
       "title": "No eufy devices found for {account}",

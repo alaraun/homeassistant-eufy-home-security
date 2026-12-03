@@ -99,12 +99,13 @@ async def async_setup_entry(
     for coordinator in entry.runtime_data.coordinators.values():
         entities.append(EufyAlarmEvent(coordinator))
         entities.append(EufyArmingEvent(coordinator))
-        for device_sn, kind in detections.paired_device_kinds(coordinator.station).items():
+        for device_sn, device in detections.paired_devices(coordinator.station).items():
+            kind = detections.entity_kind(device_sn)
             if detections.has_detection_entities(kind):
                 entities.append(EufyDetectionEvent(coordinator, device_sn))
             elif detections.has_motion_sensor_entities(device_sn):
                 entities.append(EufyMotionSensorEvent(coordinator, device_sn))
-            if detections.has_doorbell_entity(device_sn):
+            if detections.has_doorbell_entity(device_sn, device.product_code):
                 entities.append(EufyDoorbellEvent(coordinator, device_sn))
     async_add_entities(entities)
 

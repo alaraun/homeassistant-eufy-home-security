@@ -14,6 +14,7 @@ import asyncio
 import functools
 import logging
 from collections.abc import AsyncIterator, Callable, Iterable
+from datetime import timedelta
 from typing import Any, Final
 
 import pytest
@@ -44,9 +45,12 @@ from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.eufy_home_security import runtime
 from custom_components.eufy_home_security.const import (
+    CONNECTION_LOSS_GRACE_SECONDS,
     DOMAIN,
     EXC_LOCK_MQTT_REQUIRED,
     EXC_LOCK_UNREACHABLE,
@@ -82,6 +86,7 @@ class FakeMqttAccount:
         self.calls: list[tuple[str, tuple[str, ...]]] = []
         self.listeners: list[Callable[[Any], None]] = []
         self.cloud_listeners: list[Callable[[CloudError], None]] = []
+        self.connection_listeners: list[Callable[[bool, tuple[str, ...]], None]] = []
         self.requests: list[str] = []
         self.updated_with: list[list[CloudDevice]] = []
         self.built.append(self)
@@ -95,6 +100,12 @@ class FakeMqttAccount:
     ) -> Callable[[], None]:
         self.cloud_listeners.append(listener)
         return lambda: self.cloud_listeners.remove(listener)
+
+    def add_connection_listener(
+        self, listener: Callable[[bool, tuple[str, ...]], None]
+    ) -> Callable[[], None]:
+        self.connection_listeners.append(listener)
+        return lambda: self.connection_listeners.remove(listener)
 
     def serves(self, device_sn: str) -> bool:
         del device_sn
@@ -358,6 +369,26 @@ async def test_the_lock_shows_the_librarys_reading_not_the_events_state(
     )
     await hass.async_block_till_done()
     assert state_of(hass, _lock_id(hass)) == HALockState.JAMMED
+
+
+async def test_a_broker_drop_naming_a_stations_lock_leaves_its_availability_alone(
+    hass: HomeAssistant,
+    seed_warm_cache: Callable[..., None],
+    accounts: list[FakeMqttAccount],
+) -> None:
+    """A lock of a built station follows the station, also when the account's broker
+    connection that carries its commands drops."""
+    await set_up_warm(hass, seed_warm_cache)
+
+    for listener in list(accounts[0].connection_listeners):
+        listener(False, (MQTT_LOCK_SN,))
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=CONNECTION_LOSS_GRACE_SECONDS + 1)
+    )
+    await hass.async_block_till_done()
+
+    assert accounts[0].connection_listeners
+    assert state_of(hass, _lock_id(hass)) == HALockState.LOCKED
 
 
 async def test_mqtt_account_failures_are_logged_and_setup_goes_on(

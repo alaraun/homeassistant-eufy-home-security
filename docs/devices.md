@@ -24,14 +24,15 @@ generated from eufy's own model data. What the file says decides the entity:
 | neither | none |
 
 Some settings come in several versions; which one the eufy app uses depends on the
-device (its firmware, a value it reports, the station it is paired to). The
-detection types are one: with or without Human Recognition, for example. Only the
-version the eufy app uses for the device is enabled; while the library cannot tell, the
-first one. It is checked at every start: when a firmware update or a camera setting
-changes it, the controls move over at the next start and Home Assistant reloads the
-integration once. A version you enabled or disabled yourself stays as you set it from
-then on. With "Enable newly added entities" turned off, only versions the integration
-turned off itself are turned on again.
+device (its firmware, a value it reports, the station it is paired to). The detection
+types are one: with or without Human Recognition, for example. Only the version the eufy
+app uses for the device is enabled; while the library cannot tell, the first one. It is
+checked at every start: when a firmware update or a camera setting changes it, the
+controls move over at the next start and Home Assistant reloads the integration once;
+after a firmware update the integration reloads by itself within the hour of eufy's
+device list naming the new firmware. A version you enabled or disabled yourself stays as
+you set it from then on. With "Enable newly added entities" turned off, only versions
+the integration turned off itself are turned on again.
 
 Each entity of such a setting has an `in_use` attribute: `true` on the version the
 eufy app uses for the device, `false` on the others. It is missing while the library
@@ -87,10 +88,12 @@ are offered, but none is tested:
 | T84A1 | Wall Light Cam S100, standalone | **Light** light turns the lamp on and off and sets its brightness (the **Lighting** switch is a separate setting); **Microphone** switch, write-only (assumed state), also behind a HomeBase, where its lamp is no light but a read-only diagnostic binary sensor, off by default |
 | T90S0 | eufy Smoke Sensor E10, on a HomeBase | **Smoke** (on in an alarm), **Problem**, **End of life**, **Low battery**, **Alarm muted** and **Testing** binary sensors, from its status; the eufy app's card shows all but **Testing**, the library's reading of the test flags. The HomeBase reports a change at once; also an **Alarm test** siren ([usage.md](usage.md#sirens)) |
 | T8931 | Smoke Alarm Listener, on a HomeBase | the T90S0's binary sensors; no **Alarm test** siren |
-| T9000 | HomeBase Professional S1 | only with the experimental option [WebRTC stations](usage.md#webrtc-stations): guard mode, settings and events of it and its devices; no video. Not tested on hardware |
+| T9000 | HomeBase Professional S1 | only with the experimental option [WebRTC stations](usage.md#webrtc-stations): guard mode, settings, storage and events of it and its devices; no video. Not tested on hardware |
 | T8N00 | Network Video Recorder S4 | as the T9000 |
 | T7000 | Network Video Recorder E5 | as the T9000 |
 | T8040 | MindBase | as the T9000 |
+| T8213 | Video Doorbell Dual S330 | **Detection radar mode** (Standard or Advanced) and nine radar distance selects, 1-5 each: **Detection radar sensitivity standard** (every angle at once) in Standard, **Detection radar sensitivity advanced angle a** to **h** (one per angle) in Advanced, each unavailable in the other mode; a mode change resets the distances, as in the eufy app. **Watch view mode** (the two cameras' live-view layout: picture-in-picture in a corner, split view or mirror) replaces **View mode**: an existing **View mode** entity becomes **Watch view mode** at the next start, with its entity id, history and automations; every option it had keeps its name, **Mirror Mode** is added |
+| T8172E | eufyCam S4 or eufyCam Solo S4 (by serial or product code) | camera with battery, the **Light** light, a **Siren** and settings; behind a HomeBase pan/tilt, presets and zoom ([below](#pan-tilt-presets-and-zoom)), and live video except behind a HomeBase Mini (T8025); on its own no live video |
 
 Report what works and what does not ([below](#reporting-a-new-device)).
 
@@ -103,7 +106,7 @@ model list (declared from eufy's own model data):
 |---|---|
 | Camera, doorbell, video smart lock (T8530, T8531, T8532, T853A, T85M0, T85M1, T85M2, T85V0: the eufy app shows them as cameras) | camera with stills, detection sensors and event, a **Refresh event image** button, and a **Capture live image** button where it has live video; a doorbell and a video smart lock also a ring event (a video smart lock's press is declared from the eufy app, not tested). Live video where the library sends the live open the eufy app uses for that model on its station; pan/tilt, presets and zoom as [below](#pan-tilt-presets-and-zoom) (declared from the eufy app, not tested); quick responses as [below](#doorbell-quick-responses); a **Siren** where the eufy app offers the model an alarm ([usage.md](usage.md#sirens)); a light for its lamp where the library can switch it ([usage.md](usage.md#device-settings)); a video smart lock with a lock state (T8530, T8531, T8532, T85M0, T85M1, T85V0) also a **Lock** with that state, and lock and unlock as for a smart lock ([usage.md](usage.md#locks)); a garage-door camera (T8452, T8453) a **Garage door** cover per door ([usage.md](usage.md#garage-doors)) |
 | Smart lock | a **Lock** showing its state, where the library reads it (the eufy smart locks of the library's support matrix; a Wi-Fi lock no HomeBase of the account serves on a device of its own), with lock and unlock where the library sends the lock's command (over its station or eufy's MQTT broker); a lock it cannot send to refuses both and says why (declared from the eufy app, not tested on hardware; [usage.md](usage.md#locks)) |
-| HomeBase, keypad, sensor, other | none of a camera; a HomeBase gets its **Siren** where the library sounds its model; a siren or sensor whose alarm is the eufy app's short alarm test (T8970, T8920, T90R0, T90G0, T90S0) gets an **Alarm test** siren ([usage.md](usage.md#sirens)) |
+| HomeBase, keypad, sensor, other | none of a camera; a HomeBase gets its **Siren** where the library sounds its model; a siren or sensor whose alarm is the eufy app's short alarm test (T8970, T8920, T90R0, T90G0, T90S0) gets an **Alarm test** siren; the sensor T870G gets a **Siren** with sound, light, and both, as a camera does (declared from the eufy app, not tested on hardware) ([usage.md](usage.md#sirens)) |
 
 No live video yet: cameras behind a HomeBase 4, NVR or other recorder station, cameras the
 eufy app streams only over WebRTC (decided per camera, station and firmware as the
@@ -126,7 +129,7 @@ app, not tested, except the T8170 [above](#tested-models):
 
 | Offered | Models |
 |---|---|
-| pan/tilt, presets, zoom | T8416, T8425, T8E00; T8172 behind a HomeBase only |
+| pan/tilt, presets, zoom | T8416, T8425, T8E00; T8172 and T8172E behind a HomeBase only |
 | pan/tilt, presets | T8115, T8171, T8173, T817L, T8417, T8419, T8426, T86P2, T8W11, T8W11C |
 | pan/tilt only | T8401, T8410, T8411, T8414 |
 | presets only | T8423 |
@@ -134,9 +137,10 @@ app, not tested, except the T8170 [above](#tested-models):
 A camera the eufy app sends every command to over WebRTC (such as some standalone T8170
 from firmware 3.4.0.0) gets none of these; their entities from an earlier setup are
 removed when the integration starts or reloads (a firmware update takes effect after a
-reload). A camera with presets but no live video (such as a T8172 behind a HomeBase mini)
-gets the preset entities without **Capture preset n** buttons, and its **Preset n image**
-entities stay empty: a preset picture is taken from live video.
+reload, which follows by itself within the hour of eufy's device list naming the new
+firmware). A camera with presets but no live video (such as a T8172 behind a HomeBase
+mini) gets the preset entities without **Capture preset n** buttons, and its **Preset n
+image** entities stay empty: a preset picture is taken from live video.
 
 A T8173 cannot save a view as a preset, and a T8419, T8423 or T8W11 cannot change its
 default preset (their eufy app handlers have no such action). The station matters
@@ -166,15 +170,16 @@ are a HomeBase 3 (T8030), HomeBase 2 (T8010), HomeBase Mini (T8025), Wi-Fi Doorb
 | Wi-Fi Doorbell Chime (T8020) | 3.3.0.6 |
 | Wi-Fi Bridge & Doorbell Chime (T8021) | 3.2.8.2 |
 
-None behind a HomeBase Professional S1 (T9000) or an NVR (T8N00, T7000): the eufy app
-reaches them over WebRTC, so none with the experimental [WebRTC
+None behind a HomeBase Professional S1 (T9000), a MindBase (T8040) or an NVR (T8N00,
+T7000): the eufy app reaches them over WebRTC, so none with the experimental [WebRTC
 stations](usage.md#webrtc-stations) option either. A T8215, T8217, T8223, T8224, T8532
 or T85M1 behind a HomeBase 3 or HomeBase Mini gets none on the firmware the eufy app
 reaches it over WebRTC on (decided per model, station and firmware, as for live video).
 Every other model gets none.
 
 Whether a doorbell gets the select is decided when the integration starts or reloads, so
-a station firmware update counts for it from the next reload; the action checks at each
+a station firmware update counts for it from the next reload, which follows by itself
+within the hour of eufy's device list naming the new firmware; the action checks at each
 call.
 
 Every device also gets:
@@ -198,7 +203,9 @@ account:
 
 1. Add the device to the HomeBase or account in the eufy app.
 2. If Home Assistant uses a shared account, share the new device to it as well.
-3. In Home Assistant, press **Refresh device list** on the **eufy account** device.
+3. In Home Assistant, press **Refresh device list** on the **eufy account** device. A
+   device paired to a HomeBase the entry already has also shows up by itself within the
+   hour.
    An invitation the shared account has not accepted then shows as the repair **eufy
    invitation not accepted**; accept it there.
    A device under a sign-in country that listed none before needs the option **Look
