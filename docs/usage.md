@@ -307,9 +307,13 @@ may trigger twice.
 
 In the eufy app each camera has a **Notification** switch per security mode (Security
 mode → the mode → the camera). With it off, the station sends none of that camera's
-detections while the mode is in force: its detection sensors and **Detection** event stay
-unchanged, and the camera still records. Turning Notification on also notifies your phone.
-Seen on HomeBase 3 stations; other stations follow the eufy app's mode settings, not tested.
+detections while the mode is in force: its detection sensors, **Detection** event and
+automatic event image stay unchanged, and the camera still records. Its **Motion
+Activity** and **Recording Activity** events still fire (they are counters, see [Local
+camera activity events](#local-camera-activity-events)). The eufy app gets no detection
+either. Turning Notification on also notifies your phone (to keep the phone quiet, see
+[Cloud push](#cloud-push)). Seen on HomeBase 3 stations and reported on a HomeBase 2;
+other stations follow the eufy app's mode settings, not tested.
 
 Each camera and doorbell has a **Detections in current mode** diagnostic sensor:
 
@@ -719,6 +723,11 @@ push. Whether a HomeBase 3 also delivers these events over LAN is unverified.
   detections over the LAN without it.
 - Motion Activity and Recording Activity do not require cloud push.
   See [Local camera activity events](#local-camera-activity-events).
+- Notifications from Home Assistant only: keep **Notification** on in the security mode
+  and this option on where the station needs it, and turn off the eufy app's
+  notifications in the phone's own settings. Home Assistant receives eufy's push
+  messages through a registration of its own, so silencing the app on the phone does not
+  stop them; the mode's Notification switch does. Not tested.
 - While it is off and such a station is set up, the repair **eufy detections need
   cloud push** names the stations; its **Fix** switches the option on and reloads.
 - A detection that arrives both over the LAN and from the cloud fires once. When a
