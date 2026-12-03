@@ -91,6 +91,8 @@ are offered, but none is tested:
 | T8N00 | Network Video Recorder S4 | as the T9000 |
 | T7000 | Network Video Recorder E5 | as the T9000 |
 | T8040 | MindBase | as the T9000 |
+| T8213 | Video Doorbell Dual S330 | **Detection radar mode** (Standard or Advanced) and nine radar distance selects, 1-5 each: **Detection radar sensitivity standard** (every angle at once) in Standard, **Detection radar sensitivity advanced angle a** to **h** (one per angle) in Advanced, each unavailable in the other mode; a mode change resets the distances, as in the eufy app. **Watch view mode** (the two cameras' live-view layout: picture-in-picture in a corner, split view or mirror) replaces **View mode**: an existing **View mode** entity becomes **Watch view mode** at the next start, with its entity id, history and automations; every option it had keeps its name, **Mirror Mode** is added |
+| T8172E | eufyCam S4 or eufyCam Solo S4 (by serial or product code) | camera with battery, the **Light** light, a **Siren** and settings; behind a HomeBase pan/tilt, presets and zoom ([below](#pan-tilt-presets-and-zoom)), and live video except behind a HomeBase Mini (T8025); on its own no live video |
 
 Report what works and what does not ([below](#reporting-a-new-device)).
 
@@ -126,7 +128,7 @@ app, not tested, except the T8170 [above](#tested-models):
 
 | Offered | Models |
 |---|---|
-| pan/tilt, presets, zoom | T8416, T8425, T8E00; T8172 behind a HomeBase only |
+| pan/tilt, presets, zoom | T8416, T8425, T8E00; T8172 and T8172E behind a HomeBase only |
 | pan/tilt, presets | T8115, T8171, T8173, T817L, T8417, T8419, T8426, T86P2, T8W11, T8W11C |
 | pan/tilt only | T8401, T8410, T8411, T8414 |
 | presets only | T8423 |
@@ -166,8 +168,8 @@ are a HomeBase 3 (T8030), HomeBase 2 (T8010), HomeBase Mini (T8025), Wi-Fi Doorb
 | Wi-Fi Doorbell Chime (T8020) | 3.3.0.6 |
 | Wi-Fi Bridge & Doorbell Chime (T8021) | 3.2.8.2 |
 
-None behind a HomeBase Professional S1 (T9000) or an NVR (T8N00, T7000): the eufy app
-reaches them over WebRTC, so none with the experimental [WebRTC
+None behind a HomeBase Professional S1 (T9000), a MindBase (T8040) or an NVR (T8N00,
+T7000): the eufy app reaches them over WebRTC, so none with the experimental [WebRTC
 stations](usage.md#webrtc-stations) option either. A T8215, T8217, T8223, T8224, T8532
 or T85M1 behind a HomeBase 3 or HomeBase Mini gets none on the firmware the eufy app
 reaches it over WebRTC on (decided per model, station and firmware, as for live video).

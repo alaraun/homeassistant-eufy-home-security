@@ -74,6 +74,9 @@ reloads the integration.
     detection's siren) and after a restart, every alarm the camera offers.
   - Tested on a T8170 behind a HomeBase 3 (sound: start and stop confirmed); the state
     and the other models follow the eufy app, not tested here.
+  - A video doorbell gets one the same way: the T8210, T8210C, T8213, T8214, T8214C,
+    T8217 and T8223 with `sound`, `light` and `sound_and_light`, the T8215 with
+    `sound_and_light` only. Declared from the eufy app, not tested on hardware.
 - **Alarm test** of an accessory: the Siren (T8970), the eufy Indoor Siren E20 (T90R0), the
   Water and Freeze Sensor (T8920), the eufy Glass Break Sensor E10 (T90G0) and the eufy
   Smoke Sensor E10 (T90S0), on any station the eufy app lists them on. A siren entity
@@ -997,6 +1000,10 @@ the camera and its settings. The limits above apply.
 - A read-only status an earlier release created disabled is enabled at the next start
   (Home Assistant reloads the integration once), unless you disabled it yourself or
   "Enable newly added entities" is off.
+- A setting the library renames keeps its entity: at the next start the entity moves to
+  the new setting with its entity id, history and automations. This covers the package
+  check switch of the T8213, T8214 and T8214C, and the T8213's view mode
+  ([devices.md](devices.md#models-from-eufy-app-code)).
 - **Per-mode actions and delays** (what each camera, doorbell and sensor does in Home,
   Away and Custom 1–3, and each mode's entry and leaving delays) have no entities: the
   [HomeBase card](homebase-card.md) edits them. Their switches, numbers and sensors

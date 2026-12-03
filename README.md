@@ -43,7 +43,7 @@ tracker](https://github.com/alaraun/python-eufy-home-security/issues).
 |---|---|
 | HomeBase | alarm panel for the security mode, siren where supported, storage, event history |
 | Cameras: battery and wired, on a HomeBase or standalone, indoor pan & tilt, floodlight and wall light cameras | camera with stills, live video where the model supports it, detections, pan/tilt and presets, the lamp as a light, settings |
-| Video doorbells | as a camera, plus a ring event and quick responses where the eufy app offers them |
+| Video doorbells | as a camera, plus a ring event, quick responses and a siren (sound, light or both) where the eufy app offers them (the siren declared from the eufy app, not tested on hardware) |
 | Motion and entry sensors | motion or door binary sensor, battery or tamper where reported |
 | Smoke sensors | smoke, problem, end of life, low battery, alarm muted and testing binary sensors |
 | Smart locks, video smart locks and Wi-Fi locks without a HomeBase included, where the library reads their state | lock showing locked, unlocked or jammed, with lock and unlock where the library sends the lock's command (declared from the eufy app, not tested on hardware) |
