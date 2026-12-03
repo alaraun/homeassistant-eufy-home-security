@@ -15,11 +15,11 @@ from conftest import entity_id_for, set_guard_mode, set_up_warm, state_of, wait_
 from eufy_home_security import (
     EufySecurity,
     GuardMode,
+    ImageSource,
     Station,
     UnsupportedError,
     entity_unique_id,
 )
-from eufy_home_security.p2p import session as session_module
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from eufy_home_security.testing.cloud import camera_device, station_device
 from eufy_home_security.testing.rtc import LICENSE, FakeRtcStation
@@ -109,15 +109,6 @@ def client_options(fake_rtc: FakeRtcStation) -> dict[str, Any]:
             "tcp_ports": (fake_rtc.tcp_port,),
         }
     }
-
-
-@pytest.fixture(autouse=True)
-def short_storage_query(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A storage query unanswered for half a second fails; the library waits 30 s.
-
-    The fake WebRTC station's storage record does not settle the query.
-    """
-    monkeypatch.setattr(session_module, "STORAGE_TIMEOUT", 0.5)
 
 
 @pytest.fixture
@@ -211,6 +202,10 @@ async def test_with_the_option_on_the_station_gets_its_panel_and_cameras_without
     assert p2p_state.attributes[ATTR_SUPPORTED_FEATURES] & CameraEntityFeature.STREAM
     # The spy sees a media call, and the library refuses it on this station.
     station = entry.runtime_data.coordinators[RTC_STATION_SN].station
+    assert station.image_sources(RTC_CAMERA_SN) == (ImageSource.THUMBNAIL,)
+    storage = entry.runtime_data.storage[RTC_STATION_SN]
+    await wait_until(lambda: storage.data is not None)
+    assert storage.last_update_success
     with pytest.raises(UnsupportedError):
         await station.async_open_live(RTC_CAMERA_SN)
     assert media_calls == [("async_open_live", RTC_STATION_SN)]

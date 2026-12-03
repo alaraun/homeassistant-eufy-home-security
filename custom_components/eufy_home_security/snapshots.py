@@ -13,7 +13,9 @@ only decides what Home Assistant shows, and when it asks:
   the trigger frame of the same detection then replaces it, once HA's ffmpeg decoded
   it to JPEG. The Camera image option chooses the tiers: **hd**
   (the default) runs both, **thumbnail** only the thumbnail (no playback, no decoder),
-  **hd_only** only the trigger frame (no thumbnail lookup, so no thumbnail retry). A
+  **hd_only** only the trigger frame (no thumbnail lookup, so no thumbnail retry). The
+  trigger frame is asked for only where the station offers one (``Station.image_sources``:
+  not behind a station whose link carries no media, such as a WebRTC station). A
   detection the chosen mode cannot show is ignored before it is accepted. A standalone
   camera's detection is the exception below. Each tier
   fails on its own: a thumbnail not written to the history yet still leaves the
@@ -97,7 +99,8 @@ only decides what Home Assistant shows, and when it asks:
   works the same way, one refresh per camera queued or running, and shows the image of
   the camera's newest recorded event: the thumbnail in thumbnail mode, else the
   recording's trigger frame where the station offers one
-  (``Station.image_sources``), never a thumbnail fallback behind a HomeBase. A
+  (``Station.image_sources``), never a thumbnail fallback behind a HomeBase reached over
+  P2P; behind a WebRTC station, which offers the thumbnail only, the thumbnail. A
   standalone battery camera (no HomeBase) lists no recordings and offers only its
   newest event still, the thumbnail, so that is what hd and hd_only refresh there.
   It never wakes a camera paired to a HomeBase, which holds
@@ -1233,6 +1236,10 @@ class SnapshotManager:
             _LOGGER.debug("Trigger frame of %s: skipped, camera image is thumbnail only", serial)
         elif event.video_path is None:
             _LOGGER.debug("Trigger frame of %s: skipped, no recording", serial)
+        elif not _offers_trigger_frame(station, device_sn):
+            # A station with no recordings to read it from (WebRTC, standalone) refuses it
+            # before sending.
+            _LOGGER.debug("Trigger frame of %s: skipped, the station offers none", serial)
         elif self._shows_trigger_frame_of(camera, occurrence):
             _LOGGER.debug("Trigger frame of %s: skipped, already shown", serial)
         elif not self._still_current(camera, occurrence, when, event.authenticated, seq):
@@ -2246,6 +2253,15 @@ def _station_local_time(value: str | None) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
     return parsed
+
+
+def _offers_trigger_frame(station: Station, device_sn: str) -> bool:
+    """Whether ``station`` serves a trigger frame of ``device_sn`` (``Station.image_sources``);
+    True for a device it cannot address, whose fetch then raises."""
+    try:
+        return ImageSource.TRIGGER_FRAME in station.image_sources(device_sn)
+    except UnsupportedError:
+        return True
 
 
 def _elapsed(start: float) -> float:

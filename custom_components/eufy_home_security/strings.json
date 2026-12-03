@@ -171,7 +171,7 @@
               "webrtc_stations": "Stations reached only over WebRTC"
             },
             "data_description": {
-              "webrtc_stations": "Off by default. Adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices. You get guard mode, settings and events, but no video: no live view, recordings or snapshots. Not tested on hardware, so turn it off if the station misbehaves."
+              "webrtc_stations": "Off by default. Adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices. You get guard mode, settings, storage and events, but no video: no live view, recordings or HD event images. Not tested on hardware, so turn it off if the station misbehaves."
             }
           }
         }
