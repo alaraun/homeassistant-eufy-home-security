@@ -17,6 +17,7 @@ import functools
 import logging
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from ipaddress import IPv4Network
 from typing import Any, Final
 
@@ -28,6 +29,8 @@ from eufy_home_security import (
     CloudError,
     CommunicationError,
     EufySecurity,
+    EventSource,
+    SecurityEvent,
     ServedByOtherAccountError,
     StationClaims,
     entity_unique_id,
@@ -50,7 +53,7 @@ from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockState as HALockState
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_RESTORED, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_RESTORED, STATE_UNAVAILABLE
 from homeassistant.core import CoreState, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -58,13 +61,14 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.eufy_home_security import errors, runtime
 from custom_components.eufy_home_security import lock as lock_platform
 from custom_components.eufy_home_security.const import (
+    CONNECTION_LOSS_GRACE_SECONDS,
     DOMAIN,
     EXC_LOCK_SERVED_BY_NO_ACCOUNT,
     EXC_LOCK_SERVED_BY_OTHER_ACCOUNT,
@@ -86,6 +90,8 @@ WEBRTC_STATION_SN: Final = "T9000P4000000001"
 # The lock-state parameter of a lock that is its own station (library guide, Locks).
 LOCK_STATE_PARAM: Final = 6000
 LOCKED: Final = "4"
+# A lock push reporting a mechanical fault.
+JAMMED_PUSH: Final = 517
 # A second account of the same Home Assistant, and an owner that is neither account.
 MEMBER_EMAIL: Final = "member@example.com"
 MEMBER_ID: Final = "0" * 38 + "42"
@@ -128,6 +134,7 @@ class RecordingMqttAccount:
         self.cloud = cloud
         self.calls: list[tuple[str, tuple[str, ...]]] = []
         self.requests: list[str] = []
+        self.connection_listeners: list[Callable[[bool, tuple[str, ...]], None]] = []
         self.built.append(self)
 
     def add_listener(self, listener: Callable[[Any], None]) -> Callable[[], None]:
@@ -139,6 +146,12 @@ class RecordingMqttAccount:
     ) -> Callable[[], None]:
         del listener
         return lambda: None
+
+    def add_connection_listener(
+        self, listener: Callable[[bool, tuple[str, ...]], None]
+    ) -> Callable[[], None]:
+        self.connection_listeners.append(listener)
+        return lambda: self.connection_listeners.remove(listener)
 
     def serves(self, device_sn: str) -> bool:
         del device_sn
@@ -332,6 +345,15 @@ def state_attributes(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
     return dict(state.attributes)
 
 
+async def start_fetch_done(hass: HomeAssistant, cloud: FakeCloud) -> None:
+    """Wait for the device-list fetch the library starts beside the stations for a lock
+    no station serves (a library task Home Assistant does not track)."""
+    async with asyncio.timeout(5):
+        while "houses" not in cloud.calls:
+            await asyncio.sleep(0.01)
+    await hass.async_block_till_done()
+
+
 async def test_a_station_less_lock_is_a_lock_on_a_device_of_its_own(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
@@ -339,19 +361,16 @@ async def test_a_station_less_lock_is_a_lock_on_a_device_of_its_own(
     accounts: list[RecordingMqttAccount],
 ) -> None:
     """One lock entity on a device of its own (no station to link to); the entry's MQTT
-    account starts for it; no repair issue. The account's cached device list holds no lock
-    state, so the state is unknown after a warm start, and the fetched list's copy shows."""
-    entry = await set_up_account(
-        hass,
-        hass_storage,
-        clouds,
-        lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock()),
-    )
+    account starts for it; no repair issue. The library fetches the device list at the
+    start of a warm start whose cache holds no lock state, and its copy shows."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass, cloud)
 
     assert served_by(entry) == {LOCK_SN: "mqtt"}
     assert entry.runtime_data.eufy.skipped_devices == ()
     assert entry.runtime_data.mqtt_locks == (LOCK_SN,)
-    assert state_of(hass, lock_id(hass)) == STATE_UNKNOWN
+    assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
     device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, LOCK_SN), entry.entry_id)
     assert device is not None
     assert (device.model_id, device.serial_number, device.via_device_id) == (
@@ -370,6 +389,96 @@ async def test_a_station_less_lock_is_a_lock_on_a_device_of_its_own(
     await press_refresh(hass, entry)
     assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
     assert len(accounts) == 1  # the same lock: no reload
+
+
+async def test_a_lock_state_that_lands_while_the_entry_sets_up_shows(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The start fetch's reading lands after the lock entity is added and before setup
+    ends: the entity shows it, without waiting for a later change."""
+    del accounts
+    release = asyncio.Event()
+    landed = asyncio.Event()
+    fetch = EufySecurity.async_refresh_cloud_state
+
+    async def held_fetch(self: EufySecurity) -> int:
+        await release.wait()
+        try:
+            return await fetch(self)
+        finally:
+            landed.set()
+
+    forward = hass.config_entries.async_forward_entry_setups
+
+    async def forward_then_fetch(entry: Any, platforms: Any) -> None:
+        await forward(entry, platforms)
+        if not release.is_set():
+            release.set()
+            async with asyncio.timeout(5):
+                await landed.wait()
+
+    monkeypatch.setattr(EufySecurity, "async_refresh_cloud_state", held_fetch)
+    monkeypatch.setattr(hass.config_entries, "async_forward_entry_setups", forward_then_fetch)
+    await set_up_account(
+        hass,
+        hass_storage,
+        clouds,
+        lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock()),
+    )
+
+    assert landed.is_set()
+    assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
+
+
+async def test_a_station_lock_report_that_lands_while_the_entry_sets_up_shows(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    fake_station: FakeStation,
+    accounts: list[RecordingMqttAccount],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lock paired to a built station: its station's report that lands after the lock
+    entity is added and before the router consumes events shows, without waiting for a
+    later change."""
+    del accounts
+    cloud = FakeCloud.for_stations(fake_station)
+    cloud.devices.append(wifi_lock(station_sn=fake_station.serial))
+    cloud.owner_ids[LOCK_SN] = SYNTHETIC.account_id
+    before: list[tuple[str | None, bool]] = []
+    taken: list[bool] = []
+    forward = hass.config_entries.async_forward_entry_setups
+
+    async def forward_then_report(entry: Any, platforms: Any) -> None:
+        await forward(entry, platforms)
+        data = entry.runtime_data
+        before.append((state_of(hass, lock_id(hass)), data.router._consuming))
+        station = data.coordinators[fake_station.serial].station
+        taken.append(
+            station.note_lock_push(
+                SecurityEvent(
+                    source=EventSource.CLOUD,
+                    station_sn=fake_station.serial,
+                    device_sn=LOCK_SN,
+                    event_type=JAMMED_PUSH,
+                    frame_cipher=None,
+                )
+            )
+        )
+
+    monkeypatch.setattr(hass.config_entries, "async_forward_entry_setups", forward_then_report)
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+
+    assert served_by(entry).get(LOCK_SN) is None  # the station serves it
+    [(shown, consuming)] = before
+    assert shown not in (None, HALockState.JAMMED)
+    assert consuming is False
+    assert taken == [True]
+    assert state_of(hass, lock_id(hass)) == HALockState.JAMMED
 
 
 async def test_the_locks_device_follows_the_firmware_of_the_device_list(
@@ -466,7 +575,7 @@ async def test_a_lock_behind_a_station_only_webrtc_reaches_leaves_the_repair(
     listed = issue.translation_placeholders["devices"]
     assert errors.markdown_literal(redact_serial(WEBRTC_STATION_SN)) in listed
     assert errors.markdown_literal(redact_serial(LOCK_SN)) not in listed
-    assert state_of(hass, lock_id(hass)) == STATE_UNKNOWN
+    assert hass.states.get(lock_id(hass)) is not None
     assert len(accounts) == 1
 
 
@@ -503,23 +612,159 @@ async def test_the_lock_is_available_and_a_command_while_its_connection_is_down_
     clouds: dict[str, FakeCloud],
     accounts: list[RecordingMqttAccount],
 ) -> None:
-    """No station session carries it, so it stays available; an unlock while the account
-    serves it no connection yet is the library's refusal, mapped, not a silent skip."""
-    await set_up_account(
-        hass,
-        hass_storage,
-        clouds,
-        lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock()),
-    )
+    """Before any change of its broker connection it is available; an unlock while the
+    account serves it no connection yet is the library's refusal, mapped, not a silent
+    skip, and leaves the shown state as it was."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
+    await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass, cloud)
 
-    assert state_of(hass, lock_id(hass)) not in (STATE_UNAVAILABLE, None)
+    shown = state_of(hass, lock_id(hass))
+    assert shown not in (STATE_UNAVAILABLE, None)
     with pytest.raises(HomeAssistantError) as raised:
         await hass.services.async_call(
             LOCK_DOMAIN, "unlock", {ATTR_ENTITY_ID: lock_id(hass)}, blocking=True
         )
     assert raised.value.translation_key == EXC_LOCK_UNREACHABLE
     assert accounts[0].requests == []
-    assert state_of(hass, lock_id(hass)) == STATE_UNKNOWN
+    assert state_of(hass, lock_id(hass)) == shown
+
+
+async def set_up_lock(
+    hass: HomeAssistant, hass_storage: dict[str, Any], clouds: dict[str, FakeCloud]
+) -> MockConfigEntry:
+    """The station-less lock's entry, set up warm, its start fetch landed."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass, cloud)
+    return entry
+
+
+async def broker_connection(
+    hass: HomeAssistant, account: RecordingMqttAccount, connected: bool, *serials: str
+) -> None:
+    """Report a change of the account's broker connection naming ``serials``."""
+    for listener in list(account.connection_listeners):
+        listener(connected, serials)
+    await hass.async_block_till_done()
+
+
+async def time_passes(hass: HomeAssistant, seconds: float) -> None:
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+    await hass.async_block_till_done()
+
+
+async def past_the_grace(hass: HomeAssistant) -> None:
+    await time_passes(hass, CONNECTION_LOSS_GRACE_SECONDS + 1)
+
+
+async def test_the_lock_is_unavailable_while_its_broker_connection_is_down(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """A drop of the broker connection naming the lock shows it unavailable once it has
+    lasted ``CONNECTION_LOSS_GRACE_SECONDS``; the connection's return shows its state."""
+    await set_up_lock(hass, hass_storage, clouds)
+
+    await broker_connection(hass, accounts[0], False, LOCK_SN)
+    await time_passes(hass, CONNECTION_LOSS_GRACE_SECONDS - 1)
+    assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
+    await past_the_grace(hass)
+    assert state_of(hass, lock_id(hass)) == STATE_UNAVAILABLE
+
+    await broker_connection(hass, accounts[0], True, LOCK_SN)
+    assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
+
+
+async def test_a_broker_reconnect_within_the_grace_keeps_the_lock_available(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """A drop the connection recovers from within the grace (a reconnect on a device-set
+    change) never shows the lock unavailable, also after the grace has passed."""
+    await set_up_lock(hass, hass_storage, clouds)
+    shown: list[str] = []
+
+    @callback
+    def _changed(event: Event[EventStateChangedData]) -> None:
+        new = event.data["new_state"]
+        shown.append(new.state if new is not None else "removed")
+
+    async_track_state_change_event(hass, [lock_id(hass)], _changed)
+
+    await broker_connection(hass, accounts[0], False, LOCK_SN)
+    await broker_connection(hass, accounts[0], True, LOCK_SN)
+    await past_the_grace(hass)
+
+    assert STATE_UNAVAILABLE not in shown
+    assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
+
+
+async def test_a_broker_drop_naming_another_device_leaves_the_lock_available(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """Only a change naming the lock counts: another login scope's drop, or one naming no
+    device, leaves it as it is."""
+    await set_up_lock(hass, hass_storage, clouds)
+
+    await broker_connection(hass, accounts[0], False, SECOND_LOCK_SN)
+    await broker_connection(hass, accounts[0], False)
+    await past_the_grace(hass)
+
+    assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
+
+
+async def test_one_broker_change_naming_two_locks_reaches_both(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """A drop naming two station-less locks shows both unavailable after the grace; the
+    return naming both shows both available again."""
+    cloud = lock_cloud(
+        SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock(), wifi_lock(SECOND_LOCK_SN)
+    )
+    await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass, cloud)
+    both = [lock_id(hass), lock_id(hass, SECOND_LOCK_SN)]
+    assert [state_of(hass, e) for e in both] == [HALockState.LOCKED] * 2
+
+    await broker_connection(hass, accounts[0], False, LOCK_SN, SECOND_LOCK_SN)
+    await past_the_grace(hass)
+    assert [state_of(hass, e) for e in both] == [STATE_UNAVAILABLE] * 2
+
+    await broker_connection(hass, accounts[0], True, LOCK_SN, SECOND_LOCK_SN)
+    assert [state_of(hass, e) for e in both] == [HALockState.LOCKED] * 2
+
+
+async def test_an_unload_within_the_grace_cancels_the_pending_unavailable_mark(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A drop arms one ``CONNECTION_LOSS_GRACE_SECONDS`` timer; the entry's unload before it
+    ends cancels it with the entity."""
+    entry = await set_up_lock(hass, hass_storage, clouds)
+    timers = record_call_later(monkeypatch)
+
+    await broker_connection(hass, accounts[0], False, LOCK_SN)
+    (timer,) = timers
+    assert timer.delay == CONNECTION_LOSS_GRACE_SECONDS
+    assert timer.cancelled is False
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert timer.cancelled is True
 
 
 @pytest.mark.parametrize("serving", [MEMBER_EMAIL, None], ids=["account", "none"])

@@ -6,18 +6,21 @@ entry serves that the entry's client serves over eufy's MQTT broker (``served_by
 entity on a device of its own; the library decides which entry serves a lock several
 accounts list, and the others build nothing for it. An entry that gains a lock adds its
 entity once the entity of the entry that lost it is gone. Such a lock has no station
-session: it is always available. While its MQTT connection is not up, a command for the
-state the reading already shows returns at once with nothing sent, and any other is
-refused with the library's error after its connect wait (the library reports no change of
-that connection).
+session: it follows its broker connection (``MqttConnectionChanged`` naming it),
+unavailable once a drop has lasted ``CONNECTION_LOSS_GRACE_SECONDS`` and available again
+when the connection is back. Before the first change it is available. While its MQTT
+connection is not up, a command for the state the reading already shows returns at once
+with nothing sent, and any other is refused with the library's error after its connect
+wait.
 
 The state is the library's one merged reading of the lock (``EufySecurity.lock_state``:
 its station's reports, the device list's copy, pushes and the lock's own reports over its
 station or eufy's MQTT broker, the newest winning), written on each ``LockStateChanged``,
-a report that repeats the state included; nothing is polled for it. Once the lock took a
-command of this client the reading is locking or unlocking until the lock's next report;
-when the call fails or is cancelled after that, the library keeps it so for at most its
-30 s state wait after the take.
+a report that repeats the state included; the integration polls nothing for it (for a lock
+no station serves, the library reads the device list at its start and hourly). Once the
+lock took a command of this client the reading is locking or unlocking until the lock's
+next report; when the call fails or is cancelled after that, the library keeps it so for
+at most its 30 s state wait after the take.
 
 Lock and unlock go through the library (``EufySecurity.async_lock`` / ``async_unlock``)
 where its ``lock_control`` says the lock is writable; elsewhere they raise
@@ -49,7 +52,7 @@ from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockEntity
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_RESTORED
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -62,6 +65,7 @@ from eufy_home_security import (
     LockReading,
     LockState,
     LockStateChanged,
+    MqttConnectionChanged,
     UnsupportedError,
     entity_unique_id,
     redact_serial,
@@ -71,6 +75,7 @@ from . import detections, errors
 from .const import (
     ATTR_LOCK_STATE,
     ATTR_RAW_VALUE,
+    CONNECTION_LOSS_GRACE_SECONDS,
     DOMAIN,
     LOCK_COMMAND_TIMEOUT_SECONDS,
     LOCK_HELD_WARNING_SECONDS,
@@ -358,7 +363,8 @@ class EufyLock(EufyPushAvailability, EufyDeviceEntity, _EufyLockBase):
 
 class EufyStationLessLock(_EufyLockBase):
     """A lock no station of the entry serves, served over eufy's MQTT broker, on a device
-    of its own (registered at setup). Always available: no station session carries it."""
+    of its own (registered at setup). Unavailable while its broker connection has been
+    down for ``CONNECTION_LOSS_GRACE_SECONDS``; available before the first change."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -369,11 +375,51 @@ class EufyStationLessLock(_EufyLockBase):
         self._attr_unique_id = entity_unique_id(serial, LOCK_KEY)
         # Identifiers only: setup writes the device row.
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+        # The pending unavailable mark of a broker connection that went down.
+        self._cancel_loss: CALLBACK_TYPE | None = None
 
     @property
     @override
     def _entry(self) -> EufyConfigEntry:
         return self._config_entry
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Also follow the lock's broker connection until the entity is removed."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.mqtt_connection_signal(self._config_entry.entry_id, self._serial),
+                self._async_on_connection,
+            )
+        )
+        self.async_on_remove(self._async_cancel_loss)
+
+    @callback
+    def _async_on_connection(self, event: MqttConnectionChanged) -> None:
+        """Up: available at once. Down: unavailable unless it is back within the grace."""
+        if event.connected:
+            self._async_cancel_loss()
+            if not self._attr_available:
+                self._attr_available = True
+                self.async_write_ha_state()
+        elif self._cancel_loss is None:
+            self._cancel_loss = async_call_later(
+                self.hass, CONNECTION_LOSS_GRACE_SECONDS, self._async_mark_lost
+            )
+
+    @callback
+    def _async_mark_lost(self, _now: datetime) -> None:
+        self._cancel_loss = None
+        self._attr_available = False
+        self.async_write_ha_state()
+
+    @callback
+    def _async_cancel_loss(self) -> None:
+        if self._cancel_loss is not None:
+            self._cancel_loss()
+            self._cancel_loss = None
 
     @override
     def _failed(self, err: EufySecurityError) -> HomeAssistantError:

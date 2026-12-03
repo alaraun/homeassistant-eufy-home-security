@@ -102,7 +102,8 @@ eufy allows only a few sign-ins per account per day
 Home Assistant never signs in by itself.
 
 Devices added to the eufy account later: press **Refresh device list** on the
-**eufy account** device.
+**eufy account** device. A device paired to a HomeBase the entry already has also shows
+up by itself within the hour; a new HomeBase or standalone device needs the press.
 
 The camera card comes with the integration: edit a dashboard → **Add card** →
 **eufy camera**

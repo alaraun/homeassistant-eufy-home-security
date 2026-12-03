@@ -16,7 +16,8 @@ Station pushes (arming, alarm, alarm delay) are decided by
 :func:`station_event_consumed` and travel on :func:`station_signal`, one per station.
 The alarm's own state, the library's ``AlarmChanged``, travels on
 :func:`alarm_signal`. A lock's state (``LockStateChanged``) travels on :func:`lock_signal`,
-a garage door's (``GarageDoorChanged``) on :func:`garage_door_signal`.
+its broker connection (``MqttConnectionChanged``) on :func:`mqtt_connection_signal`, a
+garage door's (``GarageDoorChanged``) on :func:`garage_door_signal`.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from eufy_home_security import (
     GarageDoorChanged,
     GuardMode,
     LockStateChanged,
+    MqttConnectionChanged,
     PtzAction,
     PushMessageType,
     RecordedEventsCounted,
@@ -664,6 +666,14 @@ def lock_signal(entry_id: str, device_sn: str) -> SignalType[LockStateChanged]:
     The name is never logged or stored.
     """
     return SignalType(f"{DOMAIN}_lock_state_changed_{entry_id}_{device_sn}")
+
+
+def mqtt_connection_signal(entry_id: str, device_sn: str) -> SignalType[MqttConnectionChanged]:
+    """The dispatcher signal of one device's broker connection changes in one entry.
+
+    The name is never logged or stored.
+    """
+    return SignalType(f"{DOMAIN}_mqtt_connection_{entry_id}_{device_sn}")
 
 
 def garage_door_signal(entry_id: str, device_sn: str, door: int) -> SignalType[GarageDoorChanged]:

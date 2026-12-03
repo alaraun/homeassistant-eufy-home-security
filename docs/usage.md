@@ -130,8 +130,9 @@ reloads the integration.
   at setup: install the integration again.
   While the connection is still starting, or after it failed to start, a command sends
   nothing and ends with the lock-unreachable message; try again in a moment.
-- The state is the library's one reading of the lock: its station's reports, pushes and
-  the lock's own reports over its station or the broker, the newest winning.
+- The state is the library's one reading of the lock: its station's reports, eufy's
+  device list's copy, pushes and the lock's own reports over its station or the broker,
+  the newest winning.
 - A command counts only once the lock reports the asked state: the call waits for that
   report, up to 75 s in all (connecting and sending included). Once the lock has taken
   the command it shows **Locking** or **Unlocking** until its next report. As in the eufy
@@ -163,17 +164,18 @@ reloads the integration.
   Uncalibrated, calibrating and nothing reported yet show unknown. The attributes
   `lock_state` (the library's state, e.g. `passage_mode`) and `raw_value` (the value the
   lock reported; none for a state from a push) tell them apart.
-- The state follows the lock's reports and pushes; nothing is polled. A jammed push shows
-  until the lock's next report.
+- The state follows the lock's reports and pushes; nothing is polled for a lock of a
+  HomeBase. For a lock no HomeBase serves (below), the library also reads eufy's device
+  list at the start and then hourly. A jammed push shows until the lock's next report.
 - A Wi-Fi lock no HomeBase of the entry serves (it has none, or one the integration does
   not build, such as a station reached only over WebRTC) is served over eufy's MQTT
-  broker, on a device of its own. No station connection carries it, so it stays available.
-  While the broker connection is not up, a command for the state it already shows returns
-  at once with nothing sent, and any other ends, after up to 10 s, with the
-  lock-unreachable message. eufy's device list as cached at setup holds no lock state, so
-  after a restart it shows unknown until the lock or a push reports, or the device list is
-  fetched again (**Refresh device list**). A **Refresh device list** that adds or drops
-  such a lock reloads the entry.
+  broker, on a device of its own. It shows unavailable once its broker connection has been
+  down for 10 s, and available again when the connection is back; before the first change
+  it is available. While the broker connection is not up, a command for the state it
+  already shows returns at once with nothing sent, and any other ends, after up to 10 s,
+  with the lock-unreachable message. After a restart it shows its last state at once, and
+  the device list's copy within seconds of the start. A **Refresh device list** that adds
+  or drops such a lock reloads the entry.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the
