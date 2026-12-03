@@ -5,6 +5,25 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.25](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.24...v0.4.25) (2026-12-03)
+
+
+### Features
+
+* **events:** a firmware change in eufy's device list reloads the entry and is named in the reload's debug line ([6eda078](https://github.com/alaraun/homeassistant-eufy-home-security/commit/6eda07897869db47370dee39700f550f9d8901f4))
+* **siren:** every device the station offers an alarm gets a siren, whatever its kind; the T870G gets one with sound, light or both (declared from the eufy app, not tested on hardware) ([6eda078](https://github.com/alaraun/homeassistant-eufy-home-security/commit/6eda07897869db47370dee39700f550f9d8901f4))
+
+
+### Bug Fixes
+
+* **card:** variant members and the watch view select get their row icons ([6eda078](https://github.com/alaraun/homeassistant-eufy-home-security/commit/6eda07897869db47370dee39700f550f9d8901f4))
+* **detections:** lock, garage door and doorbell ring entities follow the product code eufy lists for a device, as the library does ([6eda078](https://github.com/alaraun/homeassistant-eufy-home-security/commit/6eda07897869db47370dee39700f550f9d8901f4))
+* **devices:** settings the library renamed keep their entity ids, history and automations ([6eda078](https://github.com/alaraun/homeassistant-eufy-home-security/commit/6eda07897869db47370dee39700f550f9d8901f4))
+* **images:** a station with no recordings to read a trigger frame from (served over WebRTC, or a standalone camera) is no longer asked for one on every detection ([6eda078](https://github.com/alaraun/homeassistant-eufy-home-security/commit/6eda07897869db47370dee39700f550f9d8901f4))
+* **lock:** a lock state that lands while the entry sets up is shown instead of unknown; a lock no station serves turns unavailable after a 10 s drop of its MQTT broker connection ([6eda078](https://github.com/alaraun/homeassistant-eufy-home-security/commit/6eda07897869db47370dee39700f550f9d8901f4))
+* pin eufy-home-security 0.4.23: a T8420's motion pushes read as motion and its connection kept ([#249](https://github.com/alaraun/homeassistant-eufy-home-security/issues/249)), HomeBase 2 event image lookup ([#250](https://github.com/alaraun/homeassistant-eufy-home-security/issues/250)), no model data read on the event loop ([#252](https://github.com/alaraun/homeassistant-eufy-home-security/issues/252)) ([6eda078](https://github.com/alaraun/homeassistant-eufy-home-security/commit/6eda07897869db47370dee39700f550f9d8901f4))
+* **repairs:** key repairs also appear for battery cameras and doorbells without a HomeBase, worded for them ([6eda078](https://github.com/alaraun/homeassistant-eufy-home-security/commit/6eda07897869db47370dee39700f550f9d8901f4))
+
 ## [0.4.24](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.23...v0.4.24) (2026-12-01)
 
 
