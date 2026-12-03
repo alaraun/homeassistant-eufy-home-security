@@ -679,6 +679,10 @@ on a doorbell.
   Their rows from an earlier release are removed at the next start.
 - Its detections reach Home Assistant only with
   [Cloud push](#cloud-push) on; without it, its detection sensors stay off.
+- A key problem (it rejects its key, or eufy has no usable key for it) shows as a repair,
+  as for a HomeBase ([troubleshooting.md](troubleshooting.md#repair-issues)). Its
+  entities stay available; its commands, captures and live view fail until the next
+  connection that succeeds, which also clears the repair.
 
 ## WebRTC stations
 
