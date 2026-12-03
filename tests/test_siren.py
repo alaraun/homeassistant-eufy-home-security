@@ -51,8 +51,6 @@ from eufy_home_security import (
 )
 from eufy_home_security import station as station_module
 from eufy_home_security.devices import Evidence, Support
-from eufy_home_security.devices.device_alarm import AlarmRequest, DeviceAlarms
-from eufy_home_security.devices.recipes import ConnectType
 from eufy_home_security.p2p import FrameType
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
@@ -122,6 +120,8 @@ _ACCESSORY_CHANNEL: Final = 2
 _ALARM_TEST_FEATURES: Final = SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
 # One synthetic serial per accessory model whose alarm is the app's alarm test.
 _SIREN_ACCESSORY_SN: Final = "T8970P0000000001"
+# A sensor the library offers a camera's alarms (sound, light, both), no alarm test.
+_CAMERA_ALARM_SENSOR_SN: Final = "T870GP0000000001"
 _ALARM_TEST_SERIALS: Final = (
     _SIREN_ACCESSORY_SN,
     "T8920P0000000001",
@@ -278,16 +278,15 @@ async def test_no_homebase_siren_where_the_library_does_not_sound_the_station(
 def test_a_station_never_gets_a_device_siren_for_its_own_serial() -> None:
     """The library sends a HomeBase's own device alarm as the station siren; that is the
     station siren entity's job, so a station that is not standalone gets none for it,
-    even where its own serial is listed among its devices. A paired device that is no
-    camera gets none either, whatever the library offers it."""
+    even where its own serial is listed among its devices."""
     own = SimpleNamespace(device_sn=SYNTHETIC.camera_sn)
     paired = SimpleNamespace(device_sn="T8160P0000000001")
-    sensor = SimpleNamespace(device_sn="T870GP0000000001")
     station = SimpleNamespace(
         serial=SYNTHETIC.camera_sn,
         is_standalone=False,
-        devices=(own, paired, sensor),
+        devices=(own, paired),
         device_alarms=lambda serial: (DeviceAlarm.SOUND,),
+        device_alarm_test=lambda serial: False,
     )
 
     assert detections.device_siren_alarms(cast(Station, station)) == {
@@ -301,41 +300,26 @@ def test_a_station_never_gets_a_device_siren_for_its_own_serial() -> None:
     }
 
 
-def test_an_alarm_test_accessory_gets_a_device_siren_and_other_non_cameras_none() -> None:
-    """A siren or sensor whose alarm is the app's alarm test gets one; another paired
-    device that is no camera (a sensor with a camera-style alarm) none."""
-    accessory = SimpleNamespace(device_sn=_SIREN_ACCESSORY_SN)
-    sensor = SimpleNamespace(device_sn="T870GP0000000001")
+def test_every_paired_device_the_library_offers_an_alarm_gets_a_device_siren() -> None:
+    """Whatever the device's kind: an alarm-test accessory, a sensor with a camera-style
+    alarm, a camera; a paired device the library offers no alarm gets none."""
     station = SimpleNamespace(
         serial=SYNTHETIC.station_sn,
         is_standalone=False,
-        devices=(accessory, sensor),
-        device_alarms=lambda serial: (DeviceAlarm.SOUND,),
+        devices=tuple(
+            SimpleNamespace(device_sn=serial)
+            for serial in (_SIREN_ACCESSORY_SN, _CAMERA_ALARM_SENSOR_SN, "T8160P0000000001")
+        )
+        + (SimpleNamespace(device_sn=SENSOR_SN),),
+        device_alarms=lambda serial: () if serial == SENSOR_SN else (DeviceAlarm.SOUND,),
+        device_alarm_test=lambda serial: serial == _SIREN_ACCESSORY_SN,
     )
 
-    assert detections.device_siren_alarms(cast(Station, station)) == {
-        _SIREN_ACCESSORY_SN: (DeviceAlarm.SOUND,)
+    assert set(detections.device_siren_alarms(cast(Station, station))) == {
+        _SIREN_ACCESSORY_SN,
+        _CAMERA_ALARM_SENSOR_SN,
+        "T8160P0000000001",
     }
-
-
-@pytest.mark.parametrize(
-    ("serial", "expected"),
-    [
-        *((serial, True) for serial in _ALARM_TEST_SERIALS),
-        # A sensor whose alarm is a camera-style 30 s alarm.
-        ("T870GP0000000001", False),
-        (SYNTHETIC.camera_sn, False),
-        (SYNTHETIC.station_sn, False),
-        # A motion sensor: the library lists no alarm for its model.
-        (SENSOR_SN, False),
-        # A serial no catalogued model names.
-        ("ZZZZZP0000000001", False),
-    ],
-)
-def test_runs_alarm_test_names_the_accessories_whose_alarm_is_the_alarm_test(
-    serial: str, expected: bool
-) -> None:
-    assert detections.runs_alarm_test(serial) is expected
 
 
 async def test_setup_forgets_the_siren_rows_of_served_devices_it_no_longer_builds(
@@ -1032,29 +1016,52 @@ async def test_an_unconfirmed_start_raises_and_stays_off(
     await _unload(hass, entry)
 
 
-def test_runs_alarm_test_needs_the_alarm_test_under_every_connect_type(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_sensor_with_a_camera_style_alarm_gets_a_siren_with_its_tones(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
 ) -> None:
-    """A model whose alarm is the test under one connect type and a tone under another
-    is no alarm-test accessory: the lookup cannot tell which station reaches it."""
-    test = DeviceAlarms(
-        default=DeviceAlarm.SOUND,
-        start={DeviceAlarm.SOUND: AlarmRequest(_ALARM_TEST_START, {})},
-        stop={DeviceAlarm.SOUND: AlarmRequest(_MANUAL_STOP, {})},
-    )
-    tone = DeviceAlarms(
-        default=DeviceAlarm.SOUND,
-        start={DeviceAlarm.SOUND: AlarmRequest(_SET_DEVS_TONE_FILE, {})},
-        stop={DeviceAlarm.SOUND: AlarmRequest(_SET_DEVS_TONE_FILE, {})},
-    )
+    """A paired T870G: the library offers it sound, light, and both, as a camera; it
+    gets a camera siren with those tones, no alarm test."""
+    _add_accessory(fake_station, fake_cloud, _CAMERA_ALARM_SENSOR_SN)
+    entry = await set_up_warm(hass, seed_warm_cache)
 
-    def mixed(product_code: str | None, connect: ConnectType) -> DeviceAlarms:
-        return test if connect is ConnectType.HB3 else tone
+    entity_id = _accessory_siren(hass, _CAMERA_ALARM_SENSOR_SN)
+    registered = er.async_get(hass).async_get(entity_id)
+    assert registered is not None
+    assert registered.translation_key == SIREN_KEY
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.name == "Hall Siren"
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == _DEVICE_SIREN_FEATURES
+    assert state.attributes[ATTR_AVAILABLE_TONES] == ["sound", "light", "sound_and_light"]
+    assert ATTR_ALARM_TEST not in state.attributes
 
-    monkeypatch.setattr(detections, "device_alarms", mixed)
-    assert detections.runs_alarm_test(_SIREN_ACCESSORY_SN) is False
-    monkeypatch.setattr(detections, "device_alarms", lambda code, connect: test)
-    assert detections.runs_alarm_test(_SIREN_ACCESSORY_SN) is True
+    await _unload(hass, entry)
+
+
+async def test_the_station_decides_whether_a_devices_alarm_is_an_alarm_test(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The siren's kind follows ``Station.device_alarm_test`` for the device as that
+    station reaches it, not the device's model: an accessory whose alarm the station does
+    not run as an alarm test gets a camera siren."""
+    monkeypatch.setattr(Station, "device_alarm_test", lambda self, serial: False)
+    _add_accessory(fake_station, fake_cloud)
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    registered = er.async_get(hass).async_get(_accessory_siren(hass))
+    assert registered is not None
+    assert registered.translation_key == SIREN_KEY
+
+    await _unload(hass, entry)
 
 
 # ── an accessory's alarm test ─────────────────────────────────────────────────
@@ -1235,6 +1242,35 @@ async def test_a_station_run_alarm_after_a_finished_test_is_no_test(
 
     _accessory_frame(fake_station, _SOUND_TYPE, 30)
     await wait_until(lambda: state_of(hass, entity_id) == STATE_ON)
+    assert _alarm_test_shown(hass, entity_id) is False
+
+    _accessory_frame(fake_station, 0, 0)
+    await wait_until(lambda: state_of(hass, entity_id) == STATE_OFF)
+    await _unload(hass, entry)
+
+
+async def test_a_station_run_alarm_during_a_test_takes_it_over(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """An alarm the station runs while a test sounds takes the on state over: still on,
+    ``alarm_test`` false; the accessory's stop leaves it on, the station's end turns it
+    off."""
+    _add_accessory(fake_station, fake_cloud)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    entity_id = _accessory_siren(hass)
+
+    await _turn_on(hass, entity_id)
+    assert _alarm_test_shown(hass, entity_id) is True
+    _accessory_frame(fake_station, _SOUND_TYPE, 30)
+    await wait_until(lambda: _alarm_test_shown(hass, entity_id) is False)
+    assert state_of(hass, entity_id) == STATE_ON
+
+    await _turn_off(hass, entity_id)
+    assert state_of(hass, entity_id) == STATE_ON
     assert _alarm_test_shown(hass, entity_id) is False
 
     _accessory_frame(fake_station, 0, 0)

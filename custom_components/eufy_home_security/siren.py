@@ -1,16 +1,17 @@
 """Sirens: a camera's own alarm, an accessory's alarm test and the HomeBase siren, where
 the eufy app offers them.
 
-**Camera siren.** One per camera whose model the eufy app offers an alarm
-(``Station.device_alarms``), a standalone camera's own serial included. ``tone`` picks
-the alarm (``sound``, ``light``, ``sound_and_light``, as offered); without one the app's
-preselected alarm sounds, for 30 s. On while the library reports the device's alarm on
+**Camera siren.** One per device the eufy app offers an alarm (``Station.device_alarms``)
+other than an accessory's alarm test, a standalone camera's own serial included: the
+cameras, and a sensor with a camera's alarms (T870G). ``tone`` picks the alarm (``sound``,
+``light``, ``sound_and_light``, as offered); without one the app's preselected alarm
+sounds, for 30 s. On while the library reports the device's alarm on
 (``Station.device_alarm_on``, followed on the device's alarm signal), whoever started it;
 unknown before the first report. A stop the device does not confirm (the alarm already
 over) is no failure.
 
 **Alarm test.** One per accessory (a siren, a sensor) whose alarm the library runs as
-the eufy app's short alarm test (:func:`detections.runs_alarm_test`): ``turn_on`` runs it
+the eufy app's short alarm test (``Station.device_alarm_test``): ``turn_on`` runs it
 on that accessory alone, once, with no tone or duration, and the station ends it;
 ``turn_off`` sends the accessory's stop, which ends only that test. Its state is
 ``Station.device_alarm_on`` as for a camera siren, and ``alarm_test`` says whether an on
@@ -94,7 +95,7 @@ async def async_setup_entry(
         if detections.has_station_siren(station):
             entities.append(EufyStationSiren(coordinator))
         entities.extend(
-            (EufyAlarmTest if detections.runs_alarm_test(serial) else EufyCameraSiren)(
+            (EufyAlarmTest if station.device_alarm_test(serial) else EufyCameraSiren)(
                 coordinator, serial, alarms
             )
             for serial, alarms in detections.device_siren_alarms(station).items()
@@ -264,8 +265,8 @@ class EufyAlarmTest(EufyCameraSiren):
     No tones (the one offered alarm) and no duration (the station ends the test).
     ``alarm_test`` is True while on from a test, False while an alarm the station runs
     sounds the accessory (its stop does not end that) and while off. An alarm the station
-    starts during a test keeps it True until the accessory goes off: the library reports
-    no change for it.
+    starts during a test takes the on state over: the library reports it on again, with
+    ``alarm_test`` False.
     """
 
     _attr_translation_key = ALARM_TEST_KEY

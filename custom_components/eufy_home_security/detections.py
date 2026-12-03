@@ -57,8 +57,6 @@ from eufy_home_security.devices import (
     model_for_serial,
     profile_for_serial,
 )
-from eufy_home_security.devices.device_alarm import device_alarms
-from eufy_home_security.devices.recipes import ConnectType
 
 from .const import (
     ATTR_PERSON_NAME,
@@ -323,36 +321,17 @@ def zoom_signal(entry_id: str, device_sn: str) -> SignalType[()]:
     return SignalType(f"{DOMAIN}_zoom_{entry_id}_{device_sn}")
 
 
-def runs_alarm_test(serial: str) -> bool:
-    """Whether device ``serial``'s own alarm is an accessory's short alarm test (a siren,
-    a sensor): its model's alarm is ``DeviceAlarms.alarm_test`` under every connect type
-    the library lists it for. A model-level lookup; the station's ``device_alarms`` still
-    decides whether it is offered there.
-    """
-    model = model_for_serial(serial)
-    if model is None:
-        return False
-    listed = [
-        alarms
-        for connect in ConnectType
-        if (alarms := device_alarms(model.model, connect)) is not None
-    ]
-    return bool(listed) and all(alarms.alarm_test for alarms in listed)
-
-
 def device_siren_alarms(station: Station) -> dict[str, tuple[DeviceAlarm, ...]]:
     """Each device of ``station`` that gets a device siren -> the alarms it offers.
 
-    Camera kinds (:func:`has_detection_entities`) and accessories whose alarm is an alarm
-    test (:func:`runs_alarm_test`), each with at least one alarm. A station's own serial
-    only when it is standalone: the library sends a HomeBase's own device alarm as its
-    station siren, which is the HomeBase siren's.
+    Every device ``Station.device_alarms`` offers at least one alarm, whatever its kind
+    (``Station.device_alarm_test`` tells an accessory's alarm test from the rest). A
+    station's own serial only when it is standalone: the library sends a HomeBase's own
+    device alarm as its station siren, which is the HomeBase siren's.
     """
     offered: dict[str, tuple[DeviceAlarm, ...]] = {}
-    for serial, kind in paired_device_kinds(station).items():
+    for serial in paired_device_kinds(station):
         if serial == station.serial and not station.is_standalone:
-            continue
-        if not (has_detection_entities(kind) or runs_alarm_test(serial)):
             continue
         if alarms := station.device_alarms(serial):
             offered[serial] = alarms

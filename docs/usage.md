@@ -77,6 +77,8 @@ reloads the integration.
   - A video doorbell gets one the same way: the T8210, T8210C, T8213, T8214, T8214C,
     T8217 and T8223 with `sound`, `light` and `sound_and_light`, the T8215 with
     `sound_and_light` only. Declared from the eufy app, not tested on hardware.
+  - So does the sensor T870G (Sensor 870G) paired to a station, with `sound`, `light`
+    and `sound_and_light`. Declared from the eufy app, not tested on hardware.
 - **Alarm test** of an accessory: the Siren (T8970), the eufy Indoor Siren E20 (T90R0), the
   Water and Freeze Sensor (T8920), the eufy Glass Break Sensor E10 (T90G0) and the eufy
   Smoke Sensor E10 (T90S0), on any station the eufy app lists them on. A siren entity
@@ -87,13 +89,14 @@ reloads the integration.
   - On from the station's receipt of the start until the station reports the test over,
     it is turned off, or 15 s pass. Unknown after a restart until the first report. Its
     `alarm_test` attribute is `true` while it is on from a test, `false` otherwise. An
-    alarm the station starts while a test runs keeps it `true` until the accessory goes off.
+    alarm the station starts while a test runs takes it over: it stays on, and
+    `alarm_test` turns `false`.
   - Turning it off sends the accessory's stop, which ends only the test.
   - An alarm the station runs (the HomeBase's alarm, a camera's alarm, a mode's or an
     automation's alarm) can sound the accessory too: the entity shows on with `alarm_test:
     false`, and turning it off does not end that alarm. Turn off the HomeBase's **Siren** (a
     station with one) or the camera's **Siren**, or change the mode. Turning it off during a
-    test that such an alarm took over leaves it on, `alarm_test: true`, until the alarm
+    test that such an alarm took over leaves it on, `alarm_test: false`, until the alarm
     ends.
   - Declared from the eufy app, not tested here.
 - **Siren** of a HomeBase: the HomeBase's own siren, where the library sounds its model
