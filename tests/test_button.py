@@ -34,7 +34,15 @@ from conftest import (
     state_of,
     wait_until,
 )
-from eufy_home_security import DetectionType, EufySecurity, Station, entity_unique_id
+from eufy_home_security import (
+    DetectionType,
+    EufySecurity,
+    ImageSource,
+    PinProtectedKeyError,
+    Station,
+    UnsupportedError,
+    entity_unique_id,
+)
 from eufy_home_security.devices import Evidence, Support
 from eufy_home_security.testing import FakeCloud, FakeStation, camera_device
 from homeassistant.components.alarm_control_panel import DOMAIN as ALARM_DOMAIN
@@ -47,6 +55,7 @@ from homeassistant.const import ATTR_ENTITY_ID, EVENT_STATE_CHANGED, STATE_UNAVA
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -84,6 +93,8 @@ WANTED_CLIP: Final = "/zx/wanted.zxvideo"
 WANTED_THUMB: Final = "/zx/wanted.jpg"
 WANTED_THUMBNAIL: Final = b"\xff\xd8WANTED-THUMBNAIL\xff\xd9"
 WANTED_START: Final = "2026-09-16 12:03:00"
+# A still under the eufy app's Video Encryption: the library cannot decode it.
+V8_STILL: Final = b"v8_eufysecurity" + bytes(300)
 # How long the fake station holds back a stream it was asked to open.
 MEDIA_START_DELAY: Final = 0.5
 
@@ -412,6 +423,33 @@ def _errors(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [r for r in caplog.records if r.levelno >= logging.ERROR]
 
 
+def _video_encrypted_issues(hass: HomeAssistant) -> list[str]:
+    """The entry's Video-Encryption-pictures repair issues."""
+    return [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN and issue_id.startswith("pictures_video_encrypted")
+    ]
+
+
+async def _show_live_then_refresh(
+    hass: HomeAssistant, entry: MockConfigEntry, lookups: Callable[[], int], presses: int
+) -> bytes | None:
+    """Show a live capture, then press Refresh ``presses`` times, each awaited until
+    ``lookups`` grew and the worker is idle; the live image."""
+    manager = _manager(entry)
+    await _press(hass, _button_id(hass, CAPTURE_LIVE_IMAGE_KEY))
+    await wait_until(lambda: manager.source_for(SYNTHETIC.camera_sn) == "live")
+    await wait_until(lambda: not manager.busy)
+    live = await _image(hass, _camera_id(hass))
+    for _ in range(presses):
+        before = lookups()
+        await _press(hass, _button_id(hass, REFRESH_IMAGE_KEY))
+        await wait_until(lambda n=before: lookups() > n)
+        await wait_until(lambda: not manager.busy)
+    return live
+
+
 async def test_each_camera_gets_both_buttons_and_the_station_none(
     hass: HomeAssistant,
     fake_station: FakeStation,
@@ -638,6 +676,105 @@ async def test_a_refresh_in_thumbnail_mode_shows_the_newest_thumbnail_without_de
     assert _commands(fake_station, 1025) == 0
     assert _commands(fake_station, 1003) == 0
     assert not decodes
+    await _unload(hass, entry)
+
+
+async def test_a_video_encrypted_thumbnail_keeps_the_image_and_raises_one_repair(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A refreshed thumbnail under Video Encryption keeps the shown image and raises one
+    WARNING repair for the camera; a later JPEG thumbnail withdraws it, so does unload."""
+    _seed_recordings(fake_station)
+    fake_station.images[WANTED_THUMB] = V8_STILL
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_CAMERA_IMAGE: "thumbnail"})
+    manager = _manager(entry)
+
+    live = await _show_live_then_refresh(hass, entry, lambda: len(fake_station.history_queries), 2)
+
+    assert manager.source_for(SYNTHETIC.camera_sn) == "live"
+    assert await _image(hass, _camera_id(hass)) == live
+    issues = _video_encrypted_issues(hass)
+    assert len(issues) == 1
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issues[0])
+    assert issue is not None
+    assert issue.translation_key == "pictures_video_encrypted"
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+    assert not issue.is_persistent
+    assert not _errors(caplog)
+
+    # A live picture is no event picture: the repair stays.
+    stored = manager.stored_time_for(SYNTHETIC.camera_sn)
+    await _press(hass, _button_id(hass, CAPTURE_LIVE_IMAGE_KEY))
+    await wait_until(lambda: manager.stored_time_for(SYNTHETIC.camera_sn) != stored)
+    await wait_until(lambda: not manager.busy)
+    assert len(_video_encrypted_issues(hass)) == 1
+
+    fake_station.images[WANTED_THUMB] = WANTED_THUMBNAIL
+    await _press(hass, _button_id(hass, REFRESH_IMAGE_KEY))
+    await wait_until(lambda: manager.source_for(SYNTHETIC.camera_sn) == "thumbnail")
+    await wait_until(lambda: not manager.busy)
+    assert _video_encrypted_issues(hass) == []
+
+    fake_station.images[WANTED_THUMB] = V8_STILL
+    queries = len(fake_station.history_queries)
+    await _press(hass, _button_id(hass, REFRESH_IMAGE_KEY))
+    await wait_until(lambda: len(fake_station.history_queries) > queries)
+    await wait_until(lambda: not manager.busy)
+    assert await _image(hass, _camera_id(hass)) == WANTED_THUMBNAIL
+    assert len(_video_encrypted_issues(hass)) == 1
+    await _unload(hass, entry)
+    assert _video_encrypted_issues(hass) == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "source", "error", "issues"),
+    [
+        ("thumbnail", ImageSource.THUMBNAIL, UnsupportedError("no thumbnail"), 0),
+        ("hd", ImageSource.TRIGGER_FRAME, PinProtectedKeyError("PIN key", key_type=2, key_id=1), 1),
+    ],
+    ids=["unsupported", "pin_protected_trigger_frame"],
+)
+async def test_a_refresh_the_library_refuses_keeps_the_image(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    mode: str,
+    source: ImageSource,
+    error: Exception,
+    issues: int,
+) -> None:
+    """A refused refresh keeps the shown image; only a trigger frame refused for the PIN
+    key of Video Encryption raises the repair, a plain unsupported one raises none."""
+    _seed_recordings(fake_station)
+    asked: list[ImageSource] = []
+    real = Station.async_camera_image
+
+    async def refused(
+        self: Station, device_sn: str, image_source: ImageSource, **kwargs: Any
+    ) -> Any:
+        if image_source is ImageSource.LIVE:
+            return await real(self, device_sn, image_source, **kwargs)
+        asked.append(image_source)
+        raise error
+
+    monkeypatch.setattr(Station, "async_camera_image", refused)
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_CAMERA_IMAGE: mode})
+
+    live = await _show_live_then_refresh(hass, entry, lambda: len(asked), 1)
+
+    assert asked == [source]
+    assert _manager(entry).source_for(SYNTHETIC.camera_sn) == "live"
+    assert await _image(hass, _camera_id(hass)) == live
+    assert len(_video_encrypted_issues(hass)) == issues
+    assert not _errors(caplog)
     await _unload(hass, entry)
 
 

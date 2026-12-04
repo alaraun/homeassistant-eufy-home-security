@@ -35,7 +35,14 @@ from conftest import (
     state_of,
     wait_until,
 )
-from eufy_home_security import DetectionType, EufySecurity, FrameCipher, Station, VideoCodec
+from eufy_home_security import (
+    DetectionType,
+    EufySecurity,
+    FrameCipher,
+    PinProtectedKeyError,
+    Station,
+    VideoCodec,
+)
 from eufy_home_security.testing import FakeCloud, FakeStation, camera_device
 from fake_ffmpeg import FAKE_FFMPEG_PREFIX
 from homeassistant.components.alarm_control_panel import DOMAIN as ALARM_DOMAIN
@@ -47,6 +54,7 @@ from homeassistant.components.image import async_get_image as async_get_image_en
 from homeassistant.const import ATTR_ENTITY_ID, EVENT_STATE_CHANGED
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -57,6 +65,7 @@ from custom_components.eufy_home_security.const import (
     CAMERA_KEY,
     CONF_CAMERA_IMAGE,
     CONF_LIVE_SNAPSHOT,
+    DOMAIN,
     LAST_EVENT_IMAGE_KEY,
     LIVE_SNAPSHOT_COOLDOWN_SECONDS,
     THUMBNAIL_RETRY_DELAY_SECONDS,
@@ -120,6 +129,15 @@ def _record_sources(hass: HomeAssistant, entity_id: str) -> list[str]:
 
     hass.bus.async_listen(EVENT_STATE_CHANGED, _on_change)
     return sources
+
+
+def _video_encrypted_issues(hass: HomeAssistant) -> list[str]:
+    """The entry's Video-Encryption-pictures repair issues."""
+    return [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN and issue_id.startswith("pictures_video_encrypted")
+    ]
 
 
 async def _image(hass: HomeAssistant, entity_id: str) -> bytes | None:
@@ -253,22 +271,39 @@ async def test_a_detection_never_shows_on_another_camera(
     await _unload(hass, entry)
 
 
+@pytest.mark.parametrize(
+    ("still", "issues"),
+    [(b"eufysecurity" + bytes(300), 0), (b"v8_eufysecurity" + bytes(300), 1)],
+    ids=["v1", "v8_video_encryption"],
+)
 async def test_an_obfuscated_thumbnail_is_never_served(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    still: bytes,
+    issues: int,
 ) -> None:
-    """A still the library labels as not an image (V1 obfuscation) leaves the camera empty."""
-    fake_station.images[THUMB_PATH] = b"eufysecurity" + bytes(300)
+    """A still the library labels as not an image leaves the camera empty; only a V8 one
+    (Video Encryption) raises the camera's repair, which a later JPEG thumbnail withdraws."""
+    fake_station.images[THUMB_PATH] = still
     entry = await set_up_warm(hass, seed_warm_cache)
+    t = now_ms()
 
     entry.runtime_data.router.handle(
-        detection_event(DetectionType.PERSON, t_ms=now_ms(), thumb_path=THUMB_PATH)
+        detection_event(DetectionType.PERSON, t_ms=t, thumb_path=THUMB_PATH)
     )
     await wait_until(lambda: _commands(fake_station, 1308) == 1)
     await wait_until(lambda: not _manager(entry).busy)
     assert await _image(hass, _camera_id(hass)) is None
+    assert len(_video_encrypted_issues(hass)) == issues
+
+    fake_station.images[THUMB_PATH] = THUMBNAIL
+    entry.runtime_data.router.handle(
+        detection_event(DetectionType.PERSON, t_ms=t + 5000, thumb_path=THUMB_PATH)
+    )
+    await wait_until(lambda: _manager(entry).image_for(SYNTHETIC.camera_sn) == THUMBNAIL)
+    assert _video_encrypted_issues(hass) == []
     await _unload(hass, entry)
 
 
@@ -1520,4 +1555,66 @@ async def test_the_last_event_image_follows_the_cameras_detection_image(
     assert state.attributes[ATTR_IMAGE_SOURCE] == "trigger_frame"
     assert state.attributes["triggered_at"] == camera_state.attributes["triggered_at"]
     assert all("/zx/" not in str(value) for value in state.attributes.values())
+    await _unload(hass, entry)
+
+
+async def test_a_pin_protected_trigger_frame_keeps_the_image_and_raises_a_repair(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A detection's trigger frame refused for the PIN key (Video Encryption): nothing
+    shown, one repair for the camera."""
+
+    async def refused(self: Station, event: Any, **kwargs: Any) -> bytes:
+        raise PinProtectedKeyError("PIN key", key_type=2, key_id=10)
+
+    monkeypatch.setattr(Station, "async_event_trigger_frame", refused)
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_CAMERA_IMAGE: "hd_only"})
+    manager = _manager(entry)
+
+    entry.runtime_data.router.handle(
+        detection_event(DetectionType.PERSON, t_ms=now_ms(), video_path=CLIP_PATH)
+    )
+    await wait_until(lambda: len(_video_encrypted_issues(hass)) == 1)
+    await wait_until(lambda: not manager.busy)
+    assert manager.image_for(SYNTHETIC.camera_sn) is None
+    await _unload(hass, entry)
+
+
+async def test_a_video_encrypted_retried_thumbnail_raises_a_repair_and_is_not_retried(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A thumbnail retry that finds a V8 still (Video Encryption): nothing shown, one
+    repair for the camera, no further retry."""
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_CAMERA_IMAGE: "thumbnail"})
+    manager = _manager(entry)
+
+    entry.runtime_data.router.handle(
+        detection_event(
+            DetectionType.PERSON,
+            t_ms=now_ms(),
+            unique_id="occ-1",
+            record_id=RID,
+            video_path=CLIP_PATH,
+        )
+    )
+    await wait_until(lambda: len(fake_station.history_queries) == 1 and not manager.busy)
+    await wait_until(lambda: manager._cameras[SYNTHETIC.camera_sn].cancel_retry is not None)
+    _seed_row(fake_station)
+    fake_station.images[ROW_THUMB_PATH] = b"v8_eufysecurity" + bytes(300)
+
+    await _fire_retry_delay(hass, THUMBNAIL_RETRY_DELAY_SECONDS)
+    await wait_until(lambda: len(_video_encrypted_issues(hass)) == 1)
+    await wait_until(lambda: not manager.busy)
+    assert manager.image_for(SYNTHETIC.camera_sn) is None
+    for _ in range(2):
+        await _fire_retry_delay(hass, THUMBNAIL_RETRY_DELAY_SECONDS)
+    await asyncio.sleep(0.3)
+    assert len(fake_station.history_queries) == 2
     await _unload(hass, entry)

@@ -198,6 +198,7 @@ from .const import (
     ISSUE_MODE_HOLDS_DETECTIONS_NOWHERE,
     ISSUE_NO_DEVICES,
     ISSUE_PENDING_INVITES,
+    ISSUE_PICTURES_VIDEO_ENCRYPTED,
     ISSUE_PUSH_NEEDED,
     ISSUE_PUSH_NOT_RUNNING,
     ISSUE_RECORDINGS_PIN_PROTECTED,
@@ -1621,10 +1622,62 @@ def delete_recordings_pin_protected_issue(
         )
 
 
+def pictures_video_encrypted_issue_id(entry_id: str, device_id: str) -> str:
+    """A camera's Video-Encryption-pictures issue, by its device-registry id."""
+    return f"{ISSUE_PICTURES_VIDEO_ENCRYPTED}_{entry_id}_{device_id}"
+
+
+def raise_pictures_video_encrypted_issue(
+    hass: HomeAssistant, entry: ConfigEntry[Any], device_sn: str
+) -> None:
+    """One issue for a camera whose event picture cannot be shown because the eufy app's
+    Video Encryption (Local Advanced Encryption) protects it (``VideoEncryptedPictureError``,
+    a V8 still, ``PinProtectedKeyError`` for a trigger frame).
+
+    The remedy is in the eufy app, so not fixable; a WARNING, not persistent, one per
+    camera's device. Raised again by each such picture; withdrawn when a later event picture
+    of the camera is shown (:func:`delete_pictures_video_encrypted_issue`) and with the
+    entry's unload and every setup attempt (:func:`delete_reload_scoped_issues`).
+    """
+    device = _station_device(hass, entry, device_sn)
+    if device is None:
+        _LOGGER.debug(
+            "Camera %s has no registered device; no Video Encryption pictures issue",
+            redact_serial(device_sn),
+        )
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        pictures_video_encrypted_issue_id(entry.entry_id, device.id),
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_PICTURES_VIDEO_ENCRYPTED,
+        # The title is plain text, the description markdown.
+        translation_placeholders={
+            "camera": station_label(device),
+            "camera_markdown": markdown_literal(station_label(device)),
+        },
+    )
+
+
+def delete_pictures_video_encrypted_issue(
+    hass: HomeAssistant, entry: ConfigEntry[Any], device_sn: str
+) -> None:
+    """Withdraw a camera's Video-Encryption-pictures issue, if it has one."""
+    device = _station_device(hass, entry, device_sn)
+    if device is not None:
+        ir.async_delete_issue(
+            hass, DOMAIN, pictures_video_encrypted_issue_id(entry.entry_id, device.id)
+        )
+
+
 def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
     """Delete the entry's account-id-mismatch, cipher-unavailable, cipher-key-missing,
     key-unusable, no-devices, pending-invitations, login-limited, push-needed,
-    mode-holds-detections, PIN-protected-recordings and skipped-device issues.
+    mode-holds-detections, PIN-protected-recordings, Video-Encryption-pictures and
+    skipped-device issues.
 
     Unload, the start of every setup attempt and entry removal call it, so an issue
     raised by an attempt that then failed (and so was never unloaded) does not
@@ -1644,6 +1697,7 @@ def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) ->
         push_needed_issue_id(entry.entry_id),
         mode_holds_detections_issue_prefix(entry.entry_id),
         recordings_pin_protected_issue_id(entry.entry_id, ""),
+        pictures_video_encrypted_issue_id(entry.entry_id, ""),
         *(skipped_devices_issue_id(entry.entry_id, key) for key in _SKIP_ISSUE_KEYS),
     )
     cancel_login_limited_expiry(hass, entry.entry_id)
