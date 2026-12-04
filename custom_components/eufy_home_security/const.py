@@ -135,10 +135,10 @@ PUSH_START_RETRY_MAX_SECONDS: Final = 30 * 60.0
 ISSUE_MEDIA_NOT_PERSISTENT: Final = "media_not_persistent"
 # Home Assistant's page on its media folder, linked from that issue.
 MEDIA_DOCS_URL: Final = "https://www.home-assistant.io/more-info/local-media/setup-media/"
+# The integration's docs directory on GitHub; repair links point into it.
+DOCS_URL: Final = "https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/"
 # The integration's firewall notes (the lan_reply_blocked repair's link).
-FIREWALL_DOCS_URL: Final = (
-    "https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/network.md#firewall"
-)
+FIREWALL_DOCS_URL: Final = f"{DOCS_URL}network.md#firewall"
 # The first probe waits for the P2P starts to settle and keeps setup itself cloud-free.
 SESSION_PROBE_FIRST_DELAY_SECONDS: Final = 60
 # Four reads a day, next to the library's own 24 hourly ones. Not user-tunable: nobody

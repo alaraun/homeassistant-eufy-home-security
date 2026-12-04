@@ -96,6 +96,10 @@ _OUR_LOGGERS: Final = ("custom_components.eufy_home_security", "eufy_home_securi
 _MISMATCH_WARNING: Final = "stamps its records with another account id"
 # The issue registry's storage document.
 _ISSUE_REGISTRY_KEY: Final = "repairs.issue_registry"
+# The repairs table of docs/troubleshooting.md on GitHub; each issue links its row's anchor.
+_TROUBLESHOOTING: Final = (
+    "https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/troubleshooting.md#"
+)
 
 
 def _cache(hass: HomeAssistant, email: str = SYNTHETIC.email) -> SessionCache:
@@ -179,9 +183,18 @@ async def test_the_session_replaced_fix_logs_in_only_after_the_user_confirms(
     manager = await _repairs(hass)
     issue_id = f"session_replaced_{entry.entry_id}"
 
+    docs = _TROUBLESHOOTING + "repair-session-replaced"
+    issue = _session_replaced_issue(hass, entry)
+    assert issue is not None
+    assert issue.learn_more_url == docs
+
     result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
+    # the fix dialog shows the description, not the issue's link
+    placeholders = result["description_placeholders"]
+    assert placeholders is not None
+    assert placeholders["docs_url"] == docs
     assert cloud_calls(fake_cloud) == []
 
     result = await manager.async_configure(result["flow_id"], {})
@@ -1067,6 +1080,7 @@ async def test_a_station_whose_p2p_id_local_connections_refuse_is_a_repair_and_t
     assert issue.is_persistent is False
     assert issue.severity is ir.IssueSeverity.WARNING
     assert issue.translation_key == "station_p2p_id_unsupported"
+    assert issue.learn_more_url == _TROUBLESHOOTING + "repair-station-p2p-id-unsupported"
     assert issue.translation_placeholders == _skip_placeholders(
         entry, redact_serial(_FAR_STATION_SN)
     )

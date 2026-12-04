@@ -522,7 +522,12 @@ async def test_the_push_needed_fix_switches_push_on_and_reloads(
     result = await manager.async_init(DOMAIN, data={"issue_id": issue.issue_id})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
-    assert result["description_placeholders"] == issue.translation_placeholders
+    assert issue.translation_placeholders is not None
+    assert result["description_placeholders"] == {
+        **issue.translation_placeholders,
+        "docs_url": "https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/"
+        "troubleshooting.md#repair-push-needed",
+    }
 
     result = await manager.async_configure(result["flow_id"], {})
     await hass.async_block_till_done()

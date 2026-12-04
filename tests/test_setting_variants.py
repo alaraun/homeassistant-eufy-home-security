@@ -1023,6 +1023,8 @@ async def test_the_reset_form_follows_the_counts(
         "disable": str(disable),
         "enable": str(enable),
         "devices": "- Porch",
+        "docs_url": "https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/"
+        "troubleshooting.md#repair-variant-reset",
     }
     manager.async_abort(result["flow_id"])
     await _stop(hass, entry)

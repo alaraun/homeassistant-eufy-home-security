@@ -97,6 +97,7 @@ from .const import (
     CONF_COUNTRY,
     CONF_MODE_HOLDS_DETECTIONS_REPAIR,
     CONF_WEBRTC_STATIONS,
+    DOCS_URL,
     DOMAIN,
     ERROR_CANNOT_CONNECT,
     ERROR_INVALID_AUTH,
@@ -816,6 +817,48 @@ def flow_error_key(err: EufySecurityError) -> str:
 
 # ── repair issues ────────────────────────────────────────────────────────────
 
+# Each issue's row in docs/troubleshooting.md § Repair issues, by its ``id`` anchor; a
+# row covering several issues has one anchor, named for its first.
+REPAIR_DOCS_ANCHORS: Final[dict[str, str]] = {
+    ISSUE_SESSION_REPLACED: "repair-session-replaced",
+    ISSUE_LOGIN_LIMITED: "repair-login-limited",
+    ISSUE_LOGIN_LIMITED_NO_WAIT: "repair-login-limited",
+    ISSUE_LOGIN_BUDGET: "repair-login-budget",
+    ISSUE_KEY_REJECTED: "repair-key-rejected",
+    ISSUE_CREDENTIALS_REFRESHED: "repair-credentials-refreshed",
+    ISSUE_CREDENTIALS_REFRESHED_LOGIN: "repair-credentials-refreshed",
+    ISSUE_ACCOUNT_ID_MISMATCH: "repair-account-id-mismatch",
+    ISSUE_CIPHER_UNAVAILABLE: "repair-cipher-unavailable",
+    ISSUE_CIPHER_KEY_MISSING: "repair-cipher-key-missing",
+    ISSUE_KEY_UNUSABLE: "repair-key-unusable",
+    ISSUE_NO_DEVICES: "repair-no-devices",
+    ISSUE_PENDING_INVITES: "repair-pending-invites",
+    ISSUE_STATION_P2P_ID_UNSUPPORTED: "repair-station-p2p-id-unsupported",
+    ISSUE_STATION_WEBRTC_ONLY: "repair-station-webrtc-only",
+    ISSUE_STATION_WEBRTC_OPTION: "repair-station-webrtc-option",
+    ISSUE_STATION_WEBRTC_UNAVAILABLE: "repair-station-webrtc-unavailable",
+    ISSUE_DEVICE_SERIAL_UNSUPPORTED: "repair-device-serial-unsupported",
+    ISSUE_VARIANT_RESET: "repair-variant-reset",
+    ISSUE_MEDIA_NOT_PERSISTENT: "repair-media-not-persistent",
+    ISSUE_PUSH_NEEDED: "repair-push-needed",
+    ISSUE_MODE_HOLDS_DETECTIONS: "repair-mode-holds-detections",
+    ISSUE_MODE_HOLDS_DETECTIONS_NOWHERE: "repair-mode-holds-detections",
+    ISSUE_LAN_REPLY_BLOCKED: "repair-lan-reply-blocked",
+    ISSUE_RECORDINGS_PIN_PROTECTED: "repair-recordings-pin-protected",
+    ISSUE_PICTURES_VIDEO_ENCRYPTED: "repair-pictures-video-encrypted",
+    ISSUE_PUSH_NOT_RUNNING: "repair-push-not-running",
+}
+
+
+def repair_docs_url(anchor: str) -> str:
+    """The URL of the row in docs/troubleshooting.md whose ``id`` is ``anchor``."""
+    return f"{DOCS_URL}troubleshooting.md#{anchor}"
+
+
+def issue_docs_url(translation_key: str) -> str:
+    """An issue's learn-more URL: its troubleshooting row, by translation key."""
+    return repair_docs_url(REPAIR_DOCS_ANCHORS[translation_key])
+
 
 def session_replaced_issue_id(entry_id: str) -> str:
     """The account's session-replaced issue: one per entry."""
@@ -890,6 +933,7 @@ def raise_session_replaced_issue(hass: HomeAssistant, entry: ConfigEntry[Any]) -
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_SESSION_REPLACED,
         translation_placeholders={"account": account_label(entry)},
+        learn_more_url=issue_docs_url(ISSUE_SESSION_REPLACED),
     )
 
 
@@ -940,6 +984,7 @@ def raise_cloud_issue(hass: HomeAssistant, entry: ConfigEntry[Any], err: CloudEr
             severity=ir.IssueSeverity.WARNING,
             translation_key=translation_key,
             translation_placeholders=placeholders,
+            learn_more_url=issue_docs_url(translation_key),
         )
         if err.retry_after is not None:
             _expire_login_limited_issue(hass, entry.entry_id, err.retry_after)
@@ -1366,6 +1411,7 @@ def raise_key_rejected_issue(hass: HomeAssistant, entry: ConfigEntry[Any], seria
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_KEY_REJECTED,
         translation_placeholders={"station": station_label(device)},
+        learn_more_url=issue_docs_url(ISSUE_KEY_REJECTED),
     )
 
 
@@ -1399,6 +1445,7 @@ def raise_key_unusable_issue(hass: HomeAssistant, entry: ConfigEntry[Any], seria
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_KEY_UNUSABLE,
         translation_placeholders={"station": station_label(device)},
+        learn_more_url=issue_docs_url(ISSUE_KEY_UNUSABLE),
     )
 
 
@@ -1472,6 +1519,7 @@ def raise_cipher_unavailable_issue(
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_CIPHER_UNAVAILABLE,
         translation_placeholders={"station": station_label(device), "cipher": str(cipher_id)},
+        learn_more_url=issue_docs_url(ISSUE_CIPHER_UNAVAILABLE),
     )
 
 
@@ -1505,6 +1553,7 @@ def raise_cipher_key_missing_issue(
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_CIPHER_KEY_MISSING,
         translation_placeholders={"station": station_label(device), "cipher": str(cipher_id)},
+        learn_more_url=issue_docs_url(ISSUE_CIPHER_KEY_MISSING),
     )
 
 
@@ -1541,6 +1590,7 @@ def raise_credentials_refreshed_notice(
             redact_serial(event.station_sn),
         )
         return
+    key = ISSUE_CREDENTIALS_REFRESHED_LOGIN if event.login else ISSUE_CREDENTIALS_REFRESHED
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -1548,10 +1598,9 @@ def raise_credentials_refreshed_notice(
         is_fixable=False,
         is_persistent=True,
         severity=ir.IssueSeverity.WARNING,
-        translation_key=(
-            ISSUE_CREDENTIALS_REFRESHED_LOGIN if event.login else ISSUE_CREDENTIALS_REFRESHED
-        ),
+        translation_key=key,
         translation_placeholders={"station": station_label(device)},
+        learn_more_url=issue_docs_url(key),
     )
 
 
@@ -1589,6 +1638,7 @@ def raise_account_mismatch_issue(hass: HomeAssistant, entry: ConfigEntry[Any], s
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_ACCOUNT_ID_MISMATCH,
         translation_placeholders={"station": station_label(device)},
+        learn_more_url=issue_docs_url(ISSUE_ACCOUNT_ID_MISMATCH),
     )
 
 
@@ -1630,6 +1680,7 @@ def raise_recordings_pin_protected_issue(
             "camera": station_label(device),
             "camera_markdown": markdown_literal(station_label(device)),
         },
+        learn_more_url=issue_docs_url(ISSUE_RECORDINGS_PIN_PROTECTED),
     )
 
 
@@ -1681,6 +1732,7 @@ def raise_pictures_video_encrypted_issue(
             "camera": station_label(device),
             "camera_markdown": markdown_literal(station_label(device)),
         },
+        learn_more_url=issue_docs_url(ISSUE_PICTURES_VIDEO_ENCRYPTED),
     )
 
 
@@ -1762,6 +1814,7 @@ def sync_no_devices_issue(
             "account": account_label(entry),
             "regions": ", ".join(sorted(regions)),
         },
+        learn_more_url=issue_docs_url(ISSUE_NO_DEVICES),
     )
 
 
@@ -1831,6 +1884,7 @@ def sync_skipped_devices_issues(
                 "account_markdown": markdown_literal(account),
                 "devices": ", ".join(markdown_literal(label) for label in labels),
             },
+            learn_more_url=issue_docs_url(key),
         )
 
 
@@ -1918,6 +1972,7 @@ def sync_pending_invites_issue(
             "account": account_label(entry),
             "invites": invites_text(invites),
         },
+        learn_more_url=issue_docs_url(ISSUE_PENDING_INVITES),
     )
 
 
@@ -1946,6 +2001,7 @@ def sync_push_issue(hass: HomeAssistant, entry: ConfigEntry[Any], *, running: bo
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_PUSH_NOT_RUNNING,
         translation_placeholders={"account": account_label(entry)},
+        learn_more_url=issue_docs_url(ISSUE_PUSH_NOT_RUNNING),
     )
 
 
@@ -2008,6 +2064,7 @@ def sync_push_needed_issue(
             "account": account_label(entry),
             "stations": ", ".join(sorted(needing)),
         },
+        learn_more_url=issue_docs_url(ISSUE_PUSH_NEEDED),
     )
 
 
@@ -2119,6 +2176,7 @@ def sync_variant_reset_issue(
             "enable": str(enable),
             "devices": markdown_list(devices),
         },
+        learn_more_url=issue_docs_url(ISSUE_VARIANT_RESET),
     )
 
 
@@ -2243,6 +2301,7 @@ def sync_mode_holds_detections_issue(
             placeholders["sending_modes"] = ", ".join(
                 config.mode_name(m) for m in config.mode_tables if m in sending
             )
+        key = ISSUE_MODE_HOLDS_DETECTIONS if sending else ISSUE_MODE_HOLDS_DETECTIONS_NOWHERE
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -2250,8 +2309,7 @@ def sync_mode_holds_detections_issue(
             is_fixable=False,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key=(
-                ISSUE_MODE_HOLDS_DETECTIONS if sending else ISSUE_MODE_HOLDS_DETECTIONS_NOWHERE
-            ),
+            translation_key=key,
             translation_placeholders=placeholders,
+            learn_more_url=issue_docs_url(key),
         )

@@ -48,6 +48,11 @@ from custom_components.eufy_home_security.repairs import PendingInvitesFix
 _HOME_NAME: Final = "Synthetic Cottage"
 _INVITER: Final = "synthetic-owner"
 _CODE: Final = "synthetic-code-4711"
+# The fix forms' link to the repair's troubleshooting row.
+_DOCS_URL: Final = (
+    "https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/"
+    "troubleshooting.md#repair-pending-invites"
+)
 _HOUSE_INVITE: Final = {
     "id": 7,
     "house_id": "synthetic-house",
@@ -174,6 +179,7 @@ async def test_a_home_invitation_without_a_code_is_accepted_and_its_station_set_
     assert result["description_placeholders"] == {
         "account": "\\*\\*\\*" + errors.account_label(entry)[3:],
         "invitation": f"“{_HOME_NAME}” from {_INVITER}",
+        "docs_url": _DOCS_URL,
     }
     clients = len(built_clients)
 
@@ -876,7 +882,8 @@ async def test_an_invitation_accepted_meanwhile_opens_on_loading_the_devices(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
     assert result["description_placeholders"] == {
-        "account": errors.markdown_literal(errors.account_label(entry))
+        "account": errors.markdown_literal(errors.account_label(entry)),
+        "docs_url": _DOCS_URL,
     }
     clients = len(built_clients)
 

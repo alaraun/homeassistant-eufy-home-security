@@ -220,7 +220,7 @@
         "step": {
           "confirm": {
             "title": "Sign Home Assistant in to eufy again",
-            "description": "Another app, device or integration signed in with the eufy account {account}, and eufy ended Home Assistant's session; local control of your HomeBase keeps working from the cached account. Home Assistant will sign in to eufy once with the saved password, which signs the other client out. eufy limits how often an account may sign in, so do this only when the other client is no longer needed. To avoid this for good, give Home Assistant its own eufy account, shared from the owner's account."
+            "description": "Another app, device or integration signed in with the eufy account {account}, and eufy ended Home Assistant's session; local control of your HomeBase keeps working from the cached account. Home Assistant will sign in to eufy once with the saved password, which signs the other client out. eufy limits how often an account may sign in, so do this only when the other client is no longer needed. To avoid this for good, give Home Assistant its own eufy account, shared from the owner's account.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {
@@ -247,7 +247,7 @@
         "step": {
           "confirm": {
             "title": "Allow one more key fetch for {station}",
-            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. Home Assistant does not fetch the key again by itself. Confirm to reload the eufy account and allow one more key fetch, for example after the device was reset or moved to another account. If it still rejects the key, this repair comes back."
+            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. Home Assistant does not fetch the key again by itself. Confirm to reload the eufy account and allow one more key fetch, for example after the device was reset or moved to another account. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {
@@ -282,7 +282,7 @@
         "step": {
           "confirm": {
             "title": "Switch on cloud push",
-            "description": "These stations of the eufy account {account} do not send their cameras' detections over the local network: {stations}. Their detection sensors and events stay off until cloud push is on. Confirm to switch on Cloud push for detections in the integration's options: Home Assistant reloads the eufy account and then listens for eufy's push messages, which pass through eufy's and Google's servers. To leave it off, ignore this repair; it is checked again on every reload."
+            "description": "These stations of the eufy account {account} do not send their cameras' detections over the local network: {stations}. Their detection sensors and events stay off until cloud push is on. Confirm to switch on Cloud push for detections in the integration's options: Home Assistant reloads the eufy account and then listens for eufy's push messages, which pass through eufy's and Google's servers. To leave it off, ignore this repair; it is checked again on every reload.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {
@@ -332,15 +332,15 @@
         "step": {
           "confirm": {
             "title": "Remove the extra copies of eufy settings",
-            "description": "These devices show some settings more than once, under the same name:\n\n{devices}\n\nThe eufy app uses only one copy of each setting. The other copies may not work.\n\nSubmit to disable the extra copies ({disable} in total). Nothing is deleted: you can enable a copy again later under Settings → Devices & services → Entities (choose to show disabled entities in the filter). Copies you enabled or disabled yourself stay as they are.\n\nTo keep everything as it is, ignore this repair."
+            "description": "These devices show some settings more than once, under the same name:\n\n{devices}\n\nThe eufy app uses only one copy of each setting. The other copies may not work.\n\nSubmit to disable the extra copies ({disable} in total). Nothing is deleted: you can enable a copy again later under Settings → Devices & services → Entities (choose to show disabled entities in the filter). Copies you enabled or disabled yourself stay as they are.\n\nTo keep everything as it is, ignore this repair.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           },
           "confirm_swap": {
             "title": "Fix the copies of eufy settings",
-            "description": "On these devices, some settings show copies the eufy app does not use:\n\n{devices}\n\nThose copies may not work, and for some settings the copy the eufy app uses is disabled.\n\nSubmit to disable the copies the eufy app does not use ({disable} in total) and enable the copies it uses ({enable} in total). Nothing is deleted. The eufy account then reloads, which can take about a minute. Copies you enabled or disabled yourself stay as they are.\n\nTo keep everything as it is, ignore this repair."
+            "description": "On these devices, some settings show copies the eufy app does not use:\n\n{devices}\n\nThose copies may not work, and for some settings the copy the eufy app uses is disabled.\n\nSubmit to disable the copies the eufy app does not use ({disable} in total) and enable the copies it uses ({enable} in total). Nothing is deleted. The eufy account then reloads, which can take about a minute. Copies you enabled or disabled yourself stay as they are.\n\nTo keep everything as it is, ignore this repair.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           },
           "confirm_enable": {
             "title": "Turn the eufy settings back on",
-            "description": "Some settings the eufy app uses are disabled on these devices:\n\n{devices}\n\nSubmit to enable those settings ({enable} in total). The eufy account then reloads, which can take about a minute. Settings you disabled yourself stay as they are.\n\nTo keep everything as it is, ignore this repair."
+            "description": "Some settings the eufy app uses are disabled on these devices:\n\n{devices}\n\nSubmit to enable those settings ({enable} in total). The eufy account then reloads, which can take about a minute. Settings you disabled yourself stay as they are.\n\nTo keep everything as it is, ignore this repair.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {
@@ -355,11 +355,11 @@
         "step": {
           "accept": {
             "title": "Accept the eufy invitation",
-            "description": "**{invitation}** for the eufy account {account}.\n\nSubmit to accept it. After the last one, Home Assistant reloads the eufy account to load the shared devices."
+            "description": "**{invitation}** for the eufy account {account}.\n\nSubmit to accept it. After the last one, Home Assistant reloads the eufy account to load the shared devices.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           },
           "accept_code": {
             "title": "Accept the eufy invitation",
-            "description": "**{invitation}** for the eufy account {account}.\n\nEnter the code that came with the invitation and submit. After the last one, Home Assistant reloads the eufy account to load the shared devices.",
+            "description": "**{invitation}** for the eufy account {account}.\n\nEnter the code that came with the invitation and submit. After the last one, Home Assistant reloads the eufy account to load the shared devices.\n\nSee [Troubleshooting]({docs_url}) for more on this repair.",
             "data": {
               "code": "Code"
             },
@@ -369,7 +369,7 @@
           },
           "confirm": {
             "title": "Load the shared devices",
-            "description": "Home Assistant finds no open invitation for the eufy account {account}. Submit, and Home Assistant reloads the account and asks eufy for its devices."
+            "description": "Home Assistant finds no open invitation for the eufy account {account}. Submit, and Home Assistant reloads the account and asks eufy for its devices.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "error": {
