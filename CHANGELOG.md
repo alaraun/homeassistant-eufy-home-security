@@ -5,6 +5,20 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.26](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.25...v0.4.26) (2026-12-04)
+
+
+### Features
+
+* **images:** a picture protected by the eufy app's Video Encryption keeps the previous event image and raises one repair per camera, withdrawn when a later picture shows ([#250](https://github.com/alaraun/homeassistant-eufy-home-security/issues/250)) ([0641923](https://github.com/alaraun/homeassistant-eufy-home-security/commit/06419238ea4ae04598dacfe391d822e3e78e5a37))
+* **siren:** opt-in repeated alarm test for accessory sirens ([#260](https://github.com/alaraun/homeassistant-eufy-home-security/issues/260)) ([63b0b04](https://github.com/alaraun/homeassistant-eufy-home-security/commit/63b0b04b6864a318de7b7249926e6076965f80fd))
+
+
+### Bug Fixes
+
+* **images:** fetch a standalone camera's event thumbnail after an instant HD failure ([#257](https://github.com/alaraun/homeassistant-eufy-home-security/issues/257)) ([df5b372](https://github.com/alaraun/homeassistant-eufy-home-security/commit/df5b372f5d975dfa2b2ab7f5a6c1eb9f3c4f8a11))
+* pin eufy-home-security 0.4.24, which gives the T8420 Floodlight Cam a live view (declared, not tested on hardware) ([0641923](https://github.com/alaraun/homeassistant-eufy-home-security/commit/06419238ea4ae04598dacfe391d822e3e78e5a37))
+
 ## [0.4.25](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.24...v0.4.25) (2026-12-03)
 
 
