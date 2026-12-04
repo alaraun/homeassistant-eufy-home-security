@@ -1,4 +1,4 @@
-"""The entry's nineteen options, driven through the real options flow.
+"""The entry's twenty-one options, driven through the real options flow.
 
 Each option but the recording length and the sessions per HomeBase is read once at
 setup, so the automatic reload is what applies a change.
@@ -49,6 +49,8 @@ from custom_components.eufy_home_security.const import (
     CONF_MODE_HOLDS_DETECTIONS_REPAIR,
     CONF_RECORD_LENGTH,
     CONF_REFRESH_KEYFRAME,
+    CONF_REPEAT_ALARM_TEST,
+    CONF_REPEAT_ALARM_TEST_DURATION,
     CONF_SCAN_REGIONS,
     CONF_SESSION_PROBE,
     CONF_STATION_SESSIONS,
@@ -59,7 +61,9 @@ from custom_components.eufy_home_security.const import (
     DEFAULT_FAST_ACTIVITY_POLL_SECONDS,
     DEFAULT_RECORD_LENGTH_SECONDS,
     DEFAULT_REFRESH_KEYFRAME,
+    DEFAULT_REPEAT_ALARM_TEST_SECONDS,
     DOMAIN,
+    OPTIONS_SECTION_ACCESSORY_SIRENS,
     OPTIONS_SECTION_CAMERA_ACTIVITY,
     OPTIONS_SECTION_CAMERA_IMAGES,
     OPTIONS_SECTION_DETECTIONS,
@@ -123,6 +127,7 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
     sections = result["data_schema"].schema
     assert [str(name) for name in sections] == [
         OPTIONS_SECTION_DETECTIONS,
+        OPTIONS_SECTION_ACCESSORY_SIRENS,
         OPTIONS_SECTION_CAMERA_ACTIVITY,
         OPTIONS_SECTION_CAMERA_IMAGES,
         OPTIONS_SECTION_LIVE_VIEW,
@@ -130,7 +135,7 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
         OPTIONS_SECTION_EUFY_ACCOUNT,
         OPTIONS_SECTION_MORE_COUNTRIES,
         OPTIONS_SECTION_EXPERIMENTAL,
-    ], "the options form does not show its eight sections, in order"
+    ], "the options form does not show its nine sections, in order"
     assert all(
         isinstance(group, section) and group.options["collapsed"] for group in sections.values()
     ), "every options section starts collapsed"
@@ -143,6 +148,8 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
         CONF_DETECTION_HOLD,
         CONF_ALARM_TIMEOUT,
         CONF_MODE_HOLDS_DETECTIONS_REPAIR,
+        CONF_REPEAT_ALARM_TEST,
+        CONF_REPEAT_ALARM_TEST_DURATION,
         CONF_FAST_ACTIVITY_POLL,
         CONF_FAST_ACTIVITY_POLL_INTERVAL,
         CONF_CAMERA_IMAGE,
@@ -159,11 +166,13 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
         CONF_EXTRA_COUNTRIES,
         CONF_SCAN_REGIONS,
         CONF_WEBRTC_STATIONS,
-    ], "the options form does not offer exactly its nineteen options, in order"
+    ], "the options form does not offer exactly its twenty-one options, in order"
     (
         hold,
         timeout,
         repair,
+        repeat,
+        repeat_seconds,
         fast_enabled,
         fast_interval,
         camera_image,
@@ -184,6 +193,9 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
     assert hold.default() == DEFAULT_DETECTION_HOLD_SECONDS == 10
     assert timeout.default() == DEFAULT_ALARM_TIMEOUT_MINUTES == 10
     assert repair.default() is True, "the mode-holds-detections repair shows by default"
+    assert repeat.default() is False, "repeated accessory alarm tests must be opt-in"
+    assert repeat_seconds.default() == DEFAULT_REPEAT_ALARM_TEST_SECONDS == 60
+    assert result["description_placeholders"]["max_repeat_seconds"] == "180"
     assert fast_enabled.default() is False, "fast full-station polling must be opt-in"
     assert fast_interval.default() == DEFAULT_FAST_ACTIVITY_POLL_SECONDS == 10
     assert camera_image.default() == "hd", "the camera image does not default to HD"
@@ -225,6 +237,8 @@ async def test_the_form_shows_each_stored_option_in_its_section(
         seed_warm_cache,
         options={
             CONF_DETECTION_HOLD: 42,
+            CONF_REPEAT_ALARM_TEST: True,
+            CONF_REPEAT_ALARM_TEST_DURATION: 120,
             CONF_EXTRA_COUNTRIES: ["CH"],
             CONF_SCAN_REGIONS: True,
             CONF_WEBRTC_STATIONS: True,
@@ -238,6 +252,8 @@ async def test_the_form_shows_each_stored_option_in_its_section(
         for marker in group.schema.schema
     }
     assert suggested[OPTIONS_SECTION_DETECTIONS, CONF_DETECTION_HOLD] == 42
+    assert suggested[OPTIONS_SECTION_ACCESSORY_SIRENS, CONF_REPEAT_ALARM_TEST] is True
+    assert suggested[OPTIONS_SECTION_ACCESSORY_SIRENS, CONF_REPEAT_ALARM_TEST_DURATION] == 120
     assert suggested[OPTIONS_SECTION_MORE_COUNTRIES, CONF_EXTRA_COUNTRIES] == ["CH"]
     assert suggested[OPTIONS_SECTION_MORE_COUNTRIES, CONF_SCAN_REGIONS] is True
     assert suggested[OPTIONS_SECTION_EXPERIMENTAL, CONF_WEBRTC_STATIONS] is True
@@ -293,14 +309,41 @@ async def test_hold_and_timeout_outside_their_ranges_are_refused(
     await hass.async_block_till_done()
 
 
-async def test_the_saved_options_are_exactly_the_nineteen_offered(
+async def test_a_repeated_alarm_test_length_outside_1_to_180_s_is_refused(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The length is bounded by the library's range, so a start never meets its
+    ValueError; both ends are saved."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    result = await _open_options(hass, entry)
+    for seconds in (0, 181):
+        with pytest.raises(InvalidData):
+            await configure_options(
+                hass, result["flow_id"], {CONF_REPEAT_ALARM_TEST_DURATION: seconds}
+            )
+        assert entry.options == {}, seconds
+    hass.config_entries.options.async_abort(result["flow_id"])
+
+    for seconds in (1, 180):
+        await _submit_options(hass, entry, {CONF_REPEAT_ALARM_TEST_DURATION: seconds})
+        assert entry.options[CONF_REPEAT_ALARM_TEST_DURATION] == seconds
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_the_saved_options_are_exactly_the_twenty_one_offered(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The save is rebuilt from the nineteen keys, nine bools, seven ints, a choice, a
+    """The save is rebuilt from the twenty-one keys, ten bools, eight ints, a choice, a
     country and a country list; it reloads."""
 
     async def no_push(_eufy: EufySecurity) -> None:
@@ -317,6 +360,8 @@ async def test_the_saved_options_are_exactly_the_nineteen_offered(
             CONF_DETECTION_HOLD: 20.0,
             CONF_ALARM_TIMEOUT: 5.0,
             CONF_MODE_HOLDS_DETECTIONS_REPAIR: False,
+            CONF_REPEAT_ALARM_TEST: True,
+            CONF_REPEAT_ALARM_TEST_DURATION: 89.6,
             CONF_FAST_ACTIVITY_POLL: True,
             CONF_FAST_ACTIVITY_POLL_INTERVAL: 8.7,
             CONF_CAMERA_IMAGE: "hd_only",
@@ -340,6 +385,8 @@ async def test_the_saved_options_are_exactly_the_nineteen_offered(
         CONF_DETECTION_HOLD: 20,
         CONF_ALARM_TIMEOUT: 5,
         CONF_MODE_HOLDS_DETECTIONS_REPAIR: False,
+        CONF_REPEAT_ALARM_TEST: True,
+        CONF_REPEAT_ALARM_TEST_DURATION: 90,
         CONF_FAST_ACTIVITY_POLL: True,
         CONF_FAST_ACTIVITY_POLL_INTERVAL: 9,
         CONF_CAMERA_IMAGE: "hd_only",
@@ -359,6 +406,8 @@ async def test_the_saved_options_are_exactly_the_nineteen_offered(
     }
     assert type(entry.options[CONF_FAST_ACTIVITY_POLL]) is bool
     assert type(entry.options[CONF_WEBRTC_STATIONS]) is bool
+    assert type(entry.options[CONF_REPEAT_ALARM_TEST]) is bool
+    assert type(entry.options[CONF_REPEAT_ALARM_TEST_DURATION]) is int
     assert type(entry.options[CONF_FAST_ACTIVITY_POLL_INTERVAL]) is int
     assert entry.runtime_data.coordinators[SYNTHETIC.station_sn].update_interval == timedelta(
         seconds=9

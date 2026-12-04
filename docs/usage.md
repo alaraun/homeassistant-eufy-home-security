@@ -3,13 +3,15 @@
 ## Options
 
 **Settings → Devices & services → Anker eufy Home Security → Configure**. The options
-sit in eight collapsible sections.
+sit in nine collapsible sections.
 
 | Section | Option | Default | Description |
 |---|---|---|---|
 | Detections and alarm | Detection hold (seconds) | 10 | 5–300. How long a detection sensor stays on; the HomeBase never reports a detection's end |
 | | Alarm safety-net timeout (minutes) | 10 | 1–60. Ends Triggered or Pending if the HomeBase never reports the alarm's end |
 | | Repair when a security mode holds detections back | On | The repair naming cameras whose detections the security mode in force holds back. Off removes it and raises none; each camera's **Detections in current mode** sensor still shows it. See [Detections in the security mode](#detections-in-the-security-mode) |
+| Accessory sirens | Repeat accessory alarm tests | Off | Turning on an accessory's **Alarm test** repeats the short alarm test for a set time and accepts a `duration`; the sound stays intermittent. Reported to work on a T8970, not tested here. See [Sirens](#sirens) |
+| | Repeated alarm test length (seconds) | 60 | 1–180. How long the test repeats when turned on without a `duration` |
 | Camera activity polling | Enable fast camera activity polling | Off | Check camera activity more frequently; see [Optional faster camera activity polling](#optional-faster-camera-activity-polling) |
 | | Activity polling interval (seconds) | 10 | 1–44 seconds when enabled; HomeBases and continuously connected standalone cameras |
 | Camera images | Event image | Thumbnail, then HD | What a detection and **Refresh event image** show; see [Camera images](#camera-images) |
@@ -83,9 +85,10 @@ reloads the integration.
   Water and Freeze Sensor (T8920), the eufy Glass Break Sensor E10 (T90G0) and the eufy
   Smoke Sensor E10 (T90S0), on any station the eufy app lists them on. A siren entity
   that runs the eufy app's short alarm test of that accessory, not an alarm.
-  - Turning it on sounds that accessory alone, once, for a few seconds; no tone, duration
-    or volume. The station ends the test by itself. A contributor reports about 5-6 s on
-    a HomeBase 2 with a T8970; not tested here.
+  - Turning it on sounds that accessory alone, once, for a few seconds; no tone or volume,
+    and no duration unless the alarm test is repeated (below). The station ends the test
+    by itself. A contributor reports about 5-6 s on a HomeBase 2 with a T8970; not tested
+    here.
   - On from the station's receipt of the start until the station reports the test over,
     it is turned off, or 15 s pass. Unknown after a restart until the first report. Its
     `alarm_test` attribute is `true` while it is on from a test, `false` otherwise. An
@@ -99,6 +102,20 @@ reloads the integration.
     test that such an alarm took over leaves it on, `alarm_test: false`, until the alarm
     ends.
   - Declared from the eufy app, not tested here.
+  - **Repeat accessory alarm tests** (option, off by default): the eufy app has no
+    lasting alarm for these accessories, so with this option on, turning the entity on
+    repeats the short alarm test every 3 seconds for `duration` seconds (1–180; another
+    value is refused and nothing is sent), or the option's length (60 s by default)
+    without one. The sound stays intermittent: each test sounds for a few seconds. The
+    entity is on, with `alarm_test: true`, from the first test until the repeat ends,
+    between the tests too; `managed_alarm_ends_at` gives its end. An alarm the station
+    starts during the repeat shows `alarm_test: false`. Turning it on again while it runs
+    changes nothing. Turning it off ends it with one stop. An options change, a reload or
+    a restart ends a running repeat without a stop, so the last test sounds out (a few
+    seconds). One repeat runs per station at a time: turning on another accessory's on
+    the same station meanwhile fails with an error. A repeat that ends on an error logs a
+    warning. Reported to work by a user with a T8970 behind a HomeBase 2; not tested
+    here.
 - **Siren** of a HomeBase: the HomeBase's own siren, where the library sounds its model
   (tested on a T8030).
   - On while the HomeBase alarms, whoever started the alarm. It is not read again after

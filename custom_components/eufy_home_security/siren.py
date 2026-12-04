@@ -16,7 +16,9 @@ on that accessory alone, once, with no tone or duration, and the station ends it
 ``turn_off`` sends the accessory's stop, which ends only that test. Its state is
 ``Station.device_alarm_on`` as for a camera siren, and ``alarm_test`` says whether an on
 state comes from such a test. An alarm the station runs can sound the accessory too; the
-HomeBase siren's ``turn_off``, the camera's siren or a mode change ends that.
+HomeBase siren's ``turn_off``, the camera's siren or a mode change ends that. With the
+repeat option on, ``turn_on`` repeats the test for ``duration`` (else the option's
+length) as the library's managed alarm, and the siren is on while that runs.
 
 **HomeBase siren.** One per station whose model the library sounds
 (``StationFeature.SOUND_ALARM`` not unknown), never on a standalone camera, whose siren
@@ -52,10 +54,24 @@ from eufy_home_security import (
     DeviceAlarm,
     DeviceAlarmChanged,
     EufySecurityError,
+    ManagedAlarm,
+    ManagedAlarmActiveError,
+    ManagedAlarmChanged,
+    ManagedAlarmEndedError,
 )
+from eufy_home_security.station import MANAGED_ALARM_MAX_DURATION_S
 
 from . import detections, errors
-from .const import ALARM_TEST_KEY, ATTR_ALARM_TEST, SIREN_KEY, STATION_SIREN_DEFAULT_SECONDS
+from .const import (
+    ALARM_TEST_KEY,
+    ATTR_ALARM_TEST,
+    ATTR_MANAGED_ALARM_ENDS_AT,
+    CONF_REPEAT_ALARM_TEST,
+    CONF_REPEAT_ALARM_TEST_DURATION,
+    DEFAULT_REPEAT_ALARM_TEST_SECONDS,
+    SIREN_KEY,
+    STATION_SIREN_DEFAULT_SECONDS,
+)
 from .coordinator import StationCoordinator
 from .entity import EufyDeviceEntity, EufyPushAvailability, EufyStationEntity
 
@@ -89,17 +105,21 @@ async def async_setup_entry(
 ) -> None:
     """Add each station's HomeBase siren and its devices' sirens, where offered."""
     del hass  # the coordinators carry everything this platform needs
+    repeat_seconds = (
+        int(entry.options.get(CONF_REPEAT_ALARM_TEST_DURATION, DEFAULT_REPEAT_ALARM_TEST_SECONDS))
+        if entry.options.get(CONF_REPEAT_ALARM_TEST, False) is True
+        else None
+    )
     entities: list[SirenEntity] = []
     for coordinator in entry.runtime_data.coordinators.values():
         station = coordinator.station
         if detections.has_station_siren(station):
             entities.append(EufyStationSiren(coordinator))
-        entities.extend(
-            (EufyAlarmTest if station.device_alarm_test(serial) else EufyCameraSiren)(
-                coordinator, serial, alarms
-            )
-            for serial, alarms in detections.device_siren_alarms(station).items()
-        )
+        for serial, alarms in detections.device_siren_alarms(station).items():
+            if station.device_alarm_test(serial):
+                entities.append(EufyAlarmTest(coordinator, serial, alarms, repeat_seconds))
+            else:
+                entities.append(EufyCameraSiren(coordinator, serial, alarms))
     async_add_entities(entities)
 
 
@@ -262,28 +282,79 @@ class EufyAlarmTest(EufyCameraSiren):
     """An accessory's siren: the eufy app's short alarm test, on while the library reports
     the accessory's alarm on.
 
-    No tones (the one offered alarm) and no duration (the station ends the test).
+    No tones (the one offered alarm); no duration (the station ends the test) unless
+    repeated.
     ``alarm_test`` is True while on from a test, False while an alarm the station runs
     sounds the accessory (its stop does not end that) and while off. An alarm the station
     starts during a test takes the on state over: the library reports it on again, with
     ``alarm_test`` False.
+
+    With ``repeat_seconds`` (the repeat option), ``turn_on`` starts the library's managed
+    alarm instead: the test repeated for ``duration`` seconds (1 to the library's
+    longest), else ``repeat_seconds``. On while it runs for this device, between the
+    tests too, with ``alarm_test`` True unless a station alarm sounds the accessory;
+    ``turn_off`` ends it with the accessory's stop.
     """
 
     _attr_translation_key = ALARM_TEST_KEY
     _attr_supported_features = SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
 
     def __init__(
-        self, coordinator: StationCoordinator, device_sn: str, alarms: tuple[DeviceAlarm, ...]
+        self,
+        coordinator: StationCoordinator,
+        device_sn: str,
+        alarms: tuple[DeviceAlarm, ...],
+        repeat_seconds: int | None = None,
     ) -> None:
         super().__init__(coordinator, device_sn, alarms)
         # The last report's ``alarm_test``; shown only while on.
         self._alarm_test = False
+        # The managed alarm's default length; None runs one test per turn_on.
+        self._repeat_seconds = repeat_seconds
+        if repeat_seconds is not None:
+            self._attr_supported_features |= SirenEntityFeature.DURATION
+
+    def _managed_alarm(self) -> ManagedAlarm | None:
+        """The station's managed alarm when it runs for this device."""
+        running = self.coordinator.station.managed_alarm
+        return running if running is not None and running.device_sn == self._serial else None
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """On while a managed alarm runs for this device, else ``device_alarm_on``."""
+        if self._managed_alarm() is not None:
+            return True
+        return super().is_on
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
-        """``alarm_test``: on from an alarm test (False while off or unknown)."""
-        return {ATTR_ALARM_TEST: bool(self.is_on) and self._alarm_test}
+        """``alarm_test``: on from an alarm test (False while off or unknown); with the
+        repeat option, ``managed_alarm_ends_at`` (None when no repeat runs)."""
+        managed = self._managed_alarm()
+        # The device's own report while it sounds (a station alarm taking a repeat over
+        # is no test); between the tests of a repeat, the repeat.
+        device_on = self.coordinator.station.device_alarm_on(self._serial)
+        alarm_test = self._alarm_test if device_on else managed is not None
+        attributes: dict[str, Any] = {ATTR_ALARM_TEST: bool(self.is_on) and alarm_test}
+        if self._repeat_seconds is not None:
+            attributes[ATTR_MANAGED_ALARM_ENDS_AT] = None if managed is None else managed.ends_at
+        return attributes
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Also follow the device's managed alarm signal until the entity is removed."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.managed_alarm_signal(
+                    self.coordinator.config_entry.entry_id, self._serial
+                ),
+                self._async_on_managed_alarm_changed,
+            )
+        )
 
     @callback
     @override
@@ -291,6 +362,47 @@ class EufyAlarmTest(EufyCameraSiren):
         """Note whether the transition comes from an alarm test, then show it."""
         self._alarm_test = event.alarm_test
         super()._async_on_alarm_changed(event)
+
+    def _shown_name(self) -> str:
+        """The entity's shown name (device and siren) for an error message."""
+        state = self.hass.states.get(self.entity_id)
+        return state.name if state is not None else ALARM_TEST_KEY
+
+    @callback
+    def _async_on_managed_alarm_changed(self, event: ManagedAlarmChanged) -> None:
+        """Show the transition; ``Station.managed_alarm`` already holds it."""
+        del event
+        self.async_write_ha_state()
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """One alarm test, or with the repeat option the managed alarm (see the class).
+
+        A ``duration`` outside 1 to the library's longest raises
+        ``errors.siren_repeat_duration_invalid``, nothing sent. Turning it on while its own
+        repeat runs changes nothing. A managed alarm ended (turned off) before its first
+        test was taken is no failure.
+        """
+        if self._repeat_seconds is None:
+            await super().async_turn_on(**kwargs)
+            return
+        duration = kwargs.get(ATTR_DURATION)
+        longest = int(MANAGED_ALARM_MAX_DURATION_S)
+        if duration is not None and not 1 <= int(duration) <= longest:
+            raise errors.siren_repeat_duration_invalid(self._shown_name(), longest)
+        seconds = self._repeat_seconds if duration is None else int(duration)
+        try:
+            await self.coordinator.station.async_start_managed_alarm(self._serial, seconds)
+        except ManagedAlarmActiveError as err:
+            if err.device_sn == self._serial:
+                _LOGGER.debug("%s: repeated alarm test already running", self.entity_id)
+                return
+            raise errors.siren_repeat_active(self._shown_name()) from err
+        except ManagedAlarmEndedError:
+            _LOGGER.debug("%s: repeated alarm test ended before its first test", self.entity_id)
+        except EufySecurityError as err:
+            raise self._failed(err) from err
+        self.async_write_ha_state()
 
 
 class EufyStationSiren(EufyPushAvailability, EufyStationEntity, _EufySiren):

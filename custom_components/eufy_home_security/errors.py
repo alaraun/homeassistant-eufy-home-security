@@ -174,6 +174,8 @@ from .const import (
     EXC_SIREN_DURATION_INVALID,
     EXC_SIREN_NOT_CONFIRMED,
     EXC_SIREN_REJECTED,
+    EXC_SIREN_REPEAT_ACTIVE,
+    EXC_SIREN_REPEAT_DURATION_INVALID,
     EXC_SIREN_UNSUPPORTED,
     EXC_STATION_KEY_REJECTED,
     EXC_STATION_KEY_UNUSABLE,
@@ -749,6 +751,26 @@ def siren_duration_invalid(longest: int) -> ServiceValidationError:
         translation_domain=DOMAIN,
         translation_key=EXC_SIREN_DURATION_INVALID,
         translation_placeholders={"max": str(longest)},
+    )
+
+
+def siren_repeat_duration_invalid(target: str, longest: int) -> ServiceValidationError:
+    """A repeated alarm test duration outside 1 to ``longest`` s; nothing sent.
+    ``target`` is the entity's shown name."""
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key=EXC_SIREN_REPEAT_DURATION_INVALID,
+        translation_placeholders={"target": target, "max": str(longest)},
+    )
+
+
+def siren_repeat_active(target: str) -> HomeAssistantError:
+    """A repeated alarm test refused because another one runs on the same station;
+    nothing sent. ``target`` is the entity's shown name, the only placeholder."""
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key=EXC_SIREN_REPEAT_ACTIVE,
+        translation_placeholders={"target": target},
     )
 
 
