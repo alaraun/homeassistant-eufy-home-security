@@ -64,6 +64,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # The pending-invitations fix's code field.
 _CODE: Final = "code"
+# The placeholder of each fix form's link to its troubleshooting row: the fix dialog
+# shows the description, not the issue's learn-more link.
+_DOCS_URL: Final = "docs_url"
 
 
 def _loaded_entry(hass: HomeAssistant, entry_id: str) -> EufyConfigEntry | None:
@@ -109,7 +112,8 @@ class SessionReplacedFix(RepairsFlow):
                 step_id="confirm",
                 data_schema=vol.Schema({}),
                 description_placeholders={
-                    "account": errors.account_label(entry) if entry is not None else ""
+                    "account": errors.account_label(entry) if entry is not None else "",
+                    _DOCS_URL: errors.issue_docs_url(ISSUE_SESSION_REPLACED),
                 },
             )
         entry = _loaded_entry(self.hass, self._entry_id)
@@ -156,7 +160,8 @@ class KeyRejectedFix(RepairsFlow):
                 step_id="confirm",
                 data_schema=vol.Schema({}),
                 description_placeholders={
-                    "station": errors.station_label(device) if device is not None else ""
+                    "station": errors.station_label(device) if device is not None else "",
+                    _DOCS_URL: errors.issue_docs_url(ISSUE_KEY_REJECTED),
                 },
             )
         entry = _loaded_entry(self.hass, self._entry_id)
@@ -326,6 +331,7 @@ class PendingInvitesFix(RepairsFlow):
                 "invitation": errors.markdown_literal(
                     errors.invite_choice_label(invite, self._invites)
                 ),
+                _DOCS_URL: errors.issue_docs_url(ISSUE_PENDING_INVITES),
             },
         )
 
@@ -353,7 +359,10 @@ class PendingInvitesFix(RepairsFlow):
             return self.async_show_form(
                 step_id="confirm",
                 data_schema=vol.Schema({}),
-                description_placeholders={"account": errors.markdown_literal(self._account())},
+                description_placeholders={
+                    "account": errors.markdown_literal(self._account()),
+                    _DOCS_URL: errors.issue_docs_url(ISSUE_PENDING_INVITES),
+                },
             )
         if _loaded_entry(self.hass, self._entry_id) is None:
             return self.async_abort(reason="entry_not_loaded")
@@ -392,6 +401,7 @@ class PushNeededFix(RepairsFlow):
                 description_placeholders={
                     "account": errors.account_label(entry) if entry is not None else "",
                     "stations": placeholders.get("stations", ""),
+                    _DOCS_URL: errors.issue_docs_url(ISSUE_PUSH_NEEDED),
                 },
             )
         entry = _loaded_entry(self.hass, self._entry_id)
@@ -454,6 +464,7 @@ class VariantResetFix(RepairsFlow):
                     "disable": str(summary.disable),
                     "enable": str(summary.enable),
                     "devices": errors.markdown_list(summary.devices),
+                    _DOCS_URL: errors.issue_docs_url(ISSUE_VARIANT_RESET),
                 },
             )
         async_reset_variant_rows(self.hass, plan)

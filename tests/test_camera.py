@@ -1579,6 +1579,12 @@ async def test_a_pin_protected_trigger_frame_keeps_the_image_and_raises_a_repair
         detection_event(DetectionType.PERSON, t_ms=now_ms(), video_path=CLIP_PATH)
     )
     await wait_until(lambda: len(_video_encrypted_issues(hass)) == 1)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, _video_encrypted_issues(hass)[0])
+    assert issue is not None
+    assert issue.learn_more_url == (
+        "https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/"
+        "troubleshooting.md#repair-pictures-video-encrypted"
+    )
     await wait_until(lambda: not manager.busy)
     assert manager.image_for(SYNTHETIC.camera_sn) is None
     await _unload(hass, entry)
