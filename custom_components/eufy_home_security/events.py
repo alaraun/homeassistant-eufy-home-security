@@ -94,7 +94,9 @@ shows or what the user must be told:
   ``MqttConnectionChanged`` goes to each named device's broker connection signal, which
   only a lock no station serves follows.
 - ``GarageDoorChanged`` goes to that door's cover on its garage door signal, inside the
-  consuming window. Outside it the event is dropped: setup reads each state afresh.
+  consuming window. Outside it the event is dropped: setup reads each state afresh,
+  and a door report in a dump also comes as ``StationStateChanged``, which refreshes
+  the cover.
 - ``PresetsChanged`` goes to the preset manager (``PresetManager.async_apply_presets``),
   which tells the preset platforms only inside the consuming window: they add the
   entities of a slot that appeared and mark a removed one unavailable, never

@@ -6,10 +6,10 @@ either emits a ``CloudProblem`` or raises to a caller that already routes it to 
 account's fixable ``session_replaced`` repair issue. That detection path is complete
 but opportunistic: nothing makes an authenticated call while Home Assistant is idle.
 Setup answers from the cache, so a takeover stays invisible until some feature
-happens to reach the cloud; on an account of HomeBases alone, with no on-demand
-station and so no hourly cloud refresh in the library, that may be never. This
-module makes the one call
-nobody else makes, so a kick-out shows as a repair within 6 hours.
+reaches the cloud, such as the library's hourly cloud-state refresh. This module
+makes a call of its own, independent of that refresh, which also runs on an account
+with no station or lock of its own (every station served by another account or
+excluded), so a kick-out shows as a repair within 6 hours there too.
 
 Rules that make it safe against eufy's login budget (about four sign-ins per
 afternoon, a 24 h lock after about four failures):
