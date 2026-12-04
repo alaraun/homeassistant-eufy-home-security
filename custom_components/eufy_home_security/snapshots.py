@@ -825,10 +825,13 @@ class SnapshotManager:
             camera.standalone_time_ms = when
             camera.standalone_retried = False
         camera.standalone_event = event
-        if self._camera_image is not CameraImageMode.THUMBNAIL:
-            self._want_standalone_live(station, camera, device_sn, when)
+        # The thumbnail is owed first: the capture's worker starts eagerly, and a capture
+        # the library refuses before sending anything settles inside this call, which
+        # forgets the detection unless its fetch is already owed.
         if self._camera_image is not CameraImageMode.HD_ONLY:
             self._want_standalone_thumbnail(station, camera, device_sn)
+        if self._camera_image is not CameraImageMode.THUMBNAIL:
+            self._want_standalone_live(station, camera, device_sn, when)
 
     def _want_standalone_live(
         self, station: Station, camera: _CameraStill, device_sn: str, when: int
@@ -1830,7 +1833,13 @@ class SnapshotManager:
         if camera is None:
             return
         camera.cancel_standalone_thumbnail = None
-        if self._stopped or camera.standalone_event is None or camera.standalone_queued:
+        if self._stopped or camera.standalone_queued:
+            return
+        if camera.standalone_event is None:
+            _LOGGER.debug(
+                "Standalone event image for %s: owed fetch dropped, no detection kept",
+                redact_serial(device_sn),
+            )
             return
         camera.standalone_queued = True
         _LOGGER.debug("Standalone event image for %s: fetch queued", redact_serial(device_sn))
