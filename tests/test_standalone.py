@@ -53,6 +53,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import (
     async_capture_events,
@@ -1082,8 +1083,49 @@ def _iso(t_ms: int) -> str:
     return dt_util.utc_from_timestamp(t_ms / 1000).isoformat(timespec="milliseconds")
 
 
+def _video_encrypted_issues(hass: HomeAssistant) -> list[str]:
+    """The entry's Video-Encryption-pictures repair issues."""
+    return [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN and issue_id.startswith("pictures_video_encrypted")
+    ]
+
+
 def _thumbnail_mode() -> dict[str, str]:
     return {CONF_CAMERA_IMAGE: "thumbnail"}
+
+
+async def test_a_video_encrypted_detection_still_keeps_the_image_and_raises_a_repair(
+    hass: HomeAssistant,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    fake_cloud,
+):
+    """A detection still under Video Encryption: nothing shown, not asked again, one
+    repair for the camera, withdrawn at unload."""
+    entry = await set_up_warm(hass, seed_warm_cache, options=_thumbnail_mode())
+    manager = entry.runtime_data.snapshots
+    t = now_ms() - 3000
+    _serve_newest_still(fake_station, t + 2000, _STILL)
+    fake_station.images[fake_station.event_summaries[SN]["crop_hb3_path"]] = (
+        b"v8_eufysecurity" + bytes(300)
+    )
+
+    _deliver(entry, _person_push(t, "a" * 32))
+    await hass.async_block_till_done()
+    await _fire_standalone_first(hass)
+    await wait_until(lambda: len(_video_encrypted_issues(hass)) == 1, timeout=20)
+    await wait_until(lambda: not manager.busy)
+
+    await _fire_standalone_retry(hass)
+    await wait_until(lambda: not manager.busy)
+    assert manager.image_for(SN) is None
+    assert fake_station.event_count_queries == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _video_encrypted_issues(hass) == []
 
 
 async def test_in_thumbnail_mode_a_cloud_detection_fetches_its_still_after_the_delay(

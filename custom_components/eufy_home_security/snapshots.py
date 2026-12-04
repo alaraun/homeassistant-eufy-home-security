@@ -109,6 +109,11 @@ only decides what Home Assistant shows, and when it asks:
   recording's own start as its time. A live capture that meets a running preset
   capture (``presets.py``) is refused by the library (``DeviceBusyError``) before
   anything is sent; the button pre-checks it, and a race is a DEBUG line here.
+- **Video Encryption.** An event picture the eufy app's Video Encryption protects (a V8
+  still, ``VideoEncryptedPictureError``, a trigger frame refused with
+  ``PinProtectedKeyError``) keeps the shown image and raises the camera's repair issue
+  (``errors.raise_pictures_video_encrypted_issue``); a later event picture of the camera
+  that is shown withdraws it. Live pictures neither raise nor withdraw it.
 - **Nothing on the view path.** ``image_for`` returns what is cached; a view never
   waits on the station. Memory serves every view; each stored still is also
   written to Home Assistant's cache directory and restored at the next setup with
@@ -134,6 +139,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
@@ -146,11 +152,13 @@ from eufy_home_security import (
     EufySecurityError,
     ImageSource,
     LiveStreamLimitError,
+    PinProtectedKeyError,
     PushImage,
     PushPictureSource,
     RecordNotFoundError,
     SecurityEvent,
     Station,
+    StillFormat,
     UnsupportedError,
     VideoCodec,
     VideoEncryptedPictureError,
@@ -234,6 +242,10 @@ class StillSource(StrEnum):
     DETECTION_LIVE = "detection_live"
     # A picture a detection push names: the cloud's face crop or the push's pic_url.
     PUSH_PICTURE = "push_picture"
+
+
+# Live pictures: Video Encryption protects only event pictures, so these withdraw no issue.
+_LIVE_SOURCES: Final = frozenset({StillSource.LIVE, StillSource.DETECTION_LIVE})
 
 
 def image_signal(entry_id: str, device_sn: str) -> SignalType[()]:
@@ -1203,7 +1215,9 @@ class SnapshotManager:
                     _elapsed(start),
                 )
             else:
-                if not still.is_image:
+                if still.format is StillFormat.V8:
+                    self._video_encrypted(device_sn, "Thumbnail")
+                elif not still.is_image:
                     _LOGGER.debug(
                         "Thumbnail of %s: not an image, ignored, in %.1f s",
                         serial,
@@ -1257,6 +1271,8 @@ class SnapshotManager:
             try:
                 async with asyncio.timeout(TRIGGER_FRAME_TIMEOUT_SECONDS):
                     keyframe = await station.async_event_trigger_frame(event, trailing_frames=0)
+            except PinProtectedKeyError:
+                self._video_encrypted(device_sn, "Trigger frame")
             except (EufySecurityError, TimeoutError) as err:
                 _LOGGER.debug(
                     "Trigger frame of %s: failed (%s), in %.1f s",
@@ -1337,6 +1353,7 @@ class SnapshotManager:
                     serial,
                     source.value,
                 )
+                self._video_encrypted(device_sn, "Push picture")
                 continue
             except (EufySecurityError, TimeoutError) as err:
                 _LOGGER.debug(
@@ -1469,7 +1486,9 @@ class SnapshotManager:
                 _elapsed(start),
             )
             return
-        if not still.is_image:
+        if still.format is StillFormat.V8:
+            self._video_encrypted(device_sn, "Retried thumbnail")
+        elif not still.is_image:
             _LOGGER.debug(
                 "Retried thumbnail of %s: not an image, ignored, in %.1f s",
                 serial,
@@ -1636,6 +1655,9 @@ class SnapshotManager:
                 _elapsed(start),
             )
             return
+        except VideoEncryptedPictureError, PinProtectedKeyError:
+            self._video_encrypted(device_sn, "Refresh")
+            return
         except (EufySecurityError, TimeoutError) as err:
             _LOGGER.debug(
                 "Refresh of %s: failed (%s), in %.1f s",
@@ -1737,6 +1759,9 @@ class SnapshotManager:
                 _elapsed(start),
             )
             return
+        except VideoEncryptedPictureError:
+            self._video_encrypted(device_sn, "Standalone event image")
+            return
         except (EufySecurityError, TimeoutError) as err:
             _LOGGER.debug(
                 "Standalone event image of %s: failed (%s), keeping the image, in %.1f s",
@@ -1766,6 +1791,7 @@ class SnapshotManager:
                 len(image.data),
                 _elapsed(start),
             )
+            errors.delete_pictures_video_encrypted_issue(self._hass, self._entry, device_sn)
             if self._history is not None:
                 self._history.async_save(
                     device_sn,
@@ -2063,6 +2089,8 @@ class SnapshotManager:
             # A wall clock stepped back, or two stores within one tick: still a new value.
             now = camera.stored_time + _STORED_TIME_STEP
         camera.stored_time = now
+        if source not in _LIVE_SOURCES:
+            errors.delete_pictures_video_encrypted_issue(self._hass, self._entry, device_sn)
         if self._cache is not None:
             self._cache.async_save(
                 still_cache.still_key(device_sn, CAMERA_STILL_NAME), image, _still_meta(camera)
@@ -2076,6 +2104,18 @@ class SnapshotManager:
                 record_id=record_id,
             )
         async_dispatcher_send(self._hass, image_signal(self._entry.entry_id, device_sn))
+
+    def _video_encrypted(self, device_sn: str, what: str) -> None:
+        """Keep the shown image of a picture Video Encryption protects; raise the camera's
+        repair issue."""
+        _LOGGER.debug(
+            "%s of %s: protected by Video Encryption, keeping the image",
+            what,
+            redact_serial(device_sn),
+        )
+        # Unload clears the entry's issues before this manager stops.
+        if not self._stopped and self._entry.state is not ConfigEntryState.UNLOAD_IN_PROGRESS:
+            errors.raise_pictures_video_encrypted_issue(self._hass, self._entry, device_sn)
 
     @callback
     def async_restore(self, stills: Mapping[str, tuple[bytes, Mapping[str, Any]]]) -> None:

@@ -401,6 +401,12 @@ refresh takes longer (about 2.4 s more for keyframe 5 on a HomeBase 2), and imag
 fetches for other cameras on the same HomeBase wait meanwhile. A recording with fewer
 keyframes uses its last one. Detection images always use the first keyframe.
 
+Event pictures protected by the eufy app's **Video Encryption** (Local Advanced
+Encryption) cannot be shown: the camera keeps its previous image, and a repair names
+the camera. It is withdrawn when a later event picture of that camera is shown, and
+after a reload or restart. To have new event pictures shown, turn Local Advanced
+Encryption off in the eufy app; **Capture live image** still works.
+
 A detection after a button press replaces the button's image; a press after a
 detection keeps its image when that detection's HD image comes later (a HomeBase 2's,
 above). For a still at a fixed
@@ -748,7 +754,8 @@ push. Whether a HomeBase 3 also delivers these events over LAN is unverified.
   picture of its own (the face eufy recognised, or an event picture), that picture is
   the camera's event image (`image_source` `push_picture`), fetched from eufy's cloud
   without waking the camera. eufy's encoded pictures are decoded; a picture protected
-  by the camera's Video Encryption setting is not shown. Not with the Event image
+  by the eufy app's Video Encryption setting is not shown (a repair names the camera, see
+  [Camera images](#camera-images)). Not with the Event image
   choice HD only. Declared from the eufy app's behaviour, not tested on a HomeBase 2.
 - A HomeBase 2 detection's recording is found by camera and time once it has finished:
   then its first frame replaces the event image and, with **Save event videos**, its

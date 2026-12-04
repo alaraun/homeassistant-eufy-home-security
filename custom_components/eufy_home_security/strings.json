@@ -286,6 +286,10 @@
       "title": "Some recordings of {camera} cannot be saved",
       "description": "Some recordings of {camera_markdown} are protected by the eufy app's Local Advanced Encryption, so Home Assistant cannot save or play them. They stay on the HomeBase and play in the eufy app. To have new recordings saved here, turn off Local Advanced Encryption in the eufy app under Settings > Security > Media Content Encryption. Recordings made while it was on stay encrypted."
     },
+    "pictures_video_encrypted": {
+      "title": "Event pictures of {camera} cannot be shown",
+      "description": "The event pictures of {camera_markdown} are protected by the eufy app's Video Encryption (Local Advanced Encryption), so Home Assistant keeps showing the previous image. To have new event pictures shown here, turn off Local Advanced Encryption in the eufy app under Settings > Security > Media Content Encryption; pictures taken while it was on stay encrypted. Capture live image still shows a live picture. This clears when a later event picture of the camera is shown."
+    },
     "mode_holds_detections": {
       "title": "{station}: no detections from some cameras in {mode} mode",
       "description": "In {mode} mode the station sends no detections for {devices}: their Notification action is off in this mode, so Home Assistant gets no motion or person events from them until a mode that sends them is in force ({sending_modes}). To receive them in {mode}, open the eufy app → Security mode → {mode} → each camera, and turn on Notification (this also notifies your phone). Ignore this if you keep {mode} silent on purpose. To stop these repairs for every mode, switch off the option Repair when a security mode holds detections back (the integration → Configure). A camera with a Recording Activity event can still report recording activity when Home Assistant next checks the station."

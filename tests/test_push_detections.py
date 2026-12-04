@@ -40,11 +40,13 @@ from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAI
 from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
 from custom_components.eufy_home_security.const import (
     CONF_CAMERA_IMAGE,
     DETECTION_EVENT_KEY,
+    DOMAIN,
     EVENT_EUFY_HOME_SECURITY,
     MOTION_DETECTED_KEY,
     PERSON_DETECTED_KEY,
@@ -91,6 +93,15 @@ def _admit(eufy: EufySecurity, entry: MockConfigEntry, event: SecurityEvent) -> 
 def _fired(states: list[str]) -> list[str]:
     """The detection event timestamps among ``states``, unavailable ones left out."""
     return [state for state in states if state not in ("unavailable", "unknown")]
+
+
+def _video_encrypted_issues(hass: HomeAssistant) -> list[str]:
+    """The entry's Video-Encryption-pictures repair issues."""
+    return [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN and issue_id.startswith("pictures_video_encrypted")
+    ]
 
 
 @pytest.fixture
@@ -274,8 +285,9 @@ async def test_a_failed_source_falls_to_the_next_one(
     seed_warm_cache: Callable[..., None],
     pictures: list[PushPictureSource],
 ) -> None:
-    """A face the cloud keeps no picture of (or one under Video Encryption), and a pic_url
-    that is no JPEG: nothing shown; the next detection's JPEG pic_url is shown."""
+    """A face the cloud keeps no picture of (or one under Video Encryption, which raises the
+    camera's repair), and a pic_url that is no JPEG: nothing shown; the next detection's
+    JPEG pic_url is shown and withdraws the repair."""
     asked: list[PushPictureSource] = []
     scene: list[tuple[bytes, str]] = [(b"GIF89a", "image/gif")]
 
@@ -306,6 +318,7 @@ async def test_a_failed_source_falls_to_the_next_one(
     await wait_until(lambda: len(asked) == 2 and not manager.busy)
     assert manager.image_for(SYNTHETIC.camera_sn) is None
     assert ("protected by Video Encryption" in caplog.text) is encrypted
+    assert len(_video_encrypted_issues(hass)) == int(encrypted)
 
     scene[0] = (SCENE_JPEG, "image/jpeg")
     entry.runtime_data.router.handle(
@@ -313,6 +326,7 @@ async def test_a_failed_source_falls_to_the_next_one(
     )
     await wait_until(lambda: manager.image_for(SYNTHETIC.camera_sn) == SCENE_JPEG)
     assert manager.source_for(SYNTHETIC.camera_sn) == "push_picture"
+    assert _video_encrypted_issues(hass) == []
 
 
 async def test_an_unauthenticated_push_fetches_no_picture(
