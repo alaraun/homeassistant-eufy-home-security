@@ -39,6 +39,7 @@ from eufy_home_security import (
     SessionReplacedError,
     Station,
     StationUnreachableError,
+    UnsupportedError,
     entity_unique_id,
 )
 from eufy_home_security.devices import Setting, SettingControl, SettingRole, SettingShown
@@ -1234,7 +1235,9 @@ async def test_in_hd_modes_a_cloud_detection_shows_a_live_keyframe_as_its_hd_ima
 
 
 def _fail_live(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
-    """Make the detection's live keyframe fail: the capture itself, or its decode."""
+    """Make the detection's live keyframe fail: the capture itself, the library's refusal
+    before anything is sent (both raise before the first wait, so the job ends inside the
+    detection's call), or its decode (after waiting)."""
     if how == "decode":
         monkeypatch.setenv("FAKE_FFMPEG_FAIL", "1")
         return
@@ -1242,6 +1245,8 @@ def _fail_live(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
         orig = getattr(Station, name)
 
         async def failing(self, subject, source, *args, _orig=orig, **kw):
+            if source is ImageSource.LIVE and how == "refused":
+                raise UnsupportedError("no live image for this model")
             if source is ImageSource.LIVE:
                 raise CommunicationError("the camera's stream is open")
             return await _orig(self, subject, source, *args, **kw)
@@ -1249,8 +1254,8 @@ def _fail_live(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
         monkeypatch.setattr(Station, name, failing)
 
 
-@pytest.mark.parametrize("second", ["in_flight", "after"])
-@pytest.mark.parametrize("how", ["capture", "decode"])
+@pytest.mark.parametrize("second", ["none", "in_flight", "after"])
+@pytest.mark.parametrize("how", ["capture", "refused", "decode"])
 async def test_in_hd_mode_a_failed_live_capture_leaves_the_delayed_thumbnail(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
@@ -1261,8 +1266,9 @@ async def test_in_hd_mode_a_failed_live_capture_leaves_the_delayed_thumbnail(
     how: str,
     second: str,
 ):
-    """No HD image: the delayed thumbnail is shown. The pair's second push, during the
-    capture or after its failure, does not wake the camera for another capture."""
+    """No HD image: the delayed thumbnail is shown, also when the capture fails before it
+    first waits and no second push follows. The pair's second push, during the capture or
+    after its failure, does not wake the camera for another capture."""
     entry = await set_up_warm(hass, seed_warm_cache)
     manager = entry.runtime_data.snapshots
     _fail_live(monkeypatch, how)
