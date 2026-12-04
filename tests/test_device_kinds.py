@@ -11,11 +11,19 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncIterator, Callable
+from datetime import timedelta
 from typing import Final
 
 import pytest
-from conftest import PUSHED_THUMB_PATH, PUSHED_THUMBNAIL, set_guard_mode, set_up_warm
-from eufy_home_security import EufySecurity, entity_unique_id
+from conftest import (
+    PUSHED_THUMB_PATH,
+    PUSHED_THUMBNAIL,
+    entity_id_for,
+    set_guard_mode,
+    set_up_warm,
+    wait_until,
+)
+from eufy_home_security import EufySecurity, ImageSource, entity_unique_id
 from eufy_home_security.devices import (
     Capability,
     DeviceKind,
@@ -31,12 +39,14 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from custom_components.eufy_home_security import detections, runtime
 from custom_components.eufy_home_security.const import (
     BATTERY_KEY,
     CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
+    CONF_CAMERA_IMAGE,
     CONF_LIVE_SNAPSHOT,
     DEFAULT_PRESET_KEY,
     DETECTION_EVENT_KEY,
@@ -64,6 +74,7 @@ ENTRY_SENSOR_SN: Final = "T8900P0000000001"
 DOORBELL_SN: Final = "T8210P0000000001"
 # A video smart lock: kind LOCK, filed under the eufy app's cameras.
 VIDEO_LOCK_SN: Final = "T8530P0000000001"
+CHIME_SN: Final = "T8021" + SYNTHETIC.station_sn[5:]
 # A camera with the generic camera profile (eufyCam 2C).
 GENERIC_CAMERA_SN: Final = "T8113P0000000001"
 # A T8223 camera: a live open on its own, none behind a HomeBase 3 (WebRTC there).
@@ -236,6 +247,79 @@ def _camera_state(hass: HomeAssistant, serial: str) -> State:
     state = hass.states.get(entity_id)
     assert state is not None
     return state
+
+
+@pytest.mark.parametrize("fake_station", [CHIME_SN], indirect=True)
+@pytest.mark.parametrize("mode", ["hd", "thumbnail"])
+async def test_video_lock_refresh_reads_its_own_chime_thumbnail(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    mode: str,
+) -> None:
+    """The S330's last picture is yesterday's indexed JPEG, even without a video."""
+    _pair(fake_station, fake_cloud, VIDEO_LOCK_SN)
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_CAMERA_IMAGE: mode})
+    manager: SnapshotManager = entry.runtime_data.snapshots
+    recorded = (dt_util.now() - timedelta(days=1)).replace(
+        hour=12, minute=0, second=0, microsecond=0
+    )
+    day = int(recorded.strftime("%Y%m%d"))
+    wanted = "/media/Camera01/events/lock.jpg"
+    # The chime returns all devices' rows. Only one belongs to this lock and names
+    # a station thumbnail; none of these rows has a recording path.
+    fake_station.rows = [
+        {
+            "record_id": day * 100_000 + index,
+            "device_sn": serial,
+            "thumb_path": path,
+            "start_time": (recorded + timedelta(minutes=index)).strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        for index, (serial, path) in enumerate(
+            [
+                (VIDEO_LOCK_SN, wanted),
+                (VIDEO_LOCK_SN, "/other/file.jpg"),
+                (SYNTHETIC.camera_sn, "/media/Camera00/other.jpg"),
+            ]
+        )
+    ]
+    fake_station.images[wanted] = PUSHED_THUMBNAIL
+    button = entity_id_for(hass, "button", VIDEO_LOCK_SN, REFRESH_IMAGE_KEY)
+    await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+    await wait_until(lambda: not manager.busy)
+
+    assert fake_station.image_requests == [wanted]
+    assert manager.source_for(VIDEO_LOCK_SN) == "thumbnail"
+    assert manager.recorded_time_for(VIDEO_LOCK_SN) == recorded
+    assert (await async_get_image(hass, _camera_state(hass, VIDEO_LOCK_SN).entity_id)).content == (
+        PUSHED_THUMBNAIL
+    )
+    # No newer event: a refresh keeps the displayed image.
+    fake_station.rows.clear()
+    await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+    await wait_until(lambda: not manager.busy)
+    assert fake_station.image_requests == [wanted]
+    assert manager.image_for(VIDEO_LOCK_SN) == PUSHED_THUMBNAIL
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("fake_station", [CHIME_SN], indirect=True)
+async def test_video_lock_hd_only_keeps_the_trigger_frame(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """Opting into HD only still requests the chime's recording."""
+    _pair(fake_station, fake_cloud, VIDEO_LOCK_SN)
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_CAMERA_IMAGE: "hd_only"})
+    station = entry.runtime_data.coordinators[fake_station.serial].station
+    manager: SnapshotManager = entry.runtime_data.snapshots
+    assert manager.refresh_source_for(station, VIDEO_LOCK_SN) is ImageSource.TRIGGER_FRAME
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 @pytest.mark.parametrize("fake_station", [HOMEBASE_2_SN], indirect=True)

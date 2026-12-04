@@ -165,7 +165,8 @@ from eufy_home_security import (
     picture_codec,
     redact_serial,
 )
-from eufy_home_security.station import FULL_RESOLUTION_TIMEOUT
+from eufy_home_security.events import is_station_still_path
+from eufy_home_security.station import CAMERA_IMAGE_DAYS, FULL_RESOLUTION_TIMEOUT
 
 from . import detections, errors, still_cache
 from .const import (
@@ -230,6 +231,36 @@ FFMPEG_OUTPUT_ARGS: Final[tuple[str, ...]] = (
 _JPEG_MAGIC: Final = b"\xff\xd8"
 # The bare binary name, used when Home Assistant's ffmpeg integration is not set up.
 _DEFAULT_FFMPEG: Final = "ffmpeg"
+
+
+def _uses_chime_thumbnail(station: Station, device_sn: str) -> bool:
+    return station.serial.startswith("T8021") and device_sn.startswith("T8530")
+
+
+async def _async_chime_thumbnail(station: Station, device_sn: str) -> CameraImage:
+    """Read the S330's newest indexed picture from the T8021 chime's own history."""
+    today = dt_util.now().date()
+    for offset in range(CAMERA_IMAGE_DAYS):
+        day = (today - timedelta(days=offset)).strftime("%Y%m%d")
+        # Query the chime's index, then match the requesting camera in the returned rows.
+        for row in await station.async_list_history(day):
+            path = row.thumb_path
+            if row.device_sn != device_sn or not is_station_still_path(path):
+                continue
+            still = await station.async_fetch_still(path)
+            if not still.is_image:
+                if still.format is StillFormat.V8:
+                    raise VideoEncryptedPictureError("the chime thumbnail is encrypted")
+                raise UnsupportedError("the chime thumbnail is not a readable JPEG")
+            return CameraImage(
+                source=ImageSource.THUMBNAIL,
+                device_sn=device_sn,
+                data=still.data,
+                content_type="image/jpeg",
+                recorded_at=row.start_time,
+                record_id=row.record_id or None,
+            )
+    raise RecordNotFoundError("no indexed thumbnail for this camera in the chime's history")
 
 
 class StillSource(StrEnum):
@@ -547,7 +578,9 @@ class SnapshotManager:
         refreshed image, in hd and hd_only alike. A device the station cannot address
         falls back to the trigger frame, and the worker's fetch raises.
         """
-        if self._camera_image is CameraImageMode.THUMBNAIL:
+        if self._camera_image is CameraImageMode.THUMBNAIL or (
+            self._camera_image is CameraImageMode.HD and _uses_chime_thumbnail(station, device_sn)
+        ):
             return ImageSource.THUMBNAIL
         try:
             offered = station.image_sources(device_sn)
@@ -1638,15 +1671,18 @@ class SnapshotManager:
         )
         try:
             async with asyncio.timeout(cap):
-                image = await station.async_camera_image(
-                    device_sn,
-                    source,
-                    keyframe_number=(
-                        self._refresh_keyframe
-                        if source is ImageSource.TRIGGER_FRAME
-                        else DEFAULT_REFRESH_KEYFRAME
-                    ),
-                )
+                if source is ImageSource.THUMBNAIL and _uses_chime_thumbnail(station, device_sn):
+                    image = await _async_chime_thumbnail(station, device_sn)
+                else:
+                    image = await station.async_camera_image(
+                        device_sn,
+                        source,
+                        keyframe_number=(
+                            self._refresh_keyframe
+                            if source is ImageSource.TRIGGER_FRAME
+                            else DEFAULT_REFRESH_KEYFRAME
+                        ),
+                    )
         except RecordNotFoundError:
             _LOGGER.debug(
                 "Refresh of %s: no %s in the station's history, keeping the image, in %.1f s",

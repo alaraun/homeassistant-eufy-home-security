@@ -410,6 +410,11 @@ wake costs battery), and the choice works like this:
 | **Refresh event image** | HomeBase camera: the newest event the HomeBase recorded for that camera in the last 7 days (the HomeBase is not searched further back), per the Event image choice; with no event in that window the image stays. Standalone camera: its newest event thumbnail | HomeBase camera: no. Standalone camera: yes |
 | **Capture live image** | what the camera sees now; only a camera with live video ([devices.md](devices.md#other-models)) | yes |
 
+On a Video Smart Lock S330 (T8530) paired with the Wi-Fi Bridge & Doorbell Chime
+(T8021), **Refresh event image** shows the lock's newest event thumbnail stored on
+the chime in **Thumbnail only** and **Thumbnail, then HD** modes. The lock stays
+asleep. **HD only** keeps its usual behavior.
+
 The **Refresh event image keyframe** option selects which keyframe of the stored
 recording **Refresh event image** shows (unless Event image is Thumbnail only): 1, the
 default, is the first. Keyframe spacing depends on camera and recording, so a numbered
