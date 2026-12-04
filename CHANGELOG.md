@@ -5,6 +5,13 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.27](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.26...v0.4.27) (2026-12-04)
+
+
+### Features
+
+* **repairs:** every repair links its troubleshooting entry ([#261](https://github.com/alaraun/homeassistant-eufy-home-security/issues/261)) ([65580b2](https://github.com/alaraun/homeassistant-eufy-home-security/commit/65580b2fec20829247ad6238be6dd85d33fb7448))
+
 ## [0.4.26](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.25...v0.4.26) (2026-12-04)
 
 
