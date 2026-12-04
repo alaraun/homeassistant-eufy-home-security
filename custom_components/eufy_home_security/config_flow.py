@@ -46,6 +46,7 @@ from eufy_home_security import (
     SessionReplacedError,
     async_forget_account,
 )
+from eufy_home_security.station import MANAGED_ALARM_MAX_DURATION_S
 
 from . import errors, history, runtime
 from .const import (
@@ -64,6 +65,8 @@ from .const import (
     CONF_MODE_HOLDS_DETECTIONS_REPAIR,
     CONF_RECORD_LENGTH,
     CONF_REFRESH_KEYFRAME,
+    CONF_REPEAT_ALARM_TEST,
+    CONF_REPEAT_ALARM_TEST_DURATION,
     CONF_SCAN_REGIONS,
     CONF_SESSION_PROBE,
     CONF_STATION_SESSIONS,
@@ -76,6 +79,7 @@ from .const import (
     DEFAULT_FAST_ACTIVITY_POLL_SECONDS,
     DEFAULT_RECORD_LENGTH_SECONDS,
     DEFAULT_REFRESH_KEYFRAME,
+    DEFAULT_REPEAT_ALARM_TEST_SECONDS,
     DOMAIN,
     ERROR_CANNOT_CONNECT,
     ERROR_INVALID_EMAIL,
@@ -91,6 +95,7 @@ from .const import (
     MIN_DETECTION_HOLD_SECONDS,
     MIN_FAST_ACTIVITY_POLL_SECONDS,
     MIN_RECORD_LENGTH_SECONDS,
+    OPTIONS_SECTION_ACCESSORY_SIRENS,
     OPTIONS_SECTION_CAMERA_ACTIVITY,
     OPTIONS_SECTION_CAMERA_IMAGES,
     OPTIONS_SECTION_DETECTIONS,
@@ -152,7 +157,10 @@ def _whole(unit: UnitOfTime, low: int, high: int) -> NumberSelector:
     )
 
 
-# The entry's nineteen options, flat, in form order. Read once at setup, so a change
+# The longest repeated alarm test, in whole seconds (the library's bound).
+MAX_REPEAT_ALARM_TEST_SECONDS = int(MANAGED_ALARM_MAX_DURATION_S)
+
+# The entry's twenty-one options, flat, in form order. Read once at setup, so a change
 # applies on the reload, except the recording length and the sessions per HomeBase.
 # Ranges and defaults of the sessions are the library's; an empty country means Home
 # Assistant's; each extra country is one more sign-in (a change of either country
@@ -166,6 +174,10 @@ OPTIONS_SCHEMA = vol.Schema(
             UnitOfTime.MINUTES, MIN_ALARM_TIMEOUT_MINUTES, MAX_ALARM_TIMEOUT_MINUTES
         ),
         vol.Required(CONF_MODE_HOLDS_DETECTIONS_REPAIR, default=True): BooleanSelector(),
+        vol.Required(CONF_REPEAT_ALARM_TEST, default=False): BooleanSelector(),
+        vol.Required(
+            CONF_REPEAT_ALARM_TEST_DURATION, default=DEFAULT_REPEAT_ALARM_TEST_SECONDS
+        ): _whole(UnitOfTime.SECONDS, 1, MAX_REPEAT_ALARM_TEST_SECONDS),
         vol.Required(CONF_FAST_ACTIVITY_POLL, default=False): BooleanSelector(),
         vol.Required(
             CONF_FAST_ACTIVITY_POLL_INTERVAL, default=DEFAULT_FAST_ACTIVITY_POLL_SECONDS
@@ -221,6 +233,10 @@ OPTIONS_SECTIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
             CONF_DETECTION_HOLD,
             CONF_ALARM_TIMEOUT,
             CONF_MODE_HOLDS_DETECTIONS_REPAIR,
+        ),
+        OPTIONS_SECTION_ACCESSORY_SIRENS: (
+            CONF_REPEAT_ALARM_TEST,
+            CONF_REPEAT_ALARM_TEST_DURATION,
         ),
         OPTIONS_SECTION_CAMERA_ACTIVITY: (
             CONF_FAST_ACTIVITY_POLL,
@@ -807,7 +823,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
-    """The entry's nineteen options, in eight collapsible sections, stored flat.
+    """The entry's twenty-one options, in nine collapsible sections, stored flat.
 
     Three things worth knowing about this class:
 
@@ -826,10 +842,10 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
     """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Show the options in their sections, and save exactly the nineteen they offer
-        flat: nine bools, seven ints, a choice, a country and a country list.
+        """Show the options in their sections, and save exactly the twenty-one they offer
+        flat: ten bools, eight ints, a choice, a country and a country list.
 
-        The saved mapping is rebuilt from those nineteen keys rather than passing
+        The saved mapping is rebuilt from those twenty-one keys rather than passing
         ``user_input`` through, so a submission carrying more than the schema asked
         for cannot persist anything else into the entry's options. The selectors
         have already refused a duration outside its range.
@@ -848,6 +864,8 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
                 CONF_DETECTION_HOLD: int(flat[CONF_DETECTION_HOLD] + 0.5),
                 CONF_ALARM_TIMEOUT: int(flat[CONF_ALARM_TIMEOUT] + 0.5),
                 CONF_MODE_HOLDS_DETECTIONS_REPAIR: bool(flat[CONF_MODE_HOLDS_DETECTIONS_REPAIR]),
+                CONF_REPEAT_ALARM_TEST: bool(flat[CONF_REPEAT_ALARM_TEST]),
+                CONF_REPEAT_ALARM_TEST_DURATION: int(flat[CONF_REPEAT_ALARM_TEST_DURATION] + 0.5),
                 CONF_FAST_ACTIVITY_POLL: bool(flat[CONF_FAST_ACTIVITY_POLL]),
                 CONF_FAST_ACTIVITY_POLL_INTERVAL: int(flat[CONF_FAST_ACTIVITY_POLL_INTERVAL] + 0.5),
                 CONF_CAMERA_IMAGE: CameraImageMode(flat[CONF_CAMERA_IMAGE]).value,
@@ -884,6 +902,7 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
                 **_camera_image_placeholders(),
                 **_session_placeholders(),
                 "history_path": str(history.history_dir(self.hass)),
+                "max_repeat_seconds": str(MAX_REPEAT_ALARM_TEST_SECONDS),
             },
         )
 

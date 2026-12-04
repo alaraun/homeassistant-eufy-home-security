@@ -15,6 +15,13 @@ DOMAIN: Final = "eufy_home_security"
 # arrive by push. 45 s is the middle of a 30-60 s band.
 POLL_INTERVAL_SECONDS: Final = 45
 
+# Off by default: an accessory's alarm test siren repeats the short alarm test for a
+# duration (the library's managed alarm) instead of running it once. Seconds, up to the
+# library's MANAGED_ALARM_MAX_DURATION_S. A change reloads the entry.
+CONF_REPEAT_ALARM_TEST: Final = "repeat_alarm_test"
+CONF_REPEAT_ALARM_TEST_DURATION: Final = "repeat_alarm_test_duration"
+DEFAULT_REPEAT_ALARM_TEST_SECONDS: Final = 60
+
 # Optional faster full-station reads for activity counter observations.
 # This is not a counter-only query. Off by default.
 CONF_FAST_ACTIVITY_POLL: Final = "fast_activity_poll"
@@ -144,6 +151,7 @@ OPTIONS_STEP_INIT: Final = "init"
 # The options form's collapsible sections, in form order; each holds the options
 # OPTIONS_SECTIONS in config_flow.py names. The options are stored flat.
 OPTIONS_SECTION_DETECTIONS: Final = "detections"
+OPTIONS_SECTION_ACCESSORY_SIRENS: Final = "accessory_sirens"
 OPTIONS_SECTION_CAMERA_ACTIVITY: Final = "camera_activity"
 OPTIONS_SECTION_CAMERA_IMAGES: Final = "camera_images"
 OPTIONS_SECTION_LIVE_VIEW: Final = "live_view"
@@ -376,6 +384,10 @@ EXC_SIREN_ACCOUNT_REJECTED: Final = "siren_account_rejected"
 EXC_SIREN_UNSUPPORTED: Final = "siren_unsupported"
 # A HomeBase siren duration above the longest the library sends; nothing was sent.
 EXC_SIREN_DURATION_INVALID: Final = "siren_duration_invalid"
+# A repeated alarm test refused: another one runs on the same station; nothing was sent.
+EXC_SIREN_REPEAT_ACTIVE: Final = "siren_repeat_active"
+# A repeated alarm test duration outside the library's range; nothing was sent.
+EXC_SIREN_REPEAT_DURATION_INVALID: Final = "siren_repeat_duration_invalid"
 # Seconds a lock or unlock may take in all, connect and send included: the library's cap on
 # the whole call (``timeout=``), within which its own waits keep the eufy app's values (over
 # MQTT 15 s for the broker to take the command, 20 s for the lock's answer, 30 s for its
@@ -697,6 +709,9 @@ ALARM_TEST_KEY: Final = "alarm_test"
 # On an accessory's siren: whether its on state comes from an alarm test, not from an
 # alarm the station runs; False while off.
 ATTR_ALARM_TEST: Final = "alarm_test"
+# On an accessory's siren with repeated alarm tests: when the running repeat ends (UTC),
+# None when none runs.
+ATTR_MANAGED_ALARM_ENDS_AT: Final = "managed_alarm_ends_at"
 # A doorbell's quick responses (``quick_responses.py``): the select, the action and its fields.
 QUICK_RESPONSE_KEY: Final = "quick_response"
 SERVICE_PLAY_QUICK_RESPONSE: Final = "play_quick_response"

@@ -88,6 +88,9 @@ shows or what the user must be told:
   device.
 - ``DeviceAlarmChanged`` goes to that device's siren on its device alarm signal, inside
   the consuming window, as ``AlarmChanged``.
+- ``ManagedAlarmChanged`` (a repeated alarm test) goes to that device's siren on its
+  managed alarm signal, as ``DeviceAlarmChanged``. One that ended on an error is logged
+  at WARNING with the error, inside or outside the consuming window.
 - ``LockStateChanged`` goes to that lock's entity on its lock signal, also outside the
   consuming window: an entity added during setup listens before the window opens, and a
   reading that lands then (the library's start fetch) repeats no change later.
@@ -153,6 +156,8 @@ from eufy_home_security import (
     GuardModeOrigin,
     KeyRejectedError,
     LockStateChanged,
+    ManagedAlarmChanged,
+    ManagedAlarmEnd,
     MqttConnectionChanged,
     PresetsChanged,
     PushChanged,
@@ -434,6 +439,19 @@ class EventRouter:
                 async_dispatcher_send(
                     self._hass,
                     detections.device_alarm_signal(self._entry.entry_id, event.device_sn),
+                    event,
+                )
+        elif isinstance(event, ManagedAlarmChanged):
+            if event.reason is ManagedAlarmEnd.FAILED:
+                _LOGGER.warning(
+                    "The repeated alarm test of %s ended on an error: %s",
+                    redact_serial(event.device_sn),
+                    event.error,
+                )
+            if self._consuming and event.station_sn in self._coordinators:
+                async_dispatcher_send(
+                    self._hass,
+                    detections.managed_alarm_signal(self._entry.entry_id, event.device_sn),
                     event,
                 )
         elif isinstance(event, LockStateChanged):

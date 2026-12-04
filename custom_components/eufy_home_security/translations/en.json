@@ -87,6 +87,18 @@
               "mode_holds_detections_repair": "On by default. A repair names the cameras whose Notification action is off in the armed security mode in force, so the station sends none of their detections. Off removes these repairs and raises none; the cameras, the modes and their notifications are unchanged, and each camera's Detections in current mode sensor still shows it."
             }
           },
+          "accessory_sirens": {
+            "name": "Accessory sirens",
+            "description": "In the eufy app, accessory sirens and sensors (such as the T8970 siren) have only a short alarm test, no lasting alarm. Home Assistant shows that test as their Alarm test siren.",
+            "data": {
+              "repeat_alarm_test": "Repeat accessory alarm tests",
+              "repeat_alarm_test_duration": "Repeated alarm test length (seconds)"
+            },
+            "data_description": {
+              "repeat_alarm_test": "Off by default. When on, turning on an Alarm test siren repeats the short test every 3 seconds, for the length below or for the duration the action gives. The sound still stops and starts: each test sounds for a few seconds. One user reports it works on a T8970; not verified.",
+              "repeat_alarm_test_duration": "1–{max_repeat_seconds} s, 60 by default. How long the test repeats when the siren is turned on without a duration."
+            }
+          },
           "camera_activity": {
             "name": "Camera activity polling",
             "description": "Motion Activity and Recording Activity events use locally reported activity counters rather than detection notifications. These counters are normally checked every 45 seconds. Faster polling makes automations more responsive but increases network traffic, station workload and CPU usage.",
@@ -557,6 +569,12 @@
     "siren_duration_invalid": {
       "message": "The HomeBase siren sounds for at most {max} seconds. Choose a duration of {max} seconds or less."
     },
+    "siren_repeat_duration_invalid": {
+      "message": "{target} repeats its alarm test for 1 to {max} seconds. Choose a duration in that range."
+    },
+    "siren_repeat_active": {
+      "message": "{target} did not start: another accessory's repeated alarm test is running on this station. Turn that one off or wait for it to end, then try again."
+    },
     "lock_not_writable": {
       "message": "Home Assistant cannot lock or unlock this lock: {reason}. Nothing was sent; use the eufy app."
     },
@@ -750,6 +768,9 @@
         "state_attributes": {
           "alarm_test": {
             "name": "Alarm test running"
+          },
+          "managed_alarm_ends_at": {
+            "name": "Repeated alarm test ends"
           }
         }
       }
