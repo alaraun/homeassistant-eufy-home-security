@@ -56,6 +56,7 @@ from . import (
     station_recordings,
     still_cache,
     streaming,
+    talkback,
 )
 from .const import (
     ACCOUNT_DEVICE_NAME,
@@ -276,6 +277,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await card.async_setup_card(hass)
     station_recordings.async_setup(hass)
     preset_upload.async_setup(hass)
+    talkback.async_setup(hass)
     settings_layout.async_setup(hass)
     homebase.async_setup(hass)
     quick_responses.async_setup(hass)

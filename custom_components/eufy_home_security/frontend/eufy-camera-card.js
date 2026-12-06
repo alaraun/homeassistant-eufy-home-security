@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.03-1';
+const CARD_VERSION = '2026.12.06-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -1469,6 +1469,7 @@ class EufyCameraCard extends HTMLElement {
     const L = this._live;
     this._tickT = setInterval(() => this._tick(), 1000);
     this.render();
+    void this._prepareTalkback(L);
     Promise.all([this._streamReady(), this._streamTypes()]).then(([, types]) => {
       if (this._live !== L) return;
       this._attachPlayer(L, this._playerFor(types));
@@ -1656,6 +1657,35 @@ class EufyCameraCard extends HTMLElement {
     if (v && v.muted !== L.muted) v.muted = L.muted;
   }
 
+  async _prepareTalkback(L) {
+    const h = this._hass, entity = this._config.entity;
+    try {
+      const support = await h.callWS({ type: `${DOMAIN}/talkback/status`, entity_id: entity });
+      if (this._live !== L || !support.available) return;
+      const url = new URL('./eufy-talkback.js', import.meta.url);
+      url.search = new URL(import.meta.url).search;
+      const { Talkback } = await import(url.href);
+      if (this._live !== L) return;
+      L.talkback = new Talkback(entity, h.connection, (message) => {
+        if (this._live !== L) return;
+        if (L.talkback.state === 'talking' && L.talkbackMute === undefined) {
+          L.talkbackMute = L.muted;
+          L.muted = false;
+          this._applyMute();
+        } else if (L.talkback.state === 'idle' && L.talkbackMute !== undefined) {
+          L.muted = L.talkbackMute;
+          delete L.talkbackMute;
+          this._applyMute();
+        }
+        if (message) this._toast(message);
+        this.render();
+      });
+      this.render();
+    } catch {
+      // Talkback is optional. The player remains usable if it is unavailable.
+    }
+  }
+
   // reason: toast text ('' for none)
   _stop(reason) {
     if (!this._live && !this._stream) return;
@@ -1663,7 +1693,9 @@ class EufyCameraCard extends HTMLElement {
     clearInterval(this._tickT);
     this._tickT = null;
     if (this._stream) { this._stream.remove(); this._stream = null; }
+    const L = this._live;
     this._live = null;
+    L?.talkback?.stop();
     this._moves = this._moves.slice(0, 1);
     this._atPreset = null;
     this._preOpen = false;
@@ -1694,6 +1726,7 @@ class EufyCameraCard extends HTMLElement {
   // again when the tab is shown again. Around the browser's full screen the hide counts only from FS_HIDE_MS on, checked
   // by a timer and again when the page is shown (an app in the background may hold the page's timers).
   _visibility() {
+    if (document.hidden) this._live?.talkback?.stop();
     this._playVis();
     clearTimeout(this._visT);
     this._visT = null;
@@ -2139,6 +2172,7 @@ class EufyCameraCard extends HTMLElement {
         return;
       }
       if (v === 'stop') this._userStop();
+      else if (v === 'talk') this._live?.talkback?.toggle();
       else if (v === 'mute') { if (this._live) { this._live.muted = !this._live.muted; this._applyMute(); this.render(); } }
       else if (v === 'full') { if (this._menuOpen) this._setMenu(false); this._fullscreen(); this._focus('live-full'); return; }
       else if (v === 'presets') { this._preOpen = !this._preOpen; this.render(); this._focus(this._preOpen ? `lp-${this._firstPreset()}` : 'live-presets'); return; }
@@ -3163,11 +3197,14 @@ class EufyCameraCard extends HTMLElement {
       const lbl = !a.service ? `${nm}: ${a.verb}` : (armed ? `Press again to ${a.verb.toLowerCase()} ${nm}` : `${a.verb} ${nm}`);
       return `<button type="button" class="lb lact${armed ? ' arm' : ''}" data-lact="${escapeHtml(id)}" data-focus="lact-${escapeHtml(id)}" aria-label="${escapeHtml(lbl)}"${bs.state === 'unavailable' || !a.service ? ' disabled' : ''}><ha-icon icon="${escapeHtml((!a.service && a.icon) || (reg && reg.icon) || bs.attributes.icon || a.icon)}"></ha-icon></button>`;
     }).join('');
-    const bar = L && ctls ? `<div class="lbar" role="group" aria-label="Live view">
+    const talkState = L?.talkback?.state;
+    const talkLabel = talkState === 'talking' ? 'Stop talking' : (talkState === 'connecting' ? 'Cancel talkback' : 'Talk');
+    const bar = L && ctls ? `<div class="lbar${talkState === 'talking' ? ' talking' : ''}" role="group" aria-label="Live view">
             <button type="button" class="lb" data-live="stop" data-focus="live-stop" aria-label="Stop live view"><ha-icon icon="mdi:stop"></ha-icon></button>
             <button type="button" class="lb${L.continuous ? ' on' : ''}" data-live="pin" data-focus="live-pin" aria-pressed="${L.continuous}" aria-label="Continuous live view"><ha-icon icon="mdi:all-inclusive"></ha-icon></button>
             <button type="button" class="lb rec${recording ? ' on' : ''}" data-live="rec" data-focus="live-rec" aria-label="${recording ? 'Stop recording' : 'Record a clip'}"${recStop ? ' disabled' : ''}><ha-icon icon="${recording ? 'mdi:stop' : 'mdi:record-rec'}"></ha-icon></button>
             ${L.video ? `<button type="button" class="lb" data-live="mute" data-focus="live-mute" aria-pressed="${!L.muted}" aria-label="${L.muted ? 'Unmute' : 'Mute'}"><ha-icon icon="${L.muted ? 'mdi:volume-off' : 'mdi:volume-high'}"></ha-icon></button>` : ''}
+            ${L.video && talkState ? `<button type="button" class="lb${talkState !== 'idle' ? ' on' : ''}" data-live="talk" data-focus="live-talk" aria-label="${talkLabel}" title="${talkLabel}" aria-pressed="${talkState === 'talking'}"><ha-icon icon="mdi:microphone"></ha-icon></button>` : ''}
             ${canPre ? `<button type="button" class="lb${this._preOpen ? ' on' : ''}" data-live="presets" data-focus="live-presets" aria-expanded="${!!this._preOpen}" aria-label="Presets"><ha-icon icon="mdi:crosshairs-gps"></ha-icon></button>` : ''}
             ${lacts ? `<i class="lsep" aria-hidden="true"></i>${lacts}` : ''}
           </div>` : '';
@@ -4042,7 +4079,7 @@ const CSS_TEXT = `
      the battery chip and the scrim fade and the LIVE chip shrinks to its red dot; the REC chip and messages stay.
      Keyboard focus inside or a mouse resting on a shown control keeps them. */
   .lbar, .ptzw, .lpre, .crow > .chip, .wfx, .ovl::before { transition: opacity 0.25s; }
-  .quiet:not(:has(:focus-visible, .lbar:hover, .ptzw:hover, .lpre:hover, button.chip:hover, .wfx:hover)) :is(.lbar, .ptzw, .lpre, .crow > .chip:not(.rec)),
+  .quiet:not(:has(:focus-visible, .lbar:hover, .ptzw:hover, .lpre:hover, button.chip:hover, .wfx:hover)) :is(.lbar:not(.talking), .ptzw, .lpre, .crow > .chip:not(.rec)),
   .quiet:not(:has(:focus-visible, .lbar:hover, .ptzw:hover, .lpre:hover, button.chip:hover, .wfx:hover)) .ovl::before,
   .quiet:not(.winfull, :fullscreen):not(:has(:focus-visible, .lbar:hover, .ptzw:hover, .lpre:hover, button.chip:hover, .wfx:hover)) .wfx { opacity: 0; pointer-events: none; }
   .quiet:not(:has(:focus-visible, .lbar:hover, .ptzw:hover, .lpre:hover, button.chip:hover, .wfx:hover)) .chip.live { padding: 0 9px; background: none; backdrop-filter: none; }
