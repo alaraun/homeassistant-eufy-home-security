@@ -6,13 +6,14 @@ problem, low battery, end of life, muted and testing), on while any member of th
 meaning is set.
 
 **Detection sensors.** Each camera (and doorbell) has Motion, Person, Pet and
-Vehicle sensors; a motion sensor has Motion only. A detection turns on only the
-sensor of its own class. The station announces a detection but never its end, so a
-sensor turns itself off on a timer, a configurable hold after the detection's own
-time rather than its arrival. A detection that arrives after its hold ran out
-leaves the sensor off; the detection event entity still fires for it. The hold is
-read once at platform setup, and the options flow's reload rebuilds the sensors
-with a new one.
+Vehicle sensors, plus Sound and Crying where its model declares those detections
+(``EventRouter.sound_detection_keys``, decided at setup); a motion sensor has Motion
+only. A detection turns on only the sensor of its own class. The station announces a detection but
+never its end, so a sensor turns itself off on a timer, a configurable hold after
+the detection's own time rather than its arrival. A detection that arrives after its
+hold ran out leaves the sensor off; the detection event entity still fires for it.
+The hold is read once at platform setup, and the options flow's reload rebuilds the
+sensors with a new one.
 
 **Storage sensors.** From the station's storage record (``storage.py``): a problem
 sensor per medium (disk and eMMC) that is on while the library reports that medium not
@@ -30,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, override
 
 from homeassistant.components.binary_sensor import (
@@ -54,6 +56,7 @@ from .const import (
     BATTERY_LOW_KEY,
     CHARGING_KEY,
     CONF_DETECTION_HOLD,
+    CRYING_DETECTED_KEY,
     DEFAULT_DETECTION_HOLD_SECONDS,
     DISK_FORMATTING_KEY,
     DISK_PROBLEM_KEY,
@@ -61,6 +64,7 @@ from .const import (
     EMMC_USABLE_KEY,
     MOTION_DETECTED_KEY,
     SOLAR_CHARGING_KEY,
+    SOUND_DETECTED_KEY,
     STORAGE_PROBLEM_KEY,
 )
 from .coordinator import StationCoordinator
@@ -280,7 +284,12 @@ async def async_setup_entry(
     for coordinator in entry.runtime_data.coordinators.values():
         for device_sn, kind in detections.paired_device_kinds(coordinator.station).items():
             if detections.has_detection_entities(kind):
-                keys: tuple[str, ...] = tuple(detections.DETECTION_CLASSES)
+                keys: tuple[str, ...] = (
+                    *detections.DETECTION_CLASSES,
+                    *entry.runtime_data.router.sound_detection_keys(
+                        coordinator.station, device_sn, kind
+                    ),
+                )
             elif detections.has_motion_sensor_entities(device_sn):
                 keys = (MOTION_DETECTED_KEY,)
             else:
@@ -328,6 +337,16 @@ class EufyMeaningBinarySensor(EufySettingBinarySensor):
         return self._spec.setting.meaning_on(self.setting_value, meaning)
 
 
+# The detection sensors with a device class; every other has none (see the class).
+_DETECTION_DEVICE_CLASSES: Final = MappingProxyType(
+    {
+        MOTION_DETECTED_KEY: BinarySensorDeviceClass.MOTION,
+        SOUND_DETECTED_KEY: BinarySensorDeviceClass.SOUND,
+        CRYING_DETECTED_KEY: BinarySensorDeviceClass.SOUND,
+    }
+)
+
+
 class EufyDetectionBinarySensor(EufyPushAvailability, EufyDeviceEntity, BinarySensorEntity):
     """Whether a camera or motion sensor detected one class within the hold.
 
@@ -347,12 +366,11 @@ class EufyDetectionBinarySensor(EufyPushAvailability, EufyDeviceEntity, BinarySe
         # Only the motion sensor is motion. A person, pet or vehicle sensor has no
         # device class, as UniFi Protect's smart detections: its translation key names
         # it and its Detected/Clear states, icons.json its icon, and area summaries
-        # and voice assistants do not count a vehicle as motion.
-        self._attr_device_class = (
-            BinarySensorDeviceClass.MOTION if key == MOTION_DETECTED_KEY else None
-        )
+        # and voice assistants do not count a vehicle as motion. A sound or crying
+        # sensor is a sound.
+        self._attr_device_class = _DETECTION_DEVICE_CLASSES.get(key)
         self._serial = device_sn
-        self._classes = detections.DETECTION_CLASSES[key]
+        self._classes = detections.detection_classes(key)
         self._hold = hold
         self._off_at: datetime | None = None
         self._cancel_off: CALLBACK_TYPE | None = None
