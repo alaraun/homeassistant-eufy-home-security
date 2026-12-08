@@ -108,7 +108,7 @@ model list (declared from eufy's own model data):
 
 | Kind | Entities |
 |---|---|
-| Camera, doorbell, video smart lock (T8530, T8531, T8532, T853A, T85M0, T85M1, T85M2, T85V0: the eufy app shows them as cameras) | camera with stills, detection sensors and event, a **Refresh event image** button, and a **Capture live image** button where the library takes a live image (live video, over a WebRTC live call too); a doorbell and a video smart lock also a ring event (a video smart lock's press is declared from the eufy app, not tested). Live video where the library sends the live open the eufy app uses for that model on its station; pan/tilt, presets and zoom as [below](#pan-tilt-presets-and-zoom) (declared from the eufy app, not tested); quick responses as [below](#doorbell-quick-responses); a **Siren** where the eufy app offers the model an alarm ([usage.md](usage.md#sirens)); a light for its lamp where the library can switch it ([usage.md](usage.md#device-settings)); a video smart lock with a lock state (T8530, T8531, T8532, T85M0, T85M1, T85V0) also a **Lock** with that state, and lock and unlock as for a smart lock ([usage.md](usage.md#locks)); a garage-door camera (T8452, T8453) a **Garage door** cover per door ([usage.md](usage.md#garage-doors)) |
+| Camera, doorbell, video smart lock (T8530, T8531, T8532, T853A, T85M0, T85M1, T85M2, T85V0: the eufy app shows them as cameras) | camera with stills, detection sensors and event, a **Refresh event image** button, and a **Capture live image** button where the library takes a live image (live video, over a WebRTC live call too); a doorbell and a video smart lock also a ring event (a video smart lock's press is declared from the eufy app, not tested). Live video where the library sends the live open the eufy app uses for that model on its station; pan/tilt, presets and zoom as [below](#pan-tilt-presets-and-zoom) (declared from the eufy app, not tested); quick responses as [below](#doorbell-quick-responses); MiniBase Chimes as [below](#doorbell-chimes); a **Siren** where the eufy app offers the model an alarm ([usage.md](usage.md#sirens)); a light for its lamp where the library can switch it ([usage.md](usage.md#device-settings)); a video smart lock with a lock state (T8530, T8531, T8532, T85M0, T85M1, T85V0) also a **Lock** with that state, and lock and unlock as for a smart lock ([usage.md](usage.md#locks)); a garage-door camera (T8452, T8453) a **Garage door** cover per door ([usage.md](usage.md#garage-doors)) |
 | Smart lock | a **Lock** showing its state, where the library reads it (the eufy smart locks of the library's support matrix; a Wi-Fi lock no HomeBase of the account serves on a device of its own), with lock and unlock where the library sends the lock's command (over its station or eufy's MQTT broker); a lock it cannot send to refuses both and says why (declared from the eufy app, not tested on hardware; [usage.md](usage.md#locks)) |
 | HomeBase, keypad, sensor, other | none of a camera; a HomeBase gets its **Siren** where the library sounds its model; a siren or sensor whose alarm is the eufy app's short alarm test (T8970, T8920, T90R0, T90G0, T90S0) gets an **Alarm test** siren, optionally repeated for a set time ([option](usage.md#sirens), reported on a T8970, not tested); the siren T8970 also a **Battery voltage** diagnostic sensor ([usage.md](usage.md#power-and-storage-state); its conversion measured by one user on two T8970 sirens, not confirmed by eufy); the sensor T870G gets a **Siren** with sound, light, and both, as a camera does (declared from the eufy app, not tested on hardware) ([usage.md](usage.md#sirens)) |
 
@@ -219,6 +219,20 @@ Whether a doorbell gets the select is decided when the integration starts or rel
 a station firmware update counts for it from the next reload, which follows by itself
 within the hour of eufy's device list naming the new firmware; the action checks at each
 call.
+
+### Doorbell chimes
+
+These doorbells and video smart locks keep a list of MiniBase Chimes, and get a
+[ringtone, volume and switch](usage.md#doorbell-chimes) per chime the account owns:
+T8213, T8214, T8214C, T8215, T8217, T8223, T8224, T8531, T8532, T85M0, T85M1, T85V0.
+Declared from the eufy app, not tested on hardware.
+
+| Chime | Entities |
+|---|---|
+| MiniBase Chime (T8023), Repeater (T8024) | ringtone select, volume slider 1-26, switch |
+| Wi-Fi Doorbell Chime 2 (T8026), eufy Doorbell Chime mini (T8028) | read-only: ringtone and volume (1-100) sensors, a binary sensor for the switch, disabled by default; the eufy app writes them through their repeater, which the integration does not do |
+
+A T8215 does not list a T8028. A T8217 takes at most 7 chimes switched on.
 
 Every device also gets:
 

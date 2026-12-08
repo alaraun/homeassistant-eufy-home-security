@@ -3,6 +3,9 @@
 Every value comes from the typed state the eufy library builds from a parameter
 dump, never from a parameter this integration read itself: the library owns what a
 number means, and this module owns only which Home Assistant entity shows it.
+
+A MiniBase Chime the library does not write (``chimes.py``) shows its ringtone (an enum
+of the ``tone_<n>`` options) and its volume here.
 """
 
 from __future__ import annotations
@@ -45,12 +48,14 @@ from eufy_home_security import (
 )
 from eufy_home_security.devices import SettingKind, Support
 
-from . import detections
+from . import chimes, detections
 from .const import (
     ATTR_VALUE,
     BATTERY_KEY,
     BATTERY_TEMPERATURE_KEY,
     BATTERY_VOLTAGE_KEY,
+    CHIME_TONE_KEY,
+    CHIME_VOLUME_KEY,
     DETECTED_EVENTS_KEY,
     DETECTION_DELIVERY_KEY,
     DISK_FREE_KEY,
@@ -459,7 +464,8 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add each device's diagnostics, and every readable setting it has no control for."""
+    """Add each device's diagnostics, every readable setting it has no control for, and
+    the ringtone and volume of every chime the library does not write."""
     entities: list[SensorEntity] = []
     for coordinator in entry.runtime_data.coordinators.values():
         entities.extend(
@@ -499,6 +505,10 @@ async def async_setup_entry(
             for spec in setting_specs(coordinator.station)
             if spec.platform is Platform.SENSOR
         )
+        for spec in chimes.chime_specs(coordinator.station):
+            if not spec.writable:
+                entities.append(EufyChimeToneSensor(coordinator, spec))
+                entities.append(EufyChimeVolumeSensor(coordinator, spec))
     async_add_entities(entities)
     for coordinator in entry.runtime_data.coordinators.values():
         # A readable setting of the same key already owns that unique id.
@@ -723,6 +733,37 @@ class EufySettingSensor(EufySettingEntity, SensorEntity):
         if decoded is not None:
             attributes = {**(attributes or {}), ATTR_VALUE: redact_location(decoded)}
         return attributes
+
+
+class EufyChimeToneSensor(chimes.EufyChimeEntity, SensorEntity):
+    """The ringtone of a doorbell's chime the library does not write."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(self, coordinator: StationCoordinator, spec: chimes.ChimeSpec) -> None:
+        super().__init__(coordinator, spec, CHIME_TONE_KEY)
+        self._attr_options = list(chimes.TONE_OPTIONS)
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """The stored ringtone; None before the doorbell reports its list."""
+        chime = self.shown
+        return None if chime is None or chime.tone is None else chimes.tone_option(chime.tone)
+
+
+class EufyChimeVolumeSensor(chimes.EufyChimeEntity, SensorEntity):
+    """The volume of a doorbell's chime the library does not write."""
+
+    def __init__(self, coordinator: StationCoordinator, spec: chimes.ChimeSpec) -> None:
+        super().__init__(coordinator, spec, CHIME_VOLUME_KEY)
+
+    @property
+    @override
+    def native_value(self) -> int | None:
+        """The stored volume; None before the doorbell reports its list."""
+        chime = self.shown
+        return None if chime is None else chime.volume
 
 
 class EufyStorageSensor(EufyStorageEntity, SensorEntity):

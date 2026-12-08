@@ -754,6 +754,44 @@ on a doorbell.
   -2147483648 to 2147483647. Nothing is sent.
 - A response without a name shows as its id; a name used twice gets its id appended.
 
+## Doorbell chimes
+
+A doorbell that keeps a list of MiniBase Chimes (which models:
+[devices.md](devices.md#doorbell-chimes)) gets entities for each chime the eufy account
+owns, as the eufy app's MiniBase Chime screen lists them. They sit on the doorbell's
+device and carry the chime's name from the eufy app, or its product name (such as
+MiniBase Chime) when that name is blank. Declared from the eufy app, not tested on
+hardware.
+
+| Entity | Effect |
+|---|---|
+| **<chime> ringtone** select | The ringtone the chime plays when this doorbell rings: Default, Silent, Beacon, Chord, Christmas, Circuit, Clock, Ding, Hillside or Presto |
+| **<chime> volume** number | The chime's volume for this doorbell, a slider from 1 to 26 |
+| **<chime>** switch | Whether the chime rings for this doorbell |
+
+- The values are unknown until the doorbell reports its chime list, and follow each
+  station update after that. A chime the doorbell holds no entry for shows the eufy
+  app's starting values: off, Default, half the volume range.
+- A change reads the doorbell's list first, changes that one chime as the eufy app does
+  and writes the whole list back; a chime that is on plays the new ringtone or volume.
+  A refused or unanswered change raises a
+  [setting error](troubleshooting.md#setting-errors) and the entity keeps its value.
+- A doorbell takes a limited number of chimes switched on (a T8217: 7). Switching on
+  one more is refused with the limit, and nothing is written: switch another chime off
+  first.
+- A Wi-Fi Doorbell Chime 2 (T8026) or eufy Doorbell Chime mini (T8028) is written
+  through its repeater first, which the integration does not do. Its ringtone and
+  volume are sensors and its switch a binary sensor (volume range 1 to 100), diagnostic
+  and disabled by default, showing what the doorbell stores.
+- Which chimes a doorbell lists follows the account's device list: a chime added,
+  removed or renamed in the eufy app shows after **Refresh device list**, which reloads
+  the integration and removes the entities of a chime that is gone.
+- The doorbell's own chime list setting has no entity: it names each chime by serial
+  and network address. No state or attribute shows a chime's serial.
+- On the [camera card](card.md) the ringtone, volume and switch of each chime the
+  integration writes are in the doorbell's **Doorbell & chime** tab, each chime with its
+  own rows. The read-only sensors of a T8026 or T8028 are not shown there.
+
 ## Standalone battery cameras and doorbells
 
 - A camera or doorbell without a HomeBase is its own device with an alarm panel,
@@ -1139,6 +1177,8 @@ the camera and its settings. The limits above apply.
   the new setting with its entity id, history and automations. This covers the package
   check switch of the T8213, T8214 and T8214C, and the T8213's view mode
   ([devices.md](devices.md#models-from-eufy-app-code)).
+- A doorbell's MiniBase Chime list has no entity of its own: each chime gets a
+  ringtone, a volume and a switch ([Doorbell chimes](#doorbell-chimes)).
 - **Per-mode actions and delays** (what each camera, doorbell and sensor does in Home,
   Away and Custom 1–3, and each mode's entry and leaving delays) have no entities: the
   [HomeBase card](homebase-card.md) edits them. Their switches, numbers and sensors
