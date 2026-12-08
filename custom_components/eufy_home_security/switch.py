@@ -7,6 +7,10 @@ the library reads the mask fresh and moves only that bit.
 ``EufyFlagSwitch`` turns one member of a ``FLAGS`` setting (``detection_type_set``:
 human, vehicle, pet, other motion) on or off with ``Station.async_set_flag``, which
 reads the mask fresh and keeps every other bit.
+
+``EufyChimeSwitch`` switches one MiniBase Chime the library writes on or off for its
+doorbell's ring (``Station.async_set_chime_enabled``, ``chimes.py``); switching on past
+the doorbell's limit of chimes on is refused with the limit, nothing written.
 """
 
 from __future__ import annotations
@@ -18,6 +22,8 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from . import chimes
+from .const import CHIME_ENABLED_KEY
 from .coordinator import StationCoordinator
 from .entity import EufySettingEntity
 from .settings import SettingEntitySpec, setting_specs
@@ -34,7 +40,8 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add every writable on/off setting and one switch per flags member."""
+    """Add every writable on/off setting, one switch per flags member and one per chime the
+    library writes."""
     del hass  # the coordinators carry everything this platform needs
     entities: list[SwitchEntity] = []
     for coordinator in entry.runtime_data.coordinators.values():
@@ -45,6 +52,11 @@ async def async_setup_entry(
                 entities.append(EufyFlagSwitch(coordinator, spec))
             else:
                 entities.append(EufySettingSwitch(coordinator, spec))
+        entities.extend(
+            EufyChimeSwitch(coordinator, spec)
+            for spec in chimes.chime_specs(coordinator.station)
+            if spec.writable
+        )
     async_add_entities(entities)
 
 
@@ -100,3 +112,33 @@ class EufyFlagSwitch(EufySettingEntity, SwitchEntity):
         """Clear this member; every other bit stays as the station has it."""
         del kwargs  # a setting switch takes no service parameters
         await self.async_write_flag(False)
+
+
+class EufyChimeSwitch(chimes.EufyChimeEntity, SwitchEntity):
+    """Whether a doorbell's chime rings for it."""
+
+    def __init__(self, coordinator: StationCoordinator, spec: chimes.ChimeSpec) -> None:
+        super().__init__(coordinator, spec, CHIME_ENABLED_KEY)
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """The stored switch; None before the doorbell reports its list."""
+        chime = self.shown
+        return None if chime is None else chime.enabled
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Switch the chime on for the doorbell's ring."""
+        del kwargs  # a chime switch takes no service parameters
+        await self.async_write_chime(
+            lambda station, doorbell, chime: station.async_set_chime_enabled(doorbell, chime, True)
+        )
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Switch the chime off for the doorbell's ring."""
+        del kwargs  # a chime switch takes no service parameters
+        await self.async_write_chime(
+            lambda station, doorbell, chime: station.async_set_chime_enabled(doorbell, chime, False)
+        )

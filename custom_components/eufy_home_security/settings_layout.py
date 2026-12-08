@@ -11,7 +11,8 @@ One websocket command, registered once per Home Assistant instance:
   the setting sits; ``alarm_affecting_entity_ids`` are those of settings whose write
   changes how the station alarms (``Setting.alarm_affecting``). Disabled registry entries
   are listed. The integration's own pan/tilt selects (default and live-view preset) are added
-  to ``ptz``. Entities without a section (camera, battery, buttons) are not listed.
+  to ``ptz``, a doorbell's chime entities (``chimes.py``) to the section of its chime list.
+  Entities without a section (camera, battery, buttons) are not listed.
 
 Errors: ``not_found`` for a device that is not a station or device of this integration,
 ``unavailable`` while its account is not loaded.
@@ -40,7 +41,7 @@ from eufy_home_security import (
     setting_section,
 )
 
-from . import detections
+from . import chimes, detections
 from .const import DEFAULT_PRESET_KEY, DOMAIN, LIVE_PRESET_KEY
 from .settings import SettingEntitySpec, setting_specs
 
@@ -157,6 +158,22 @@ def layout(hass: HomeAssistant, target: ResolvedDevice) -> list[dict[str, Any]]:
         entity_id = registered_entity_id(hass, spec.platform, serial, spec.key)
         if entity_id is not None:
             add(spec.setting.section_info, [entity_id], alarm=spec.setting.alarm_affecting)
+    registry = er.async_get(hass)
+    chime_ids = [
+        entity_id
+        for spec in chimes.chime_specs(target.station)
+        if spec.doorbell_sn == serial
+        for key in chimes.CHIME_KEYS
+        if (
+            entity_id := registry.async_get_entity_id(
+                spec.platform(key), DOMAIN, spec.unique_id(key)
+            )
+        )
+        is not None
+    ]
+    section = chimes.chime_section(target.station, target.device_sn)
+    if chime_ids and section is not None:
+        add(section, chime_ids)
     if detections.has_preset_entities(target.station, serial):
         own = [
             entity_id

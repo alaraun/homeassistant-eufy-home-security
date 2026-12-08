@@ -114,6 +114,7 @@ from .const import (
     EXC_CACHE_UNAVAILABLE,
     EXC_CAMERA_UNAVAILABLE,
     EXC_CAPTURE_IN_PROGRESS,
+    EXC_CHIME_LIMIT,
     EXC_CLOUD_UNAVAILABLE,
     EXC_CONNECTION_UNSUPPORTED,
     EXC_DEFAULT_PRESET_NEEDS_CONFIRMATION,
@@ -549,6 +550,18 @@ def setting_value_invalid(target: str) -> ServiceValidationError:
         translation_domain=DOMAIN,
         translation_key=EXC_SETTING_VALUE_INVALID,
         translation_placeholders={"target": target},
+    )
+
+
+def chime_limit(target: str, limit: int) -> ServiceValidationError:
+    """A MiniBase Chime switched on while its doorbell has ``limit`` chimes on, the most it
+    takes (the library's ``ChimeLimitError``, raised after a fresh read); nothing written.
+    ``target`` is the switch's name, never a serial.
+    """
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key=EXC_CHIME_LIMIT,
+        translation_placeholders={"target": target, "limit": str(limit)},
     )
 
 
