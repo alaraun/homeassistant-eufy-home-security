@@ -86,7 +86,16 @@ _ALLOWED_ATTRIBUTES: Final = frozenset(
 )
 # The exact keys of the fallback bus event.
 _FALLBACK_KEYS: Final = frozenset(
-    {"device_id", "msg_type", "event_type", "triggered_at", "authenticated", "source"}
+    {
+        "device_id",
+        "msg_type",
+        "event_type",
+        "triggered_at",
+        "authenticated",
+        "source",
+        "product_line",
+        "meaning",
+    }
 )
 # The fake's trigger_time in epoch ms, for a router-fed copy of its push.
 _FAKE_TRIGGER_MS: Final = 1_700_000_000_000
@@ -366,7 +375,7 @@ async def test_a_push_no_entity_consumes_fires_the_fallback_bus_event(
     seed_warm_cache: Callable[..., None],
     case: _FallbackCase,
 ) -> None:
-    """One bus event with the six keys and a registry id, and no entity event."""
+    """One bus event with the eight keys and a registry id, and no entity event."""
     if case.pair_sensor:
         add_motion_sensor(fake_station, fake_cloud)
     entry = await set_up_warm(hass, seed_warm_cache)
@@ -388,6 +397,8 @@ async def test_a_push_no_entity_consumes_fires_the_fallback_bus_event(
     assert data["triggered_at"] == detections.triggered_at(event)
     assert data["authenticated"] is True
     assert data["source"] == "p2p"
+    # A P2P push names no product line.
+    assert (data["product_line"], data["meaning"]) == (None, None)
     assert detection_states == []
 
     await _unload(hass, entry)

@@ -223,6 +223,9 @@ MOTION_DETECTED_KEY: Final = "motion_detected"
 PERSON_DETECTED_KEY: Final = "person_detected"
 PET_DETECTED_KEY: Final = "pet_detected"
 VEHICLE_DETECTED_KEY: Final = "vehicle_detected"
+# A camera's sound sensors, built where its model declares the detection.
+SOUND_DETECTED_KEY: Final = "sound_detected"
+CRYING_DETECTED_KEY: Final = "crying_detected"
 # The bus event for every push no entity consumes.
 EVENT_EUFY_HOME_SECURITY: Final = "eufy_home_security_event"
 # The detection's own time as an ISO timestamp, never its arrival time.

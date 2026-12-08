@@ -245,6 +245,16 @@ entity. A detection turns on only the sensor of its own kind (a person detection
 leaves Motion off) for the **Detection hold** seconds; the event entity fires for every
 kind, so an automation for "anything detected" triggers on it.
 
+A camera whose model has the eufy app's sound or crying notification also has a
+**Sound** or **Crying** sensor, or both
+([which models](devices.md#sound-and-crying-sensors): the baby cameras and many security
+cameras), held as the others, and its **Detection** event also fires `sound` or
+`crying`. On such a camera, security cameras included, a sound or crying push goes to
+these entities and not to the `eufy_home_security_event` bus event: an automation
+triggers on the **Detection** event or the sensor. Declared from the eufy app, not
+tested on hardware. On a camera without them, a sound or crying push fires the
+`eufy_home_security_event` bus event ([Baby and pet cameras](#baby-and-pet-cameras)).
+
 When detection notifications are disabled, supported cameras can still report
 local activity using the events described below.
 
@@ -358,6 +368,23 @@ raises a repair issue, unless the option **Repair when a security mode holds det
 back** is off; see
 [troubleshooting.md](troubleshooting.md#no-detections-from-a-camera). Motion sensors get no
 such sensor: whether their Notification switch holds detections back is not known.
+
+### Baby and pet cameras
+
+A baby camera (T8352, T8354, T8360) or pet camera (T7200, T7203) gets a camera's
+entities; on its own it is its own station, as a standalone camera. With [Cloud
+push](#cloud-push) on, its pushes reach them: motion, person and pet as for any camera,
+a pet camera's dog detections (a dog, licking, poop) on its **Pet** sensor, and sound
+and crying where the model has them (the T8352 and T8354). The library has seen a
+T8354's sound push; the rest is declared from the eufy app, not tested on hardware.
+
+These cameras use some codes with another meaning: a baby leaving or entering its
+safety zone, a pet moving or barking, a new pet diary entry, a temperature alarm. Such a
+push turns on no sensor and rings no doorbell. It fires the `eufy_home_security_event`
+bus event, as every push no entity takes does; its keys are `device_id`, `msg_type`,
+`event_type`, `triggered_at`, `authenticated`, `source`, `product_line` (`eufy_security`,
+`eufy_care` or `eufy_pet` for a cloud push, none over the LAN) and `meaning` (such as
+`baby left the safety zone`, none for a code with its usual meaning).
 
 ## Camera images
 

@@ -24,6 +24,12 @@
           "on": "mdi:car"
         }
       },
+      "crying_detected": {
+        "default": "mdi:emoticon-outline",
+        "state": {
+          "on": "mdi:emoticon-cry-outline"
+        }
+      },
       "solar_charging": {
         "default": "mdi:solar-power-variant-outline",
         "state": {

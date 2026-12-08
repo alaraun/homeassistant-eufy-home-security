@@ -842,6 +842,12 @@
           "on": "Detected"
         }
       },
+      "sound_detected": {
+        "name": "Sound"
+      },
+      "crying_detected": {
+        "name": "Crying"
+      },
       "disk_problem": {
         "name": "Disk problem"
       },
@@ -930,7 +936,9 @@
               "identified_person": "Known person",
               "stranger": "Stranger",
               "pet": "Pet",
-              "vehicle": "Vehicle"
+              "vehicle": "Vehicle",
+              "sound": "Sound",
+              "crying": "Crying"
             }
           }
         }
