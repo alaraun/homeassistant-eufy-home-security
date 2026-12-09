@@ -210,7 +210,7 @@ async def test_a_video_smart_lock_gets_the_camera_entities_and_stays_a_lock(
     event (the eufy app rings it as a video doorbell).
 
     Its kind stays the library's LOCK (the HomeBase card's per-mode actions read it).
-    Behind a HomeBase 3 it has no live stream, so no Capture live image button.
+    Behind a HomeBase 3 the library opens its live stream, so it gets Capture live image.
     """
     model = model_for_serial(VIDEO_LOCK_SN)
     assert model is not None and model.kind is DeviceKind.LOCK
@@ -221,10 +221,9 @@ async def test_a_video_smart_lock_gets_the_camera_entities_and_stays_a_lock(
     entry = await set_up_warm(hass, seed_warm_cache)
 
     station = entry.runtime_data.coordinators[fake_station.serial].station
-    assert station.live_support(VIDEO_LOCK_SN).support is Support.UNKNOWN
+    assert station.live_support(VIDEO_LOCK_SN).support is Support.DECLARED
     entities = _entities_of(hass, VIDEO_LOCK_SN)
-    assert _CAMERA_ENTITIES | _STATUS_ENTITIES <= entities
-    assert _LIVE_CAPTURE not in entities
+    assert _CAMERA_ENTITIES | _STATUS_ENTITIES | {_LIVE_CAPTURE} <= entities
     assert ("event", DOORBELL_EVENT_KEY) in entities
 
 
