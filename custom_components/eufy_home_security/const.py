@@ -166,6 +166,9 @@ SIGNAL_STRENGTH_KEY: Final = "signal_strength"
 FIRMWARE_KEY: Final = "firmware"
 EMMC_USED_KEY: Final = "emmc_used"
 MODEL_KEY: Final = "model"
+# A device's battery voltage where the library converts its raw battery value
+# (``Station.battery_voltage_support``); its own key, never ``battery``.
+BATTERY_VOLTAGE_KEY: Final = "battery_voltage"
 # The station's storage record (disk and eMMC), each the translation key and the key
 # of its unique id. The disk ones exist once the record reports a disk, the eMMC ones
 # once it reports the eMMC. The eMMC's used space is "emmc_used_space", not

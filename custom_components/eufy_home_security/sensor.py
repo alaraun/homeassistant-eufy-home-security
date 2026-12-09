@@ -24,6 +24,7 @@ from homeassistant.const import (
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     Platform,
+    UnitOfElectricPotential,
     UnitOfInformation,
     UnitOfTemperature,
     UnitOfTime,
@@ -42,13 +43,14 @@ from eufy_home_security import (
     guard_mode_label,
     redact_location,
 )
-from eufy_home_security.devices import SettingKind
+from eufy_home_security.devices import SettingKind, Support
 
 from . import detections
 from .const import (
     ATTR_VALUE,
     BATTERY_KEY,
     BATTERY_TEMPERATURE_KEY,
+    BATTERY_VOLTAGE_KEY,
     DETECTED_EVENTS_KEY,
     DETECTION_DELIVERY_KEY,
     DISK_FREE_KEY,
@@ -213,6 +215,19 @@ SUB_DEVICE_DIAGNOSTICS: Final = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_device_model,
     ),
+)
+
+
+# Where ``Station.battery_voltage_support`` is not UNKNOWN (the T8970 siren: a user's
+# measurement, not confirmed by eufy). Beside Battery low, never a Battery (%) sensor.
+BATTERY_VOLTAGE_SENSOR: Final = SensorEntityDescription(
+    key=BATTERY_VOLTAGE_KEY,
+    translation_key=BATTERY_VOLTAGE_KEY,
+    device_class=SensorDeviceClass.VOLTAGE,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+    suggested_display_precision=2,
+    state_class=SensorStateClass.MEASUREMENT,
 )
 
 
@@ -469,6 +484,11 @@ async def async_setup_entry(
                 if not (own and description.key in (FIRMWARE_KEY, MODEL_KEY))
                 if not (unpowered and description.key == BATTERY_KEY)
             )
+            if (
+                coordinator.station.battery_voltage_support(device_sn).support
+                is not Support.UNKNOWN
+            ):
+                entities.append(EufyBatteryVoltageSensor(coordinator, device_sn))
         entities.extend(
             EufyDetectionDeliverySensor(coordinator, serial)
             for serial, kind in detections.paired_device_kinds(coordinator.station).items()
@@ -528,6 +548,33 @@ class EufyDiagnosticSensor(EufyDeviceEntity, SensorEntity):
     def native_value(self) -> StateType:
         """What the description reads off the latest state; None shows as unknown."""
         return self.entity_description.value_fn(self)
+
+
+class EufyBatteryVoltageSensor(EufyDeviceEntity, SensorEntity):
+    """A device's battery voltage (``SubDeviceState.battery_voltage``; None is unknown).
+
+    Attribute ``battery_voltage_raw``: the raw value it is read from, also outside the
+    library's window.
+    """
+
+    entity_description = BATTERY_VOLTAGE_SENSOR
+
+    def __init__(self, coordinator: StationCoordinator, device_sn: str) -> None:
+        super().__init__(coordinator, device_sn, BATTERY_VOLTAGE_KEY)
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """The voltage off the device's latest block."""
+        device = self.device_state
+        return None if device is None else device.battery_voltage
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """``battery_voltage_raw``, None before a read or without a raw value."""
+        device = self.device_state
+        return {"battery_voltage_raw": None if device is None else device.battery_voltage_raw}
 
 
 class EufyDeviceFieldSensor(EufyDeviceEntity, SensorEntity):
