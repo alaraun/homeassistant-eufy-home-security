@@ -208,17 +208,20 @@ def test_frames_before_the_first_keyframe_are_left_out() -> None:
 
 
 class _EditedInput:
-    """An input container whose video packets pass through ``edit(index, packet)``."""
+    """An input container whose ``kind`` packets pass through ``edit(index, packet)``."""
 
-    def __init__(self, container: Any, edit: Callable[[int, Any], None]) -> None:
+    def __init__(
+        self, container: Any, edit: Callable[[int, Any], None], kind: str = "video"
+    ) -> None:
         self._container = container
         self._edit = edit
+        self._kind = kind
         self.streams = container.streams
 
     def demux(self, *args: Any) -> Iterator[Any]:
         index = 0
         for packet in self._container.demux(*args):
-            if packet.size and packet.stream.type == "video":
+            if packet.size and packet.stream.type == self._kind:
                 self._edit(index, packet)
                 index += 1
             yield packet
@@ -305,6 +308,46 @@ def test_a_frame_without_a_usable_dts_is_mended_or_left_out(
     assert float(decoded[0].first_pts) == pytest.approx(first_pts, abs=0.001)
     # Segments span the shown pictures: first keyframe to the end of the last frame.
     assert sum(s.duration for s in published.segments) == pytest.approx(3.0, abs=0.001)
+
+
+def _audio_dts_edit(back: int) -> Callable[[int, Any], None]:
+    """Set one audio packet's DTS ``back`` ticks behind the previous packet's (0 repeats it)."""
+    previous: list[int] = []
+
+    def edit(index: int, packet: Any) -> None:
+        if packet.dts is None:
+            return
+        if index == 8 and previous:
+            packet.dts = previous[-1] - back
+        previous.append(packet.dts)
+
+    return edit
+
+
+@pytest.mark.parametrize("back", [0, 1])
+def test_a_non_increasing_audio_dts_is_left_out_and_the_play_continues(
+    monkeypatch: pytest.MonkeyPatch, back: int
+) -> None:
+    """A doorbell AAC track can repeat a DTS, or step backwards. Muxing it aborts the
+    play ('input broke off'); the packet is left out and the rest is published."""
+    real_open = av.open
+
+    def edited_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        container = real_open(file, *args, **kwargs)
+        if isinstance(file, recording_hls._QueueReader):
+            return _EditedInput(container, _audio_dts_edit(back), kind="audio")
+        return container
+
+    monkeypatch.setattr(av, "open", edited_open)
+    data = make_ts((Part(320, 240, 3.0),), gop=30)
+    published, result = _remux(data)
+    monkeypatch.undo()
+
+    video, audio = _source_counts(data)
+    assert result.video_packets == video
+    decoded = [_decode(published.inits[0], segment) for segment in published.segments]
+    assert sum(d.frames for d in decoded) == video
+    assert sum(d.audio_frames for d in decoded) == audio - 1
 
 
 def test_with_b_frames_the_last_segment_ends_with_the_last_picture_shown() -> None:
