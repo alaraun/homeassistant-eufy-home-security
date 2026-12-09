@@ -31,7 +31,9 @@ in `configuration.yaml` (above) for the full request trail.
 `session`, `connect_path` and `connects_by_path` say whether its links come up on the
 LAN, `lan`, or through eufy's servers, `rendezvous`, and `lan_reply_blocked` whether a
 station on Home Assistant's network needed eufy's servers because its LAN reply did not
-arrive), LAN warnings,
+arrive; `conn_init_reply` the shape of the station's last handshake reply; for a station
+reached over WebRTC, `rtc` how far its connects got: steps, answer codes and candidate
+types, no addresses), LAN warnings,
 storage figures, event-video copy counters (`recording_sync`; each camera's recordings
 given up for Local Advanced Encryption in `pin_protected_by_camera`), cloud push state
 (`push`), whether the security mode in force sends each device's detections
@@ -168,6 +170,7 @@ link took.
   [usage.md](usage.md#event-videos). Their event pictures are not shown either (a
   second repair); see [usage.md](usage.md#camera-images).
 - **Stations the eufy app reaches only over WebRTC** (HomeBase Professional S1, NVR):
-  only with an experimental option, without video, not tested on hardware; see
-  [usage.md](usage.md#webrtc-stations).
+  only with an experimental option, without video, not verified on hardware; see
+  [usage.md](usage.md#webrtc-stations). For one that stays unavailable, attach the
+  diagnostics download: its station's `session.rtc` shows how far each connect got.
 - Not supported: firmware installation.
