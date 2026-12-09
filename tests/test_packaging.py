@@ -948,11 +948,25 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
             f"{path.name}: the experimental section's title does not say (experimental)"
         )
         webrtc_text = experimental["data_description"][CONF_WEBRTC_STATIONS]
-        for fact in ("HomeBase Professional S1", "NVR", "WebRTC", "no video", "not tested"):
+        for fact in (
+            "HomeBase Professional S1",
+            "NVR",
+            "WebRTC",
+            "no video",
+            "not tested",
+            "live view of most cameras",
+            "not the T8217, T8223 or T8224",
+            "behind a HomeBase 3 or HomeBase Mini",
+            "without Capture live image",
+        ):
             assert fact.lower() in webrtc_text.lower(), (
                 f"{path.name}: the WebRTC stations description does not say {fact!r}"
             )
         webrtc_label = experimental["data"][CONF_WEBRTC_STATIONS]
+        for part in ("stations", "live view", "webrtc"):
+            assert part in webrtc_label.lower(), (
+                f"{path.name}: the WebRTC option's label {webrtc_label!r} does not name {part!r}"
+            )
         option_repair = document["issues"]["station_webrtc_option"]["description"]
         for needed in (webrtc_label, "Configure", "no video", "not tested"):
             assert needed.lower() in option_repair.lower(), (

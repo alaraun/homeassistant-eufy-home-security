@@ -19,8 +19,9 @@ Where a device allows it, Home Assistant talks to it directly on your network. T
 cloud is still used for sign-in, the device list and device keys; for detections from
 standalone cameras and a HomeBase 2 (cloud push, when switched on); for a station that
 Home Assistant cannot find on its own network and to wake a battery camera, both
-through eufy's servers; and to connect a station the eufy app reaches only over WebRTC
-(experimental), through eufy's signaling server. The protocol work is done by the
+through eufy's servers; and to connect a station the eufy app reaches only over WebRTC,
+or to stream a camera it streams that way behind a HomeBase (experimental), through
+eufy's signaling server. The protocol work is done by the
 [`eufy-home-security`](https://pypi.org/project/eufy-home-security/) library
 ([source](https://github.com/alaraun/python-eufy-home-security)), which Home Assistant
 installs automatically. Library bugs that show without Home Assistant go to [its issue

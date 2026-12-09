@@ -222,7 +222,7 @@ async def async_get_config_entry_diagnostics(
             "events_received_by_cipher": data.router.events_received_by_cipher(station.serial),
             "storage": _storage_figures(station.storage),
             "presets": _preset_figures(station),
-            # Whether each camera gets a live stream and Capture live image, and why.
+            # Whether each camera gets a live stream, and why.
             "live_support": _live_figures(station),
             # Whether the mode in force lets each device's detections out.
             "detection_delivery": _delivery_figures(station),

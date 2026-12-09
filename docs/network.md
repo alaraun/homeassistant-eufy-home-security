@@ -20,8 +20,9 @@
 - A station the eufy app reaches only over WebRTC (the experimental
   [WebRTC stations](usage.md#webrtc-stations) option) is reached through eufy's WebRTC
   signaling server, as the eufy app does, and then over a direct or relayed connection
-  the two sides agree on. It needs a working eufy session and the internet. Not tested
-  on hardware.
+  the two sides agree on. It needs a working eufy session and the internet. The same
+  holds for the live view of a camera the eufy app streams over WebRTC behind a HomeBase
+  3 or HomeBase Mini, with that option on. Not tested on hardware.
 - **Home Assistant Container**: use `network_mode: host`. A bridge network does not
   see the LAN broadcast: its stations then connect through eufy's servers, slower and
   only while the internet is up.
@@ -36,7 +37,7 @@
 | station → Home Assistant | UDP from a random high port, new every session | replies on the same session |
 | Home Assistant → internet | HTTPS to `*.eufy.com`, `security-app.eufylife.com` and `security-app-eu.eufylife.com` | sign-in, device list, device keys, session check |
 | Home Assistant → internet | UDP 32100-32102 to eufy's rendezvous servers | connecting a station LAN discovery does not reach, and waking a battery camera |
-| Home Assistant → internet | UDP 5062, or TCP 5061 or 15061, to the station's eufy signaling server; then UDP to the station or the relay eufy names | [WebRTC stations](usage.md#webrtc-stations) only |
+| Home Assistant → internet | UDP 5062, or TCP 5061 or 15061, to the station's eufy signaling server; then UDP to the station or the relay eufy names | [WebRTC stations](usage.md#webrtc-stations) only (also a live view over WebRTC behind a HomeBase) |
 | Home Assistant → internet | HTTPS to `*.google.com`, `*.googleapis.com` and `app-push-*.eufy.com`; TCP 5228 to `mtalk.google.com` | [Cloud push](usage.md#cloud-push) only |
 
 A host firewall that filters inbound UDP must allow **all UDP from each station's

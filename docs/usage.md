@@ -16,7 +16,7 @@ sit in nine collapsible sections.
 | | Activity polling interval (seconds) | 10 | 1–44 seconds when enabled; HomeBases and continuously connected standalone cameras |
 | Camera images | Event image | Thumbnail, then HD | What a detection and **Refresh event image** show; see [Camera images](#camera-images) |
 | | Refresh event image keyframe | 1 | 1–5. Selects the keyframe for Refresh event image unless Event image is Thumbnail only. Later keyframes take longer and can delay image fetches for other cameras on the same HomeBase. Short recordings use their last keyframe; detection images are unchanged |
-| | Live snapshot for cameras without a detection image | Off | A camera with live video and without a detection image takes one live still, at most every 5 min. Wakes battery cameras |
+| | Live snapshot for cameras without a detection image | Off | A camera with live video (not over a WebRTC live call) and without a detection image takes one live still, at most every 5 min. Wakes battery cameras |
 | | Capture live image at full resolution | Off | **Capture live image** waits until the stream reaches the camera's full resolution and shows that picture, not the first, smaller one a woken camera sends (a T8170 starts at 1280×720). Takes longer, at most 30 s more, and keeps a battery camera awake that long. Image fetches for other cameras on the same HomeBase wait meanwhile |
 | Live view and recording | Sessions per HomeBase | 6 | 2–9. Connections Home Assistant holds to each HomeBase; each live view beyond the first needs one |
 | | Recording length (seconds) | 30 | 5–300. Length of a **Record clip** action that names no duration |
@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations reached only over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings, storage and events, no video. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings, storage and events, no video. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -412,7 +412,7 @@ wake costs battery), and the choice works like this:
 | Button | Shows | Wakes the camera |
 |---|---|---|
 | **Refresh event image** | HomeBase camera: the newest event the HomeBase recorded for that camera in the last 7 days (the HomeBase is not searched further back), per the Event image choice; with no event in that window the image stays. Standalone camera: its newest event thumbnail | HomeBase camera: no. Standalone camera: yes |
-| **Capture live image** | what the camera sees now; only a camera with live video ([devices.md](devices.md#other-models)) | yes |
+| **Capture live image** | what the camera sees now; only a camera whose live image the library takes (live video, not over a WebRTC live call; [devices.md](devices.md#other-models)) | yes |
 
 The **Refresh event image keyframe** option selects which keyframe of the stored
 recording **Refresh event image** shows (unless Event image is Thumbnail only): 1, the
@@ -730,7 +730,7 @@ Experimental: declared from the eufy app, not tested on hardware.
 
 - The eufy app reaches some stations only over WebRTC: the HomeBase Professional S1
   (T9000), the Network Video Recorder S4 (T8N00) and E5 (T7000) and the MindBase
-  (T8040). With the option **Stations reached only over WebRTC** off (the default), such
+  (T8040). With the option **Stations and live view over WebRTC** off (the default), such
   a station and its devices are left out, and the repair **eufy station needs an
   experimental option** names them.
 - With it on, they get the entities of any station and its devices: the alarm panel (arm
@@ -753,6 +753,23 @@ Experimental: declared from the eufy app, not tested on hardware.
   [troubleshooting.md](troubleshooting.md#repair-issues).
 - Turn the option off if such a station misbehaves; the reload leaves it out again.
   Its debug log is under `eufy_home_security.rtc`.
+
+### Live view over WebRTC behind a HomeBase
+
+- The eufy app streams some cameras behind a HomeBase 3 or HomeBase Mini over WebRTC,
+  decided per model, station and firmware (for example a Video Doorbell S4, T8215).
+  With the option off they offer no stream, and the card shows `No live view for this
+  model`.
+- With it on, such a camera gets live view where the library opens it on the WebRTC
+  live call: through the station's eufy signaling server, as the eufy app does. Not the
+  T8217, T8223 and T8224 (opens the library does not build). The HomeBase itself stays
+  on its local connection.
+- Such a view fails after 20 s without a first picture and ends after 10 s without one.
+- No **Capture live image** button and no live still for these cameras: the library
+  takes no live image over WebRTC yet. Event images come from the HomeBase as for its
+  other cameras.
+- The diagnostics download names each camera's live grade and its reason under
+  `live_support`.
 
 ## Cloud push
 
