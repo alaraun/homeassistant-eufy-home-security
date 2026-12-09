@@ -322,6 +322,10 @@
       "title": "eufy serves no usable key for {station}",
       "description": "{station} needs a key for its connection method that eufy does not serve for it, so Home Assistant cannot connect to it. Fetching the key again returns the same, and signing in again does not help. Please open an issue with the integration's diagnostics download."
     },
+    "connection_unsupported": {
+      "title": "{station} answers in a connection form not supported yet",
+      "description": "{station} answers Home Assistant's connection request in a form this integration does not read yet (a {length}-byte reply, version {version}), so Home Assistant cannot connect to it. Fetching the key again, signing in again, a reset or a retry does not help. Please open an issue with the integration's diagnostics download."
+    },
     "no_devices": {
       "title": "No eufy devices found for {account}",
       "description": "The eufy account {account} lists no devices ({regions}), so Home Assistant has nothing to set up. Home Assistant does not ask again by itself. Check in the eufy app that the account sees the HomeBase or camera; a shared account sees only what the owner shared with it, and only after it accepted the invitation. Check that the integration's eufy sign-in country (in its options) is the country your eufy app signs in with, and add the country of anyone who shared a home with this account as an extra sign-in country: eufy lists a device only under the country it was set up or shared under. Changing a country asks eufy again. Otherwise turn on Look for devices under every sign-in country on each refresh and press Refresh device list on the eufy account device; you can turn it off again once the devices show."
@@ -460,6 +464,9 @@
     },
     "station_key_unusable": {
       "message": "eufy serves no key this station can use, so {target} was not set. See its repair under Settings > System > Repairs."
+    },
+    "connection_unsupported": {
+      "message": "{station} answers Home Assistant's connection request in a form this integration does not read yet, so nothing was sent; trying again does not help. See its repair under Settings > System > Repairs."
     },
     "cloud_unavailable": {
       "message": "Changing {target} needed the HomeBase's key fetched from eufy again, and eufy could not be reached or is temporarily refusing this account, so it was not set. Check Settings > System > Repairs for this account and try again later; Home Assistant does not sign in again by itself."

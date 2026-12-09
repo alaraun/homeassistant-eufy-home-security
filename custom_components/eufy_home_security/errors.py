@@ -85,6 +85,7 @@ from eufy_home_security import (
     SkippedDevice,
     Station,
     StationConfig,
+    UnsupportedConnInitError,
     UnsupportedError,
     redact,
     redact_serial,
@@ -112,6 +113,7 @@ from .const import (
     EXC_CAMERA_UNAVAILABLE,
     EXC_CAPTURE_IN_PROGRESS,
     EXC_CLOUD_UNAVAILABLE,
+    EXC_CONNECTION_UNSUPPORTED,
     EXC_DEFAULT_PRESET_NEEDS_CONFIRMATION,
     EXC_DEVICE_LIST_REFRESH_FAILED,
     EXC_GARAGE_DOOR_MOVING,
@@ -187,6 +189,7 @@ from .const import (
     ISSUE_ACCOUNT_ID_MISMATCH,
     ISSUE_CIPHER_KEY_MISSING,
     ISSUE_CIPHER_UNAVAILABLE,
+    ISSUE_CONNECTION_UNSUPPORTED,
     ISSUE_CREDENTIALS_REFRESHED,
     ISSUE_CREDENTIALS_REFRESHED_LOGIN,
     ISSUE_DEVICE_SERIAL_UNSUPPORTED,
@@ -360,6 +363,24 @@ def _command_key(err: CommandError, not_applied: str, unsupported: str, rejected
     return rejected
 
 
+def connection_unsupported(station_name: str) -> HomeAssistantError:
+    """A command that never reached ``station_name``: its handshake reply has a form the
+    library does not read (``UnsupportedConnInitError``), so nothing was sent and no retry
+    helps; the station's repair says so. The one placeholder is ``station``."""
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key=EXC_CONNECTION_UNSUPPORTED,
+        translation_placeholders={"station": station_name},
+    )
+
+
+def station_connection_unsupported(coordinator: StationCoordinator) -> HomeAssistantError:
+    """:func:`connection_unsupported` naming the coordinator's station
+    (:func:`station_display_name`). ``UnsupportedConnInitError`` is also an
+    ``UnsupportedError``: a caller maps it before any ``UnsupportedError`` refusal."""
+    return connection_unsupported(station_display_name(coordinator))
+
+
 def arm_failed(
     err: EufySecurityError,
     target: GuardMode,
@@ -371,6 +392,9 @@ def arm_failed(
 
     Checked in this order, because the classes nest:
 
+    - ``UnsupportedConnInitError`` (a ``HandshakeError`` and an ``UnsupportedError``):
+      the station's handshake reply has a form the library does not read;
+      :func:`connection_unsupported`.
     - :func:`is_session_replaced_failure`: another client's login ended the eufy
       session; ``session_replaced_see_repairs`` points at the account's repair.
     - ``CameraWakeError`` (also a ``CommandError``): the station answered but could
@@ -399,6 +423,8 @@ def arm_failed(
     eufy name: a standalone camera's own); no serial and no library text. The messages
     without ``station`` are shared with :func:`setting_write_failed`.
     """
+    if isinstance(err, UnsupportedConnInitError):
+        return connection_unsupported(station_name)
     if is_session_replaced_failure(err):
         key = EXC_SESSION_REPLACED_SEE_REPAIRS
     elif isinstance(err, CameraWakeError):
@@ -450,6 +476,8 @@ def setting_write_failed(
     :func:`setting_device_unavailable`, or lets a catalog-shape programming error
     propagate.
     """
+    if isinstance(err, UnsupportedConnInitError):
+        return connection_unsupported(station_name)
     if is_session_replaced_failure(err):
         key = EXC_SESSION_REPLACED_SEE_REPAIRS
     elif isinstance(err, CameraWakeError):
@@ -545,6 +573,7 @@ def siren_failed(
     The order of :func:`arm_failed`, with the siren's own keys where the device
     answered:
 
+    - ``UnsupportedConnInitError``: :func:`connection_unsupported`.
     - :func:`is_session_replaced_failure`: ``session_replaced_see_repairs``.
     - ``CameraWakeError``: the station could not wake the camera.
     - ``CommandNotAppliedError``: acknowledged, never confirmed; the siren may or may
@@ -563,6 +592,8 @@ def siren_failed(
     for the account refusal ``station`` (``station_name``), with the target named as
     ``station_target`` (:func:`station_named_target`; ``target`` when None).
     """
+    if isinstance(err, UnsupportedConnInitError):
+        return connection_unsupported(station_name)
     if is_session_replaced_failure(err):
         key = EXC_SESSION_REPLACED_SEE_REPAIRS
     elif isinstance(err, CameraWakeError):
@@ -630,6 +661,8 @@ def lock_failed(
 
     Checked in this order, because the classes nest:
 
+    - ``UnsupportedConnInitError``: :func:`connection_unsupported`, naming
+      ``station_name``.
     - :func:`is_session_replaced_failure`: another client's login ended the eufy session;
       the message points at the account's repair.
     - ``CameraWakeError`` (also a ``CommandError``): the station answered but could not wake
@@ -656,6 +689,8 @@ def lock_failed(
     """
     if isinstance(err, CloudError):
         route_cloud_error(hass, entry, err)
+    if isinstance(err, UnsupportedConnInitError):
+        return connection_unsupported(station_name)
     placeholders: dict[str, str] = {}
     if is_session_replaced_failure(err):
         key = EXC_LOCK_SESSION_REPLACED
@@ -831,6 +866,7 @@ REPAIR_DOCS_ANCHORS: Final[dict[str, str]] = {
     ISSUE_CIPHER_UNAVAILABLE: "repair-cipher-unavailable",
     ISSUE_CIPHER_KEY_MISSING: "repair-cipher-key-missing",
     ISSUE_KEY_UNUSABLE: "repair-key-unusable",
+    ISSUE_CONNECTION_UNSUPPORTED: "repair-connection-unsupported",
     ISSUE_NO_DEVICES: "repair-no-devices",
     ISSUE_PENDING_INVITES: "repair-pending-invites",
     ISSUE_STATION_P2P_ID_UNSUPPORTED: "repair-station-p2p-id-unsupported",
@@ -1449,13 +1485,53 @@ def raise_key_unusable_issue(hass: HomeAssistant, entry: ConfigEntry[Any], seria
     )
 
 
+def connection_unsupported_issue_id(entry_id: str, device_id: str) -> str:
+    """A station's connection-unsupported issue, by its device-registry id."""
+    return f"{ISSUE_CONNECTION_UNSUPPORTED}_{entry_id}_{device_id}"
+
+
+def raise_connection_unsupported_issue(
+    hass: HomeAssistant, entry: ConfigEntry[Any], serial: str, err: UnsupportedConnInitError
+) -> None:
+    """One issue for a station whose handshake reply has a form the library does not read.
+
+    No key fetch, sign-in, reset or retry changes the reply, so no fix flow is offered.
+    Not fixable and not persistent; the id is per device. Cleared when the station
+    connects (a firmware that answers in a readable form), and with every setup attempt.
+    The reply's ``length`` and ``version`` are placeholders, for a report.
+    """
+    device = _station_device(hass, entry, serial)
+    if device is None:
+        _LOGGER.debug(
+            "Station %s has no registered device; no connection-unsupported issue",
+            redact_serial(serial),
+        )
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        connection_unsupported_issue_id(entry.entry_id, device.id),
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_CONNECTION_UNSUPPORTED,
+        translation_placeholders={
+            "station": station_label(device),
+            "length": str(err.length),
+            "version": str(err.version),
+        },
+        learn_more_url=issue_docs_url(ISSUE_CONNECTION_UNSUPPORTED),
+    )
+
+
 def raise_key_rejected_issues(
     hass: HomeAssistant,
     entry: ConfigEntry[Any],
     stations: Iterable[Station],
     start_errors: Mapping[str, EufySecurityError],
 ) -> None:
-    """The key-rejected or key-unusable issue for every station either source names.
+    """The key-rejected, key-unusable or connection-unsupported issue for every station
+    either source names.
 
     A station's key error can be in the ``async_start`` result, or only in
     ``Station.last_error``: a station that started but whose first refresh failed
@@ -1468,13 +1544,15 @@ def raise_key_rejected_issues(
             raise_key_rejected_issue(hass, entry, station.serial)
         elif any(isinstance(err, CipherUnusableError) for err in errs):
             raise_key_unusable_issue(hass, entry, station.serial)
+        elif unsupported := [err for err in errs if isinstance(err, UnsupportedConnInitError)]:
+            raise_connection_unsupported_issue(hass, entry, station.serial, unsupported[0])
 
 
 def clear_station_issues(hass: HomeAssistant, entry: ConfigEntry[Any], serial: str) -> None:
     """The station is connected: its key is accepted, so its key issues go.
 
-    The key-rejected, key-unusable, cipher-unavailable and cipher-key-missing issues are
-    deleted. The
+    The key-rejected, key-unusable, connection-unsupported, cipher-unavailable and
+    cipher-key-missing issues are deleted. The
     credentials-refreshed notice stays: it is emitted about a second before the
     reconnect it enables, so clearing it here would delete it unseen.
     """
@@ -1482,6 +1560,9 @@ def clear_station_issues(hass: HomeAssistant, entry: ConfigEntry[Any], serial: s
     if device is not None:
         ir.async_delete_issue(hass, DOMAIN, key_rejected_issue_id(entry.entry_id, device.id))
         ir.async_delete_issue(hass, DOMAIN, key_unusable_issue_id(entry.entry_id, device.id))
+        ir.async_delete_issue(
+            hass, DOMAIN, connection_unsupported_issue_id(entry.entry_id, device.id)
+        )
         ir.async_delete_issue(hass, DOMAIN, cipher_unavailable_issue_id(entry.entry_id, device.id))
         ir.async_delete_issue(hass, DOMAIN, cipher_key_missing_issue_id(entry.entry_id, device.id))
 
@@ -1749,9 +1830,9 @@ def delete_pictures_video_encrypted_issue(
 
 def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
     """Delete the entry's account-id-mismatch, cipher-unavailable, cipher-key-missing,
-    key-unusable, no-devices, pending-invitations, login-limited, push-needed,
-    mode-holds-detections, PIN-protected-recordings, Video-Encryption-pictures and
-    skipped-device issues.
+    key-unusable, connection-unsupported, no-devices, pending-invitations, login-limited,
+    push-needed, mode-holds-detections, PIN-protected-recordings, Video-Encryption-pictures
+    and skipped-device issues.
 
     Unload, the start of every setup attempt and entry removal call it, so an issue
     raised by an attempt that then failed (and so was never unloaded) does not
@@ -1765,6 +1846,7 @@ def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) ->
         cipher_unavailable_issue_id(entry.entry_id, ""),
         cipher_key_missing_issue_id(entry.entry_id, ""),
         key_unusable_issue_id(entry.entry_id, ""),
+        connection_unsupported_issue_id(entry.entry_id, ""),
         no_devices_issue_id(entry.entry_id),
         pending_invites_issue_id(entry.entry_id),
         login_limited_issue_id(entry.entry_id),

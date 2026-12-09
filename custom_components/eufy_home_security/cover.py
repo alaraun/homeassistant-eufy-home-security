@@ -45,6 +45,7 @@ from eufy_home_security import (
     GarageDoorChanged,
     GarageDoorState,
     Station,
+    UnsupportedConnInitError,
     UnsupportedError,
 )
 
@@ -281,6 +282,13 @@ class EufyGarageDoor(EufyPushAvailability, EufyDeviceEntity, CoverEntity):
             )
         except CommandRejectedError:
             _LOGGER.warning("%s: the camera refused the %s command", self.entity_id, action)
+        except UnsupportedConnInitError:
+            _LOGGER.warning(
+                "%s: the %s command was not sent: %s",
+                self.entity_id,
+                action,
+                errors.station_connection_unsupported(self.coordinator),
+            )
         except EufySecurityError as err:
             _LOGGER.warning(
                 "%s: the %s command failed (%s)", self.entity_id, action, type(err).__name__

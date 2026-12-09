@@ -9,6 +9,9 @@ sending (a capture holding the camera, an unset slot, dual view, a full camera).
 A ``CommandUnsupportedError`` is the station's own refusal of a command it sent on
 (receipt -108): it is caught before ``UnsupportedError`` and ``CommandError``, both of
 which it also is, so it is never reported as a refusal before sending. An
+``UnsupportedConnInitError`` (the station's handshake reply has a form the library does
+not read) is caught before ``UnsupportedError`` too: it names the station
+(:func:`errors.station_connection_unsupported`), never a slot or model refusal. An
 ``AccountRejectedError`` (-104) is caught before ``CommandError``: the account hint of a
 setting write, not the camera's own refusal.
 """
@@ -29,6 +32,7 @@ from eufy_home_security import (
     PanTilt,
     PresetSlotsFullError,
     PtzActionUnsupportedError,
+    UnsupportedConnInitError,
     UnsupportedError,
     redact_serial,
 )
@@ -52,6 +56,15 @@ def _not_handled(action: str, serial: str, err: CommandUnsupportedError) -> Exce
     """Log a command the station sent on and then refused (receipt -108); its error."""
     _LOGGER.debug("%s of %s not handled by the station (code %d)", action, serial, err.code)
     return errors.ptz_command_not_handled()
+
+
+def _connection_unsupported(coordinator: StationCoordinator, action: str, serial: str) -> Exception:
+    """Log a command never sent: the station's handshake reply has a form the library
+    does not read; its error names the station."""
+    _LOGGER.debug(
+        "%s of %s not sent: the station's handshake reply is not supported", action, serial
+    )
+    return errors.station_connection_unsupported(coordinator)
 
 
 def _write_failed(
@@ -125,6 +138,8 @@ async def async_goto_preset(
         raise errors.capture_in_progress() from err
     except CommandUnsupportedError as err:
         raise _not_handled(f"Go-to {index}", serial, err) from err
+    except UnsupportedConnInitError as err:
+        raise _connection_unsupported(coordinator, f"Go-to {index}", serial) from err
     except UnsupportedError as err:
         _LOGGER.debug("Go-to %d of %s refused: slot not set, nothing sent", index, serial)
         raise errors.preset_not_set(index) from err
@@ -154,6 +169,8 @@ async def async_set_live_zoom(
         raise errors.capture_in_progress() from err
     except CommandUnsupportedError as err:
         raise _not_handled("Zoom", serial, err) from err
+    except UnsupportedConnInitError as err:
+        raise _connection_unsupported(coordinator, "Zoom", serial) from err
     except UnsupportedError as err:
         _LOGGER.debug("Zoom of %s refused: %s", serial, errors.failure_reason(err))
         raise errors.zoom_needs_single_view() from err
@@ -195,6 +212,8 @@ async def async_save_preset(
         raise errors.capture_in_progress() from err
     except CommandUnsupportedError as err:
         raise _not_handled(f"Save to {target}", serial, err) from err
+    except UnsupportedConnInitError as err:
+        raise _connection_unsupported(coordinator, f"Save to {target}", serial) from err
     except PtzActionUnsupportedError as err:
         _LOGGER.debug("Save to %s of %s refused: the model has no %s", target, serial, err.action)
         raise errors.ptz_action_unsupported(err) from err
@@ -265,6 +284,8 @@ async def async_delete_preset(
         raise errors.capture_in_progress() from err
     except CommandUnsupportedError as err:
         raise _not_handled(f"Delete of preset {index}", serial, err) from err
+    except UnsupportedConnInitError as err:
+        raise _connection_unsupported(coordinator, f"Delete of preset {index}", serial) from err
     except PtzActionUnsupportedError as err:
         _LOGGER.debug("Delete of preset %d of %s refused: the model has no delete", index, serial)
         raise errors.ptz_action_unsupported(err) from err

@@ -34,10 +34,12 @@ Library errors: ``ConfigChangedError`` -> ``config_changed``, ``ModeInUseError``
 ``mode_in_use`` (the library's reason), ``CommandNotAppliedError`` -> ``not_applied``,
 ``AccountRejectedError`` (-104) -> ``account_rejected`` (the sharing hint; so is a
 member's -104 in an arming group activation), ``ValueError`` -> ``invalid_format``,
+``UnsupportedConnInitError`` (the station's handshake reply has a form the library does
+not read) -> ``home_assistant_error`` with the translated message naming the station
+(``connection_unsupported``; so is a member's in an arming group activation), any other
 ``UnsupportedError`` -> ``not_supported``, any other library error ->
-``home_assistant_error``. The devices an error names
-(``device_sns``) and the request's station read as their HA names; any other redacted
-serial as ``a device``.
+``home_assistant_error``. The devices an error names (``device_sns``) and the request's
+station read as their HA names; any other redacted serial as ``a device``.
 """
 
 from __future__ import annotations
@@ -76,6 +78,7 @@ from eufy_home_security import (
     StationFeature,
     StationState,
     SubDeviceState,
+    UnsupportedConnInitError,
     UnsupportedError,
     guard_mode_label,
     redact_serial,
@@ -88,7 +91,7 @@ from eufy_home_security.devices import (
 )
 from eufy_home_security.station import MIN_TRACKING_CAMERAS
 
-from . import detections
+from . import detections, errors
 from .const import DOMAIN, FIRMWARE_KEY, GUARD_MODE_KEY, SECURITY_MODE_KEY
 from .select import mode_choices
 from .settings_layout import (
@@ -592,6 +595,23 @@ def _account_hint(serials: _Serials, station_sn: str) -> str:
     )
 
 
+def _member_error(
+    serials: _Serials,
+    member_sn: str,
+    device: dr.BaseDeviceEntry | None,
+    error: EufySecurityError | None,
+) -> str | None:
+    """The message of an arming-group member that failed, naming the member by its HA name."""
+    if error is None:
+        return None
+    if isinstance(error, AccountRejectedError):
+        return _account_hint(serials, member_sn)
+    if isinstance(error, UnsupportedConnInitError):
+        name = (device_name(device) if device is not None else None) or _UNNAMED
+        return str(errors.connection_unsupported(name))
+    return serials.message(str(error), error.device_sns)
+
+
 def _error(err: EufySecurityError, serials: _Serials) -> tuple[str, str]:
     """The websocket error code and message of a library error."""
     text = serials.message(str(err), err.device_sns)
@@ -630,6 +650,19 @@ async def _answer(
     except ValueError as err:
         connection.send_error(
             msg["id"], websocket_api.ERR_INVALID_FORMAT, serials.message(str(err))
+        )
+        return
+    except UnsupportedConnInitError as err:
+        # Before UnsupportedError, which it is: the station's handshake reply, not the write.
+        unsupported = errors.station_connection_unsupported(target.coordinator)
+        _LOGGER.debug("HomeBase request not sent: %s", type(err).__name__)
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_HOME_ASSISTANT_ERROR,
+            str(unsupported),
+            translation_key=unsupported.translation_key,
+            translation_domain=unsupported.translation_domain,
+            translation_placeholders=unsupported.translation_placeholders,
         )
         return
     except EufySecurityError as err:
@@ -1054,20 +1087,13 @@ async def _ws_groups_activate(
         results: list[dict[str, Any]] = []
         for result in activation.results:
             device = serials.device(result.device_sn)
-            error = result.error
             results.append(
                 {
                     ATTR_DEVICE_ID: None if device is None else device.id,
                     "name": None if device is None else device_name(device),
                     "mode": mode_id(result.mode),
                     "outcome": str(result.outcome),
-                    "error": (
-                        None
-                        if error is None
-                        else _account_hint(serials, result.device_sn)
-                        if isinstance(error, AccountRejectedError)
-                        else serials.message(str(error), error.device_sns)
-                    ),
+                    "error": _member_error(serials, result.device_sn, device, result.error),
                 }
             )
         return {"results": results}

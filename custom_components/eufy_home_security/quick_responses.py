@@ -18,7 +18,8 @@ so nothing shows a played state. Errors, as the library guide maps them:
 32-bit int) are ``ServiceValidationError``s, nothing sent; a station refusal
 (``CommandRejectedError`` and its -103/-104 subclasses) names its code; no result or no
 list (``CommandNotAppliedError``, ``DeviceTimeoutError``) and an unreachable station are
-``HomeAssistantError``s.
+``HomeAssistantError``s, as is a station whose handshake reply has a form the library does
+not read (``UnsupportedConnInitError``, named as for any other command).
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from eufy_home_security import (
     QuickResponse,
     QuickResponseUnsupportedError,
     Station,
+    UnsupportedConnInitError,
     UnsupportedError,
     redact_serial,
 )
@@ -117,12 +119,16 @@ def request_failed(
 ) -> HomeAssistantError:
     """The translated error of a quick response list read or play that failed.
 
-    Checked in this order, because the classes nest: the library's refusal before
+    Checked in this order, because the classes nest: a station whose handshake reply has
+    a form the library does not read (``UnsupportedConnInitError``,
+    :func:`errors.station_connection_unsupported`), the library's refusal before
     sending (``QuickResponseUnsupportedError``, its ``reason``), any other
     ``UnsupportedError`` but the station's -103 (a device no station serves), a
     ``CameraWakeError`` (unreachable), the station's refusal with its code, no answer,
     then anything else as unreachable (session, key, cloud).
     """
+    if isinstance(err, UnsupportedConnInitError):
+        return errors.station_connection_unsupported(coordinator)
     device = device_name(coordinator, device_sn)
     station = errors.station_display_name(coordinator)
     if isinstance(err, QuickResponseUnsupportedError):

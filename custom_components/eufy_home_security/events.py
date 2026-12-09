@@ -34,7 +34,9 @@ shows or what the user must be told:
   between commands, so its connection events never touch availability: that follows
   the cached state and ``SubDeviceState.online``. A session lost to a rejected key
   raises the station's key-rejected issue, one lost to a key eufy serves unusable
-  (``CipherUnusableError``) its key-unusable issue, and a restored one clears both.
+  (``CipherUnusableError``) its key-unusable issue, one lost to a handshake reply the
+  library does not read (``UnsupportedConnInitError``) its connection-unsupported
+  issue, and a restored one clears them.
   One lost for a key the cloud does not hold (``CREDENTIALS_UNAVAILABLE``) raises the
   station's cipher-unavailable issue (cipher-key-missing for a keyless answer), which
   a restored session clears too.
@@ -167,6 +169,7 @@ from eufy_home_security import (
     StationsChanged,
     StationStateChanged,
     StorageChanged,
+    UnsupportedConnInitError,
     ZoomChanged,
     redact_serial,
 )
@@ -771,6 +774,10 @@ class EventRouter:
             errors.raise_key_rejected_issue(self._hass, self._entry, event.station_sn)
         elif isinstance(event.error, CipherUnusableError):
             errors.raise_key_unusable_issue(self._hass, self._entry, event.station_sn)
+        elif isinstance(event.error, UnsupportedConnInitError):
+            errors.raise_connection_unsupported_issue(
+                self._hass, self._entry, event.station_sn, event.error
+            )
         coordinator = self._coordinators.get(event.station_sn)
         if (
             not event.connected

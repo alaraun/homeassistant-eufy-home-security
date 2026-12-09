@@ -93,6 +93,7 @@ are offered, but none is tested:
 | T7000 | Network Video Recorder E5 | as the T9000 |
 | T8040 | MindBase | as the T9000 |
 | T8213 | Video Doorbell Dual S330 | **Detection radar mode** (Standard or Advanced) and nine radar distance selects, 1-5 each: **Detection radar sensitivity standard** (every angle at once) in Standard, **Detection radar sensitivity advanced angle a** to **h** (one per angle) in Advanced, each unavailable in the other mode; a mode change resets the distances, as in the eufy app. **Watch view mode** (the two cameras' live-view layout: picture-in-picture in a corner, split view or mirror) replaces **View mode**: an existing **View mode** entity becomes **Watch view mode** at the next start, with its entity id, history and automations; every option it had keeps its name, **Mirror Mode** is added |
+| T8506 | Smart Lock C220, on its own | a **Lock**, with lock and unlock over its own connection; its short connection reply is read as the eufy app reads it. One whose serial's 7th character is 8 goes through eufy's broker, which serves it no connection: both refused ([usage.md](usage.md#locks)) |
 | T8172E | eufyCam S4 or eufyCam Solo S4 (by serial or product code) | camera with battery, the **Light** light, a **Siren** and settings; behind a HomeBase pan/tilt, presets and zoom ([below](#pan-tilt-presets-and-zoom)), and live video except behind a HomeBase Mini (T8025); on its own no live video |
 
 Report what works and what does not ([below](#reporting-a-new-device)).

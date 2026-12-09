@@ -177,6 +177,10 @@ reloads the integration.
     connection to it (the library's MQTT client is missing from the install; the log says
     so);
   - a second lock or unlock while a command of the same lock still waits.
+- A lock whose station answers Home Assistant's connection in a form the integration
+  does not read yet fails each command at once with a message that says so, and the
+  station gets a [repair](troubleshooting.md#repair-connection-unsupported) naming the
+  reply; trying again does not help.
 - Unloading or reloading the account entry stops a waiting command; the call then ends
   with an error, and whether the lock moved shows with its next report.
 - Locked, unlocked, locking, unlocking and jammed as the lock reports them; passage mode

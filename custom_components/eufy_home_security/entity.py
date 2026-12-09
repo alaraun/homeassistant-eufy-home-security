@@ -17,6 +17,7 @@ from eufy_home_security import (
     EufySecurityError,
     StationState,
     SubDeviceState,
+    UnsupportedConnInitError,
     UnsupportedError,
     entity_unique_id,
 )
@@ -414,6 +415,13 @@ class EufySettingEntity(EufyDeviceEntity):
                 station_target=self._station_target(),
                 on_demand=self.coordinator.station.connects_on_demand,
             ) from err
+        except UnsupportedConnInitError as err:
+            # Before UnsupportedError: the station's handshake reply, not the write.
+            raise errors.setting_write_failed(
+                err,
+                self._write_target(),
+                station_name=errors.station_display_name(self.coordinator),
+            ) from err
         except UnsupportedError:
             # A write the library does not send: a programming error, not the device's answer.
             raise
@@ -453,7 +461,9 @@ class EufySettingEntity(EufyDeviceEntity):
             self.async_write_ha_state()
             raise errors.setting_write_unconfirmed(self._write_target()) from err
         except EufySecurityError as err:
-            if isinstance(err, UnsupportedError) and not isinstance(err, CommandError):
+            if isinstance(err, UnsupportedError) and not isinstance(
+                err, (CommandError, UnsupportedConnInitError)
+            ):
                 raise
             raise errors.setting_write_failed(
                 err,

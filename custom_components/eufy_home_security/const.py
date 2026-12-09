@@ -313,6 +313,9 @@ EXC_SESSION_REPLACED_SEE_REPAIRS: Final = "session_replaced_see_repairs"
 EXC_STATION_KEY_REJECTED: Final = "station_key_rejected"
 # An arm or disarm refused because eufy serves no key the station can use.
 EXC_STATION_KEY_UNUSABLE: Final = "station_key_unusable"
+# A command refused because the station's handshake reply has a form the library does not
+# read (UnsupportedConnInitError); no retry or key fetch changes it.
+EXC_CONNECTION_UNSUPPORTED: Final = "connection_unsupported"
 # An arm or disarm that needed eufy's cloud, which refused or was down.
 EXC_CLOUD_UNAVAILABLE: Final = "cloud_unavailable"
 # No cached device list and no cloud to fetch one from: setup retries.
@@ -466,6 +469,8 @@ ISSUE_CIPHER_KEY_MISSING: Final = "cipher_key_missing"
 # eufy serves a station a key that does not parse (the legacy RSA handshake); no
 # re-fetch helps, so the issue is not fixable.
 ISSUE_KEY_UNUSABLE: Final = "key_unusable"
+# A station whose handshake reply has a form the library does not read yet; not fixable.
+ISSUE_CONNECTION_UNSUPPORTED: Final = "connection_unsupported"
 # The account lists no devices in any eufy cloud region, and none is asked again.
 ISSUE_NO_DEVICES: Final = "no_devices"
 # Invitations sent to the account that it has not accepted in the eufy app.
