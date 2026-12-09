@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.06-1';
+const CARD_VERSION = '2026.12.09-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -1726,7 +1726,6 @@ class EufyCameraCard extends HTMLElement {
   // again when the tab is shown again. Around the browser's full screen the hide counts only from FS_HIDE_MS on, checked
   // by a timer and again when the page is shown (an app in the background may hold the page's timers).
   _visibility() {
-    if (document.hidden) this._live?.talkback?.stop();
     this._playVis();
     clearTimeout(this._visT);
     this._visT = null;

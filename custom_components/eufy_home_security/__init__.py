@@ -757,6 +757,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> boo
     router.async_stop_consuming()
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        await talkback.async_stop_entry(hass, entry.entry_id)
         errors.delete_reload_scoped_issues(hass, entry)
         if entry.disabled_by is not None:
             errors.delete_variant_reset_issue(hass, entry)

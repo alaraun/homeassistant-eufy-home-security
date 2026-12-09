@@ -23,26 +23,21 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
 import probatio as vol
 from homeassistant.components import websocket_api
-from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import entity_registry as er
 from homeassistant.util.hass_dict import HassKey
 
-from eufy_home_security import Station, entity_unique_id, redact_serial
+from eufy_home_security import redact_serial
 
 from . import detections, errors, presets
-from .const import ATTR_PRESET, CAMERA_KEY, DOMAIN, PRESET_MAX_INDEX
-
-if TYPE_CHECKING:
-    from .runtime import EufyConfigEntry
+from .camera_target import ERR_UNAVAILABLE, CameraTargetError, get_camera_target
+from .const import ATTR_PRESET, DOMAIN, PRESET_MAX_INDEX
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,38 +49,7 @@ _MAX_BASE64_CHARS: Final = 4 * -(-PRESET_IMAGE_MAX_BYTES // 3)
 _JPEG_SOI: Final = b"\xff\xd8"
 ATTR_IMAGE: Final = "image"
 
-ERR_NOT_FOUND: Final = "not_found"
-ERR_UNAVAILABLE: Final = "unavailable"
-
 _REGISTERED: HassKey[bool] = HassKey(f"{DOMAIN}_preset_upload")
-
-
-class _Refused(Exception):
-    """A request answered with an error code and a plain message."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-def _camera(hass: HomeAssistant, entity_id: str) -> tuple[EufyConfigEntry, Station, str]:
-    """The loaded entry, the station and the serial of this integration's camera ``entity_id``."""
-    registered = er.async_get(hass).async_get(entity_id)
-    if (
-        registered is None
-        or registered.platform != DOMAIN
-        or registered.domain != CAMERA_DOMAIN
-        or registered.config_entry_id is None
-    ):
-        raise _Refused(ERR_NOT_FOUND, "Not a camera of this integration")
-    entry: EufyConfigEntry | None = hass.config_entries.async_get_entry(registered.config_entry_id)
-    if entry is None or entry.state is not ConfigEntryState.LOADED:
-        raise _Refused(ERR_UNAVAILABLE, "The camera's account is not loaded")
-    for coordinator in entry.runtime_data.coordinators.values():
-        for device_sn in detections.paired_device_kinds(coordinator.station):
-            if entity_unique_id(device_sn, CAMERA_KEY) == registered.unique_id:
-                return entry, coordinator.station, device_sn
-    raise _Refused(ERR_NOT_FOUND, "Not a camera of this integration")
 
 
 def _jpeg(text: str) -> bytes:
@@ -118,7 +82,7 @@ async def _ws_preset_image(
     """Keep the card's picture as a set slot's preset image."""
     index: int = msg[ATTR_PRESET]
     try:
-        entry, station, device_sn = _camera(hass, msg[ATTR_ENTITY_ID])
+        entry, station, device_sn = get_camera_target(hass, msg[ATTR_ENTITY_ID])
         serial = redact_serial(device_sn)
         if not detections.has_preset_entities(station, device_sn):
             raise errors.presets_unsupported()
@@ -127,8 +91,8 @@ async def _ws_preset_image(
             raise errors.preset_not_set(index)
         jpeg = _jpeg(msg[ATTR_IMAGE])
         if not await entry.runtime_data.presets.async_store_image(device_sn, index, jpeg):
-            raise _Refused(ERR_UNAVAILABLE, "The camera's account is unloading")
-    except _Refused as err:
+            raise CameraTargetError(ERR_UNAVAILABLE, "The camera's account is unloading")
+    except CameraTargetError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
     except HomeAssistantError as err:

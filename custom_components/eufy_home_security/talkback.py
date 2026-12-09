@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
 import logging
 from contextlib import AbstractAsyncContextManager
 from secrets import token_hex
@@ -20,8 +19,8 @@ from homeassistant.util.hass_dict import HassKey
 from eufy_home_security.exceptions import EufySecurityError
 
 from . import runtime
+from .camera_target import CameraTargetError, get_camera_target
 from .const import DOMAIN
-from .preset_upload import _camera, _Refused
 
 _LOGGER = logging.getLogger(__name__)
 _API = f"{DOMAIN}/talkback"
@@ -74,10 +73,10 @@ class _Encoder:
         ]
 
 
-def _target(hass: HomeAssistant, entity_id: str) -> _LiveTalkback | None:
+def _target(hass: HomeAssistant, entity_id: str) -> tuple[str, _LiveTalkback] | None:
     try:
-        entry, station, serial = _camera(hass, entity_id)
-    except _Refused:
+        entry, station, serial = get_camera_target(hass, entity_id)
+    except CameraTargetError:
         return None
     # The published SDK predates talkback. Keep it usable while the SDK change is reviewed.
     supports_talkback = getattr(station, "supports_talkback", None)
@@ -87,7 +86,7 @@ def _target(hass: HomeAssistant, entity_id: str) -> _LiveTalkback | None:
     broadcast = manager.broadcast(serial) if manager else None
     if not callable(getattr(broadcast, "async_talkback", None)):
         return None
-    return cast(_LiveTalkback, broadcast)
+    return entry.entry_id, cast(_LiveTalkback, broadcast)
 
 
 class _Session:
@@ -99,6 +98,7 @@ class _Session:
         connection: websocket_api.ActiveConnection,
         request_id: int,
         entity_id: str,
+        entry_id: str,
         broadcast: _LiveTalkback,
         rate: int,
     ) -> None:
@@ -106,6 +106,7 @@ class _Session:
         self.connection = connection
         self.request_id = request_id
         self.entity_id = entity_id
+        self.entry_id = entry_id
         self.broadcast = broadcast
         self.rate = rate
         self.token = token_hex(12)
@@ -192,12 +193,12 @@ def _start(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     entity_id = msg["entity_id"]
-    broadcast = (
+    target = (
         _target(hass, entity_id)
         if connection.user.permissions.check_entity(entity_id, POLICY_CONTROL)
         else None
     )
-    if broadcast is None:
+    if target is None:
         connection.send_error(
             msg["id"], "talkback_unavailable", "Talkback is unavailable for this camera."
         )
@@ -208,7 +209,10 @@ def _start(
             msg["id"], "talkback_busy", "Someone is already using this camera's microphone control."
         )
         return
-    session = _Session(hass, connection, msg["id"], entity_id, broadcast, msg["sample_rate"])
+    entry_id, broadcast = target
+    session = _Session(
+        hass, connection, msg["id"], entity_id, entry_id, broadcast, msg["sample_rate"]
+    )
     sessions[entity_id] = session
     connection.subscriptions[msg["id"]] = session.stop
     connection.send_result(msg["id"])
@@ -242,7 +246,7 @@ def _audio(
         return
     try:
         pcm = base64.b64decode(msg["pcm"], validate=True)
-    except ValueError, binascii.Error:
+    except ValueError:
         pcm = b""
     if len(pcm) != session.byte_count:
         connection.send_error(msg["id"], "talkback_invalid_audio", "Invalid microphone frame.")
@@ -257,3 +261,15 @@ def async_setup(hass: HomeAssistant) -> None:
     hass.data[_SESSIONS] = {}
     for command in (_status, _start, _audio):
         websocket_api.async_register_command(hass, command)
+
+
+async def async_stop_entry(hass: HomeAssistant, entry_id: str) -> None:
+    """End this account's microphone sessions before closing its station sessions."""
+    tasks = []
+    for session in hass.data.get(_SESSIONS, {}).values():
+        if session.entry_id == entry_id:
+            session.stop()
+            if session.task is not None:
+                tasks.append(session.task)
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)

@@ -156,10 +156,13 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     (unless the card sets `capture_entity`).
   - Live: a bar with Stop, ∞, Record, sound (starts muted) and presets.
   - **Talk** appears in the live bar for a T8210 video doorbell paired with a T8030 HomeBase 3. Open
-    the dashboard over HTTPS, press the microphone button and allow access to the browser microphone.
-    The camera audio unmutes when the microphone starts. Press **Stop talking** to end the session,
-    or close the live view. Switching cameras or hiding the dashboard also closes the microphone.
-    Talk requires control permission for the camera.
+    the dashboard over HTTPS, press the microphone button and allow microphone access. The Home
+    Assistant Companion app also needs microphone permission in the device's system settings.
+    Microphone audio goes over the browser's authenticated connection to Home Assistant, which forwards
+    it to the HomeBase on your network without saving it. The camera audio unmutes when Talk starts.
+    Press **Stop talking** to end the session. Talk also ends when the live view closes or reaches its
+    time limit, when you switch cameras, or when you hide the dashboard. Talk requires control
+    permission for the camera.
   - Full screen: the button at the top right of the picture, idle or live (during live view also in the header
     menu). Where the browser lets the page go full screen, the picture fills the screen; where it does not (the
     Home Assistant app on an iPhone or iPad, a dashboard added to the Home Screen), it fills the app's window

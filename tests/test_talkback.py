@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import pytest
+from conftest import SYNTHETIC, entity_id_for, set_up_warm
+from eufy_home_security import EufySecurity
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.eufy_home_security import talkback
+from custom_components.eufy_home_security.const import CAMERA_KEY
 
 _API = "eufy_home_security/talkback"
 _ENTITY = "camera.test_doorbell"
@@ -61,7 +64,7 @@ async def test_only_the_owner_can_send_audio_and_disconnect_releases_talkback(
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
     probe = _SessionProbe()
-    monkeypatch.setattr(talkback, "_target", lambda _hass, _entity: probe)
+    monkeypatch.setattr(talkback, "_target", lambda _hass, _entity: ("test-account", probe))
     talkback.async_setup(hass)
     owner = await hass_ws_client(hass)
     other = await hass_ws_client(hass)
@@ -89,3 +92,28 @@ async def test_only_the_owner_can_send_audio_and_disconnect_releases_talkback(
     await other.send_json({**start, "id": 3})
     assert (await other.receive_json())["success"]
     assert (await other.receive_json())["event"]["state"] == "ready"
+
+
+async def test_unloading_the_account_ends_talkback_on_an_open_connection(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = await set_up_warm(hass, seed_warm_cache)
+    entity = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, CAMERA_KEY)
+    probe = _SessionProbe()
+    monkeypatch.setattr(talkback, "_target", lambda _hass, _entity: (entry.entry_id, probe))
+    owner = await hass_ws_client(hass)
+    await owner.send_json(
+        {"id": 1, "type": f"{_API}/start", "entity_id": entity, "sample_rate": 16000}
+    )
+    assert (await owner.receive_json())["success"]
+    started = (await owner.receive_json())["event"]
+    assert started["state"] == "ready"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    assert probe.exited.is_set()
+    assert (await owner.receive_json())["event"] == {"state": "stopped", "error": None}

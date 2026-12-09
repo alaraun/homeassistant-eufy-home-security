@@ -32,11 +32,20 @@ from eufy_home_security.devices.model_settings import (
     mode_table_settings,
     settings_of,
 )
+from homeassistant.components.websocket_api.const import DOMAIN as WEBSOCKET_DOMAIN
+from homeassistant.core import HomeAssistant
 
-from custom_components.eufy_home_security import card, const, preset_upload, station_recordings
+from custom_components.eufy_home_security import (
+    card,
+    const,
+    preset_upload,
+    station_recordings,
+    talkback,
+)
 
 _ROOT: Final = Path(__file__).resolve().parent.parent / "custom_components" / "eufy_home_security"
 _SOURCE: Final = card.CARD_FILE.read_text(encoding="utf-8")
+_TALKBACK_SOURCE: Final = card.CARD_FILE.with_name("eufy-talkback.js").read_text(encoding="utf-8")
 _STRINGS: Final = json.loads((_ROOT / "strings.json").read_text(encoding="utf-8"))
 
 # Attributes Home Assistant itself sets on states.
@@ -346,9 +355,34 @@ def test_the_preset_picture_the_card_sends_fits_the_command() -> None:
     assert int(slots.group(1)) == MAX_PRESET_SLOTS
 
 
-def _names_ws(name: str) -> str:
+@pytest.mark.parametrize(
+    ("source", "prefix", "suffix", "command", "fields"),
+    [
+        (_SOURCE, "DOMAIN", "talkback/status", "status", {"entity_id"}),
+        (_TALKBACK_SOURCE, "API", "start", "start", {"entity_id", "sample_rate"}),
+        (_TALKBACK_SOURCE, "API", "audio", "audio", {"entity_id", "token", "pcm"}),
+    ],
+    ids=["status", "start", "audio"],
+)
+async def test_the_card_sends_registered_talkback_commands_with_their_schema_fields(
+    hass: HomeAssistant, source: str, prefix: str, suffix: str, command: str, fields: set[str]
+) -> None:
+    """Status, start and audio each send the fields their registered handler takes."""
+    talkback.async_setup(hass)
+    request = re.search(rf"\{{\s*type:\s*`\$\{{{prefix}\}}/{suffix}`,([^}}]+)\}}", source)
+    assert request, f"the card's talkback {command} request"
+    sent = {part.partition(":")[0].strip() for part in request[1].split(",") if part.strip()}
+    command_type = f"{_names_ws(prefix, source)}/{suffix}"
+    assert command_type == f"eufy_home_security/talkback/{command}"
+    assert command_type in hass.data[WEBSOCKET_DOMAIN]
+    _, schema = hass.data[WEBSOCKET_DOMAIN][command_type]
+    accepted = {str(key) for key in schema.schema} - {"type", "id"}
+    assert sent == accepted == fields
+
+
+def _names_ws(name: str, source: str = _SOURCE) -> str:
     """The string a ``const <name> = '<value>'`` line of the card holds."""
-    match = re.search(rf"const {name} = '([^']+)';", _SOURCE)
+    match = re.search(rf"const {name} = '([^']+)';", source)
     assert match, name
     return match.group(1)
 
