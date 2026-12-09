@@ -7,8 +7,10 @@ segment is checked as a player reads it: with its own init, by its boxes.
 from __future__ import annotations
 
 import io
+import itertools
 import logging
 import struct
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -16,7 +18,7 @@ from typing import Any
 
 import av
 import pytest
-from recording_media import Part, audio_only, make_ts
+from recording_media import Part, audio_only, make_sections, make_ts
 
 from custom_components.eufy_home_security import recording_hls
 from custom_components.eufy_home_security.recording_hls import (
@@ -123,6 +125,27 @@ def _source_counts(data: bytes) -> tuple[int, int]:
     return len(video), len(audio)
 
 
+def _source_audio_dts(data: bytes) -> list[int]:
+    """The DTS of a TS's audio packets, in 90 kHz ticks."""
+    container = av.open(io.BytesIO(data), mode="r", format="mpegts")
+    dts = [
+        p.dts for p in container.demux(container.streams.audio[0]) if p.size and p.dts is not None
+    ]
+    container.close()
+    return dts
+
+
+def _audio_dts(init: bytes, segment: Segment) -> list[Fraction]:
+    """The DTS of a segment's audio packets read with ``init``, in seconds."""
+    container = av.open(io.BytesIO(init + segment.data), mode="r")
+    sound = container.streams.audio[0]
+    base = sound.time_base
+    assert base is not None
+    dts = [p.dts * base for p in container.demux(sound) if p.size and p.dts is not None]
+    container.close()
+    return dts
+
+
 # ── segment cuts ──────────────────────────────────────────────────────────────
 
 
@@ -217,6 +240,7 @@ class _EditedInput:
         self._edit = edit
         self._kind = kind
         self.streams = container.streams
+        self.closed = False
 
     def demux(self, *args: Any) -> Iterator[Any]:
         index = 0
@@ -227,6 +251,7 @@ class _EditedInput:
             yield packet
 
     def close(self) -> None:
+        self.closed = True
         self._container.close()
 
 
@@ -508,6 +533,156 @@ def test_keyframes_that_repeat_the_same_sets_start_no_new_init(
     assert result.inits == 1
     assert len(published.segments) == 3
     assert calls == []
+
+
+# ── sections: a video-codec change ────────────────────────────────────────────
+
+
+def _remux_sections(
+    data: bytes, offsets: tuple[int, ...], chunk: int = 7_520
+) -> tuple[Published, recording_hls.RemuxResult]:
+    """Feed each section in chunks, marking where each later one starts, as a play's
+    ``on_section`` does; end the input, run the remux in this thread."""
+    published = Published()
+    remuxer = TsRemuxer(published.init, published.segment)
+    for start, end in zip(offsets, (*offsets[1:], len(data)), strict=True):
+        if start:
+            remuxer.section()
+        for at in range(start, end, chunk):
+            remuxer.feed(data[at : min(at + chunk, end)])
+    remuxer.finish()
+    return published, remuxer.run()
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(("libx265", b"hvc1"), ("libx264", b"avc1")), (("libx264", b"avc1"), ("libx265", b"hvc1"))],
+    ids=["hevc-to-h264", "h264-to-hevc"],
+)
+def test_a_section_of_another_codec_is_read_into_a_new_init_on_the_same_timeline(
+    first: tuple[str, bytes], second: tuple[str, bytes]
+) -> None:
+    """The first section's last segment ends at the section's end; the next section
+    starts a new init tagged by its own codec, at its own size, and every frame of both
+    decodes, each segment with its own init, on one timeline."""
+    data, offsets = make_sections(
+        ((first[0], Part(320, 240, 3.0)), (second[0], Part(352, 288, 3.0)))
+    )
+    published, result = _remux_sections(data, offsets)
+
+    assert published.order == ["init0", "seg0", "seg1", "init1", "seg2", "seg3"]
+    assert [s.init for s in published.segments] == [0, 0, 1, 1]
+    assert [round(s.duration, 3) for s in published.segments] == [2.0, 1.0, 2.0, 1.0]
+    assert (result.sections, result.inits, result.video_packets) == (2, 2, 90)
+    assert first[1] in published.inits[0] and second[1] not in published.inits[0]
+    assert second[1] in published.inits[1] and first[1] not in published.inits[1]
+    assert _tkhd_size(published.inits[1]) == (352, 288)
+    start = 0.0
+    frames = audio = 0
+    audio_dts: list[Fraction] = []
+    for segment in published.segments:
+        decoded = _decode(published.inits[segment.init], segment)
+        assert decoded.sizes == {(320, 240) if segment.init == 0 else (352, 288)}
+        assert float(decoded.first_pts) == pytest.approx(start, abs=0.001)
+        start += segment.duration
+        frames += decoded.frames
+        audio += decoded.audio_frames
+        audio_dts += _audio_dts(published.inits[segment.init], segment)
+    assert frames == 90
+    # Audio DTS increase over the whole play: a later section's audio frame whose DTS
+    # is not after the previous section's last one (its encoder's priming frame) is
+    # left out; the rest, before its own keyframe included, is on the timeline.
+    assert all(a < b for a, b in itertools.pairwise(audio_dts))
+    earlier = _source_audio_dts(data[: offsets[1]])
+    later = [dts for dts in _source_audio_dts(data[offsets[1] :]) if dts > earlier[-1]]
+    assert audio == _source_counts(data[: offsets[1]])[1] + len(later)
+    assert len(audio_dts) == audio
+
+
+def test_a_section_after_a_size_change_takes_its_own_size_and_sets() -> None:
+    """A section that follows a picture-size change of the section before starts from
+    its own stream's size and parameter sets, not the ones the change left."""
+    data, offsets = make_sections(
+        (
+            ("libx265", (Part(320, 240, 2.0), Part(352, 288, 2.0))),
+            ("libx264", Part(320, 240, 2.0)),
+        )
+    )
+    published, result = _remux_sections(data, offsets)
+
+    assert [s.init for s in published.segments] == [0, 1, 2]
+    assert [_tkhd_size(published.inits[i]) for i in range(3)] == [
+        (320, 240),
+        (352, 288),
+        (320, 240),
+    ]
+    assert _decode(published.inits[2], published.segments[2]).sizes == {(320, 240)}
+    assert result.video_packets == 90
+
+
+def test_a_section_whose_first_dts_reaches_back_keeps_its_keyframe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A section's first keyframe whose DTS lead reaches the previous section's last DTS
+    (a fixed lead longer than the frame interval) is kept, just after it: the section
+    starts at that keyframe, not at its next one. Each section's demuxer is closed."""
+    real_open = av.open
+    opened: list[_EditedInput] = []
+
+    def reaching_back(index: int, packet: Any) -> None:
+        _library_style(index, packet)
+        if index == 0:
+            packet.dts = packet.pts - 12_000
+
+    def edited_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        container = real_open(file, *args, **kwargs)
+        if isinstance(file, recording_hls._QueueReader):
+            opened.append(_EditedInput(container, reaching_back))
+            return opened[-1]
+        return container
+
+    monkeypatch.setattr(av, "open", edited_open)
+    data, offsets = make_sections(
+        (("libx265", Part(320, 240, 3.0)), ("libx264", Part(352, 288, 3.0)))
+    )
+    published, result = _remux_sections(data, offsets)
+    monkeypatch.undo()
+
+    assert result.video_packets == 90
+    assert [round(s.duration, 3) for s in published.segments] == [2.0, 1.0, 2.0, 1.0]
+    assert sum(_decode(published.inits[s.init], s).frames for s in published.segments) == 90
+    assert [c.closed for c in opened] == [True, True]
+
+
+def test_an_abort_in_a_later_section_publishes_nothing_more() -> None:
+    """Aborted while the next section's demuxer waits for its bytes: the first
+    section's segments are out, nothing of the next one is published, and the remux
+    returns."""
+    data, offsets = make_sections(
+        (("libx265", Part(320, 240, 3.0)), ("libx264", Part(352, 288, 3.0)))
+    )
+    published = Published()
+    first_done = threading.Event()
+
+    def segment(item: Segment) -> None:
+        published.segment(item)
+        if len(published.segments) == 2:
+            first_done.set()
+
+    remuxer = TsRemuxer(published.init, segment)
+    remuxer.feed(data[: offsets[1]])
+    remuxer.section()
+    remuxer.feed(data[offsets[1] : offsets[1] + 188])
+    thread = threading.Thread(target=remuxer.run)
+    thread.start()
+    assert first_done.wait(10)
+
+    remuxer.abort()
+    thread.join(10)
+
+    assert not thread.is_alive()
+    assert [s.init for s in published.segments] == [0, 0]
+    assert list(published.inits) == [0]
 
 
 # ── unreadable input and aborts ───────────────────────────────────────────────

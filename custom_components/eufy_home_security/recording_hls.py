@@ -6,13 +6,17 @@ publishes an init section per picture format and one fMP4 segment per cut;
 :class:`HlsPlaylist` holds them on the event loop and renders the media playlist.
 
 - A segment is cut at the first video keyframe at least ``SEGMENT_SECONDS`` after its
-  start, at a parameter-set change, and at the end of the input: nothing is held back.
+  start, at a parameter-set change, at a section's end and at the end of the input:
+  nothing is held back.
 - Every segment shares one timeline: timestamps are moved by one offset (the first
   keyframe is shown at 0, so a player's start at 0 has no gap to skip); fragments
   carry their own decode time.
 - HEVC is tagged ``hvc1`` (Safari's requirement), which keeps the parameter sets in the
   init only: a change of the VPS/SPS/PPS (tracked by type and ID) starts a new init,
   a discontinuity in the playlist. H.264 stays ``avc1``.
+- A recording whose video codec changes midway comes as sections, each a TS of its own
+  (the library's ``ClipSection``): :meth:`TsRemuxer.section` marks where the next one
+  starts, and it is read by a demuxer of its own into a new init, on the same timeline.
 - :class:`HlsPlaylist` keeps at most ``max_bytes`` of media; past it the oldest
   segments leave the playlist, which then is a sliding window.
 """
@@ -85,6 +89,7 @@ class RemuxResult:
     segments: int
     inits: int
     video_packets: int
+    sections: int
     media_seconds: float
     cpu_seconds: float
 
@@ -222,26 +227,42 @@ def audio_specific_config(profile: str | None, sample_rate: int, channels: int) 
 # ── the remux thread ───────────────────────────────────────────────────────────
 
 
+# Queued between two sections' bytes: the reader ends the current section there.
+_SECTION_END: Final = object()
+
+
 class _QueueReader:
-    """A non-seekable file over a queue of byte chunks; None ends it."""
+    """A non-seekable file over a queue of byte chunks; None ends it, ``_SECTION_END``
+    ends the current section until :meth:`next_section`."""
 
     def __init__(self) -> None:
-        self.chunks: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+        self.chunks: queue.SimpleQueue[bytes | object | None] = queue.SimpleQueue()
         self._buffer = b""
         self._eof = False
+        self._ended = False
 
     def read(self, size: int = -1) -> bytes:
         while not self._buffer and not self._eof:
             chunk = self.chunks.get()
             if chunk is None:
+                self._eof = self._ended = True
+            elif chunk is _SECTION_END:
                 self._eof = True
             else:
+                assert isinstance(chunk, bytes)
                 self._buffer = chunk
         if size < 0 or size >= len(self._buffer):
             data, self._buffer = self._buffer, b""
             return data
         data, self._buffer = self._buffer[:size], self._buffer[size:]
         return data
+
+    def next_section(self) -> bool:
+        """Read on past a section's end; False once the input itself has ended."""
+        if self._ended:
+            return False
+        self._eof = False
+        return True
 
 
 def _split_init(data: bytes) -> tuple[bytes, bytes]:
@@ -260,9 +281,10 @@ def _split_init(data: bytes) -> tuple[bytes, bytes]:
 class TsRemuxer:
     """Repackages one MPEG-TS into fMP4 segments, in the thread that calls :meth:`run`.
 
-    :meth:`feed`, :meth:`finish` and :meth:`abort` are safe from any thread. ``on_init``
-    gets ``(index, init bytes)`` before the first segment that uses it, ``on_segment``
-    each :class:`Segment` in order; both are called from the remux thread.
+    :meth:`feed`, :meth:`section`, :meth:`finish` and :meth:`abort` are safe from any
+    thread. ``on_init`` gets ``(index, init bytes)`` before the first segment that uses
+    it, ``on_segment`` each :class:`Segment` in order; both are called from the remux
+    thread.
     """
 
     def __init__(
@@ -280,6 +302,7 @@ class TsRemuxer:
         self._hevc = False
         self._sets: dict[tuple[int, int], bytes] = {}
         self._format: _Format | None = None
+        self._sections = 0
         self._init = -1
         self._init_sent = -1
         self._sequence = 0
@@ -303,6 +326,11 @@ class TsRemuxer:
     def feed(self, data: bytes) -> None:
         """Queue TS bytes."""
         self._reader.chunks.put(data)
+
+    def section(self) -> None:
+        """The bytes fed from here on are the next section: a TS of its own, read by a
+        new demuxer into a new init."""
+        self._reader.chunks.put(_SECTION_END)
 
     def finish(self) -> None:
         """End the input: the rest is repackaged and the last segment published."""
@@ -328,21 +356,41 @@ class TsRemuxer:
             segments=self._sequence,
             inits=self._init + 1,
             video_packets=self._video_packets,
+            sections=self._sections,
             media_seconds=float(self._media_ticks * self._time_base),
             cpu_seconds=time.thread_time() - cpu,
         )
 
     def _run(self) -> None:
+        while self._read_section():
+            if not self._reader.next_section():
+                break
+            # The next section opens its own init at its first keyframe.
+            if self._out is not None:
+                self._close_segment(self._end_pts())
+            assert self._input is not None
+            self._input.close()
+            self._input = None
+        if self._aborted.is_set():
+            return
+        if self._out is None:
+            raise RemuxError("no video keyframe")
+        self._close_segment(self._end_pts())
+
+    def _read_section(self) -> bool:
+        """Repackage the current section with a demuxer of its own; False once aborted."""
         try:
             self._input = av.open(self._reader, mode="r", format="mpegts")
         except av.FFmpegError as err:
             if self._aborted.is_set():
-                return
+                return False
             raise RemuxError(f"unreadable input ({type(err).__name__})") from err
         if not self._input.streams.video:
             raise RemuxError("no video stream")
+        self._sections += 1
         self._video = self._input.streams.video[0]
         self._audio = self._input.streams.audio[0] if self._input.streams.audio else None
+        self._format = None
         if self._audio is not None:
             audio = self._audio.codec_context
             self._asc = audio_specific_config(
@@ -357,13 +405,12 @@ class TsRemuxer:
         if rate:
             self._frame_guess = max(1, round(1 / (rate * self._time_base)))
         extradata = self._video.codec_context.extradata
-        if extradata:
-            self._sets = parameter_sets(extradata, self._hevc)
+        self._sets = parameter_sets(extradata, self._hevc) if extradata else {}
         streams = [self._video] + ([self._audio] if self._audio is not None else [])
         try:
             for packet in self._input.demux(streams):
                 if self._aborted.is_set():
-                    return
+                    return False
                 if packet.size == 0:
                     continue
                 if packet.stream is self._video:
@@ -372,11 +419,9 @@ class TsRemuxer:
                     self._audio_packet(packet)
         except av.FFmpegError as err:
             if self._aborted.is_set():
-                return
+                return False
             raise RemuxError(f"input broke off ({type(err).__name__})") from err
-        if self._out is None:
-            raise RemuxError("no video keyframe")
-        self._close_segment(self._end_pts())
+        return not self._aborted.is_set()
 
     def _end_pts(self) -> int:
         return self._media_ticks
@@ -396,6 +441,9 @@ class TsRemuxer:
             self._origin = packet.pts
         dts = packet.dts - self._origin
         pts = packet.pts - self._origin
+        if self._out is None and self._last_dts is not None and dts <= self._last_dts:
+            # A later section's first keyframe: its DTS lead may reach into the section before.
+            dts = self._last_dts + 1
         if pts < 0 or (self._last_dts is not None and dts <= self._last_dts) or pts < dts:
             return
         if packet.is_keyframe:
@@ -425,9 +473,10 @@ class TsRemuxer:
         """Cut before ``packet`` where due; a parameter-set change starts a new init."""
         new_format = self._new_format(bytes(packet))
         if self._out is None:
+            # The first keyframe of a section: an init of its own.
             if new_format is not None:
                 self._format = new_format
-            self._init = 0
+            self._init += 1
             self._open_segment(pts)
             return
         due = (pts - self._segment_start) * self._time_base >= SEGMENT_SECONDS

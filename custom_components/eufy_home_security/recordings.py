@@ -29,18 +29,23 @@ finished and stored by ``history.EventHistory.async_save_clip``:
   pass that stops resumes at the last day it finished or the day it stopped on.
 - **Names.** A recording whose detection's still was written takes that still's stamp
   and kind (the history notes them per camera and ``record_id``), so a browser pairs
-  the two by name; any other is named by the recording's start, kind ``event``.
-- **Once.** Each stored recording is kept in a ``Store`` per entry under its station
-  and ``record_id`` (:func:`record_key`; ids are per station) with its start and file
-  name, pruned with the retention, so a restart downloads nothing again and a file
-  the user deleted is not fetched back. A record whose start differs from the row's
-  is another recording under a reused id: it does not count as stored. A download
-  that fails or comes back incomplete keeps nothing and is tried again on a later
-  pass, up to three attempts; one cut at a video-codec change (``ended_early``) is
-  cut there on every try, so it is given up at once. A recording under the owner's
-  cloud cipher that the library could not open (``EndToEndEncryptedError``: a key fetch
-  still running, no usable key) or whose key fetch failed (``CommunicationError``) is
-  tried again like any failure.
+  the two by name; any other is named by the recording's start, kind ``event``. A
+  recording whose video codec changes midway is downloaded whole, as sections
+  (``on_section``), and stored as one MP4 per section: each later one named by the
+  first name's moment plus its offset into the recording (``history.section_moments``).
+- **Once.** Each stored recording is kept in a ``Store`` per entry under its station and
+  ``record_id`` (:func:`record_key`; ids are per station) with its start and file name,
+  pruned with the retention, so a restart downloads nothing again and a file the user
+  deleted is not fetched back. A record whose start differs from the row's is another
+  recording under a reused id: it does not count as stored. A download that fails or
+  comes back incomplete keeps nothing and is tried again on a later pass, up to three
+  attempts; one the library cuts at a video-codec change (``ended_early``) is cut there
+  on every try, so it is given up at once. The Store's migration to minor 3 drops such
+  give-ups of a minor-2 Store, and the sync lists once from the earliest of them
+  (``relist``, moved on as a pass finishes each day), so they are copied in sections. A
+  recording under the owner's cloud cipher that the library could not open
+  (``EndToEndEncryptedError``: a key fetch still running, no usable key) or whose key
+  fetch failed (``CommunicationError``) is tried again like any failure.
 - **PIN-protected.** A recording end-to-end encrypted with the eufy app's Local Advanced
   Encryption (``PinProtectedKeyError``, refused by the library before anything is sent)
   is given up at once without the warning, counted apart, noted in the Store with its
@@ -59,7 +64,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -77,6 +82,7 @@ from eufy_home_security import (
     IncompleteReason,
     MediaClip,
     PinProtectedKeyError,
+    SectionCallback,
     SecurityEvent,
     Station,
     redact_serial,
@@ -107,7 +113,8 @@ _INCOMPLETE_WORDS: Final[dict[IncompleteReason | None, str]] = {
 
 _STORE_VERSION: Final = 1
 # 2: records keyed by station and record id (record_key), not by record id alone.
-_STORE_MINOR_VERSION: Final = 2
+# 3: give-ups cut at a video-codec change dropped once, so the sync copies them in sections.
+_STORE_MINOR_VERSION: Final = 3
 # The kind of a recording whose detection's still is unknown.
 _EVENT_KIND: Final = "event"
 # Rows that started up to this long before the newest stored one are listed again.
@@ -135,7 +142,8 @@ def record_key(station_sn: str, record_id: int) -> str:
 
 
 class _RecordStore(Store[dict[str, Any]]):
-    """The stored-recordings document; minor 1 keyed records by record id alone."""
+    """The stored-recordings document; minor 1 keyed records by record id alone, minor 2
+    kept the give-ups cut at a video-codec change."""
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         super().__init__(
@@ -146,6 +154,10 @@ class _RecordStore(Store[dict[str, Any]]):
         self, old_major_version: int, old_minor_version: int, old_data: Any
     ) -> dict[str, Any]:
         """Key each record by its noted station; a record that names none is dropped.
+        From minor 2 and before, drop each give-up cut at a video-codec change (``cut``
+        True, no ``file``) and note per station the earliest start dropped (``relist``):
+        the library goes on past the change in sections, so the sync lists from there
+        once and copies them within the retention. Other give-ups stay.
 
         A key that is already its station's :func:`record_key` stays: a release on
         minor 1 saves a minor-2 document back as it read it.
@@ -157,7 +169,7 @@ class _RecordStore(Store[dict[str, Any]]):
         data = dict(old_data)
         records = data.get("records")
         if old_minor_version < 2 and isinstance(records, Mapping):
-            data["records"] = {
+            records = data["records"] = {
                 record_key(station, record_id): record
                 for key, record in records.items()
                 if isinstance(record, Mapping)
@@ -165,6 +177,22 @@ class _RecordStore(Store[dict[str, Any]]):
                 and station
                 and (record_id := _record_id(str(key), station)) is not None
             }
+        if old_minor_version < 3 and isinstance(records, Mapping):
+            cut = {
+                key: record
+                for key, record in records.items()
+                if isinstance(record, Mapping)
+                and record.get("cut") is True
+                and record.get("file") is None
+            }
+            data["records"] = {key: record for key, record in records.items() if key not in cut}
+            relist: dict[str, datetime] = {}
+            for record in cut.values():
+                station, started = record.get("station"), _parse(record.get("started"))
+                if isinstance(station, str) and station and started is not None:
+                    relist[station] = min(started, relist.get(station, started))
+            if relist:
+                data["relist"] = {station: at.isoformat() for station, at in relist.items()}
         return data
 
 
@@ -193,20 +221,26 @@ class StoredFile:
     """Where a stored recording's MP4 was written: its camera folder and file name.
 
     ``folder`` is None for a record that names none; the camera's current folder is
-    meant then.
+    meant then. ``sections`` names the MP4s of a recording's later sections (a
+    video-codec change) in the same folder, in order.
     """
 
     folder: str | None
     file: str
+    sections: tuple[str, ...] = ()
 
 
 class StoredRecordings:
     """One entry's record of the recordings stored in the history, and the one way in.
 
     Per :func:`record_key`: ``file`` (None: given up), ``folder``, ``station``,
-    ``device`` and ``started``; a give-up for a cut at a video-codec change also notes
-    ``cut`` True, one for the PIN-protected key ``pin_protected`` True and the camera.
-    ``since`` is the event-videos mark: the sync lists nothing before it.
+    ``device`` and ``started``, and ``sections`` for a recording stored in sections (the
+    later MP4s' names); a give-up for a cut at a video-codec change also notes ``cut``
+    True (read by the Store's migration), one for the PIN-protected key
+    ``pin_protected`` True and the camera. ``since`` is the event-videos mark: the sync
+    lists nothing before it. ``relist`` (per station) is where the sync lists from once
+    after the migration dropped give-ups cut at a video-codec change, moved on as a pass
+    finishes each day.
     """
 
     def __init__(self, hass: HomeAssistant, entry: EufyConfigEntry, events: EventHistory) -> None:
@@ -217,6 +251,7 @@ class StoredRecordings:
         self._store: Store[dict[str, Any]] = _RecordStore(hass, entry.entry_id)
         self.records: dict[str, dict[str, Any]] = {}
         self._since: datetime | None = None
+        self._relist: dict[str, datetime] = {}
         self._running: dict[str, asyncio.Task[SavedClip]] = {}
 
     @property
@@ -241,6 +276,13 @@ class StoredRecordings:
                     if isinstance(value, Mapping)
                 }
             self._since = _parse(stored.get("since"))
+            relist = stored.get("relist")
+            if isinstance(relist, Mapping):
+                self._relist = {
+                    str(station): at
+                    for station, value in relist.items()
+                    if (at := _parse(value)) is not None
+                }
         self._entry.async_on_unload(self._async_flush)
 
     def mark_since(self, moment: datetime) -> None:
@@ -253,6 +295,22 @@ class StoredRecordings:
         """Drop the event-videos mark."""
         if self._since is not None:
             self._since = None
+            self.save()
+
+    def relist_from(self, station_sn: str) -> datetime | None:
+        """Where the station's sync lists from once (``relist``); None when it need not."""
+        return self._relist.get(station_sn)
+
+    def relisted(self, station_sn: str) -> None:
+        """Drop the station's ``relist``: a pass listed every day since it."""
+        if self._relist.pop(station_sn, None) is not None:
+            self.save()
+
+    def relist_reached(self, station_sn: str, moment: datetime) -> None:
+        """Move the station's ``relist`` on to ``moment``: a pass listed every day up to
+        it. A ``relist`` already later stays."""
+        if (relist := self._relist.get(station_sn)) is not None and relist < moment:
+            self._relist[station_sn] = moment
             self.save()
 
     def noted(
@@ -284,7 +342,14 @@ class StoredRecordings:
         if device_sn is not None and noted is not None and noted != device_sn:
             return None
         folder = record.get("folder")
-        return StoredFile(folder if isinstance(folder, str) and folder else None, file)
+        sections = record.get("sections")
+        return StoredFile(
+            folder if isinstance(folder, str) and folder else None,
+            file,
+            tuple(name for name in sections if isinstance(name, str) and name)
+            if isinstance(sections, list)
+            else (),
+        )
 
     def path_of(self, stored: StoredFile, device_sn: str) -> Path | None:
         """The MP4 of ``stored``, a recording of ``device_sn``.
@@ -332,14 +397,10 @@ class StoredRecordings:
         self.records[record_key(station_sn, record_id)] = record
         self.save()
 
-    def is_cut(self, station_sn: str, record_id: int, started: datetime | None) -> bool:
-        """Whether the recording (:meth:`noted`) was given up for a download cut at a
-        video-codec change."""
-        record = self.noted(station_sn, record_id, started)
-        return record is not None and record.get("file") is None and record.get("cut") is True
-
-    def prune(self) -> None:
-        """Forget stored recordings whose day the retention no longer keeps."""
+    def prune(self, stations: Collection[str]) -> None:
+        """Forget stored recordings whose day the retention no longer keeps, and the
+        ``relist`` of each station not among ``stations`` (the ones synced); move an
+        older ``relist`` on to the oldest kept day."""
         if not self._history.enabled:
             return
         floor = dt_util.start_of_local_day(self._history.oldest_kept())
@@ -349,7 +410,11 @@ class StoredRecordings:
             for key, record in self.records.items()
             if (started := _parse(record.get("started"))) is not None and started >= floor
         }
-        if len(self.records) != before:
+        relist = {
+            station: max(at, floor) for station, at in self._relist.items() if station in stations
+        }
+        if len(self.records) != before or relist != self._relist:
+            self._relist = relist
             self.save()
 
     async def async_store(self, station: Station, row: HistoryRecord) -> SavedClip:
@@ -386,20 +451,25 @@ class StoredRecordings:
         named = self._history.still_name(device_sn, row.record_id)
         moment, kind = named if named is not None else (started, _EVENT_KIND)
 
-        async def produce(write: ClipWriter) -> MediaClip:
-            return await station.async_download_recording(row, write, wait=True)
+        async def produce(write: ClipWriter, on_section: SectionCallback) -> MediaClip:
+            return await station.async_download_recording(
+                row, write, wait=True, on_section=on_section
+            )
 
         async with asyncio.timeout(RECORDING_DOWNLOAD_TIMEOUT_SECONDS):
             saved = await self._history.async_save_clip(
                 device_sn, produce, kind=kind, moment=moment, require_complete=True
             )
-        self.records[record_key(station.serial, row.record_id)] = {
+        record: dict[str, Any] = {
             "file": saved.path.name,
             "folder": saved.path.parent.name,
             "station": station.serial,
             "device": device_sn,
             "started": started.isoformat(),
         }
+        if saved.sections:
+            record["sections"] = [path.name for path in saved.sections]
+        self.records[record_key(station.serial, row.record_id)] = record
         self.save()
         return saved
 
@@ -411,6 +481,8 @@ class StoredRecordings:
         data: dict[str, Any] = {"records": dict(self.records)}
         if self._since is not None:
             data["since"] = self._since.isoformat()
+        if self._relist:
+            data["relist"] = {station: at.isoformat() for station, at in self._relist.items()}
         return data
 
     async def _async_flush(self) -> None:
@@ -427,6 +499,8 @@ class SyncStats:
     given_up: int = 0
     # Given up for the PIN-protected key, apart from ``given_up``.
     pin_protected: int = 0
+    # Video-codec changes in the recordings the sync stored: MP4s after a recording's first.
+    codec_changes: int = 0
     last_pass: str | None = None
     last_error: str | None = None
 
@@ -495,6 +569,7 @@ class RecordingManager:
             "failed": sync.stats.failed,
             "given_up": sync.stats.given_up,
             "pin_protected": sync.stats.pin_protected,
+            "codec_changes": sync.stats.codec_changes,
             "retrying": len(sync.attempts),
             "kept": sum(
                 1
@@ -525,7 +600,7 @@ class RecordingManager:
         The Store is loaded already (:meth:`StoredRecordings.async_load`).
         """
         self._stored.mark_since(dt_util.utcnow())
-        self._stored.prune()
+        self._stored.prune(self._syncs)
         self._entry.async_on_unload(self._async_stop)
         if not self._syncs:
             return
@@ -573,7 +648,7 @@ class RecordingManager:
 
     @callback
     def _async_tick(self, _now: datetime) -> None:
-        self._stored.prune()
+        self._stored.prune(self._syncs)
         for serial in self._syncs:
             self._async_run(serial)
 
@@ -696,15 +771,16 @@ class RecordingManager:
             # A stop after this day lists it again, not the days before it, unless a
             # recording listed so far still runs.
             if not running:
-                sync.watermark = max(
-                    sync.watermark or since, min(_host_day_start(day), now - _SINCE_MARGIN)
-                )
+                reached = min(_host_day_start(day), now - _SINCE_MARGIN)
+                sync.watermark = max(sync.watermark or since, reached)
+                self._stored.relist_reached(station.serial, reached)
         sync.watermark = min(
             [
                 dt_util.utcnow() - _SINCE_MARGIN,
                 *(row.started_at for row in running if row.started_at),
             ]
         )
+        self._stored.relisted(station.serial)
         if running:
             self._async_follow_up(station.serial, running)
 
@@ -712,8 +788,8 @@ class RecordingManager:
         """Where a pass lists from, never before the oldest kept day or the option's mark.
 
         The later of the newest stored start (less a margin) and where the last good
-        listing left off, moved back to any recording still owed a retry; the floor
-        when neither is known.
+        listing left off, moved back to any recording still owed a retry and to the
+        station's ``relist``; the floor when neither is known.
         """
         floor = dt_util.start_of_local_day(self._history.oldest_kept())
         if (mark := self._stored.since) is not None:
@@ -731,6 +807,8 @@ class RecordingManager:
         since = max(marks)
         for _count, started in sync.attempts.values():
             since = min(since, started)
+        if (relist := self._stored.relist_from(sync.station.serial)) is not None:
+            since = min(since, relist)
         return max(since, floor)
 
     async def _async_store(self, sync: RecordingSync, row: HistoryRecord) -> None:
@@ -738,7 +816,7 @@ class RecordingManager:
         if row.started_at is None or row.device_sn is None:
             return
         try:
-            await self._stored.async_store(sync.station, row)
+            saved = await self._stored.async_store(sync.station, row)
         except PinProtectedKeyError:
             self._pin_protected(sync, row.record_id, row.device_sn, row.started_at)
             return
@@ -753,6 +831,7 @@ class RecordingManager:
             return
         sync.attempts.pop(row.record_id, None)
         sync.stats.stored += 1
+        sync.stats.codec_changes += len(saved.sections)
         self._warned.discard(row.device_sn)
         # A later recording of the camera stored: its encryption is off again.
         pinned = self._pin_started.get(row.device_sn)

@@ -23,13 +23,16 @@ import pytest
 from conftest import SYNTHETIC, add_entry, entity_id_for, setup_entry, wait_until
 from eufy_home_security import (
     AccountRejectedError,
+    ClipSection,
     ClipWriter,
     DeviceTimeoutError,
     EufySecurity,
     HistoryRecord,
     LiveStreamLimitError,
     MediaClip,
+    SectionCallback,
     Station,
+    VideoCodec,
 )
 from eufy_home_security.testing import FakeStation
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
@@ -42,7 +45,7 @@ from pytest_homeassistant.typing import (
     MockHAClientWebSocket,
     WebSocketGenerator,
 )
-from recording_media import Part, audio_only, make_ts, split_at
+from recording_media import Part, audio_only, make_sections, make_ts, split_at
 
 from custom_components.eufy_home_security import recording_hls, recording_plays, station_recordings
 from custom_components.eufy_home_security.const import CAMERA_KEY
@@ -75,9 +78,10 @@ def _writes(data: bytes, size: int = 18_800) -> list[bytes]:
 class Player:
     """``Station.async_play_recording`` as the test scripts it.
 
-    Writes ``chunks``; waits for ``release`` if given and writes ``then``; raises
+    Announces ``first`` (when given) and writes ``chunks``; waits for ``release`` if
+    given and writes ``then``; announces and writes each of ``later``'s sections; raises
     ``error``, or waits to be cancelled (``hold``), or returns a clip (``ended_early``
-    as given).
+    as given). Sections reach ``on_section`` only when the play passes one.
     """
 
     chunks: list[bytes] = field(default_factory=lambda: _writes(_clip()))
@@ -86,7 +90,9 @@ class Player:
     error: Exception | None = None
     hold: bool = False
     ended_early: bool = False
-    calls: list[tuple[int, bool, bool]] = field(default_factory=list)
+    first: ClipSection | None = None
+    later: list[tuple[ClipSection, list[bytes]]] = field(default_factory=list)
+    calls: list[tuple[int, bool, bool, bool]] = field(default_factory=list)
     cancelled: asyncio.Event = field(default_factory=asyncio.Event)
     entered: asyncio.Event = field(default_factory=asyncio.Event)
     returned: int = 0
@@ -99,16 +105,24 @@ class Player:
             *,
             wait: bool = True,
             realtime: bool = True,
+            on_section: SectionCallback | None = None,
         ) -> MediaClip:
-            self.calls.append((record.record_id, wait, realtime))
+            self.calls.append((record.record_id, wait, realtime, on_section is not None))
             self.entered.set()
             try:
+                if on_section is not None and self.first is not None:
+                    await on_section(self.first)
                 for chunk in self.chunks:
                     await write(chunk)
                 if self.release is not None:
                     await self.release.wait()
                 for chunk in self.then:
                     await write(chunk)
+                for section, chunks in self.later:
+                    if on_section is not None:
+                        await on_section(section)
+                    for chunk in chunks:
+                        await write(chunk)
                 if self.error is not None:
                     raise self.error
                 if self.hold:
@@ -126,6 +140,9 @@ class Player:
                 width=320,
                 height=240,
                 resizes=0,
+                sections=tuple(
+                    s for s in (self.first, *(s for s, _ in self.later)) if s is not None
+                ),
                 ended_early=self.ended_early,
             )
 
@@ -365,8 +382,8 @@ async def test_a_play_asks_the_library_to_wait_for_a_session_and_keep_the_record
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``wait`` and ``realtime`` on, for the listed row; a clip shorter than one
-    segment still plays: one segment, then ``complete``."""
+    """``wait`` and ``realtime`` on and an ``on_section``, for the listed row; a clip
+    shorter than one segment still plays: one segment, then ``complete``."""
     player = Player(chunks=_writes(_clip(1.4))).install(monkeypatch)
     entry = await _set_up(hass, seed_warm_cache, fake_station)
     client = await hass_ws_client(hass)
@@ -374,7 +391,7 @@ async def test_a_play_asks_the_library_to_wait_for_a_session_and_keep_the_record
     reply = await _play(client, _camera(hass), await _ref(client, _camera(hass)))
 
     assert reply["success"], reply
-    assert player.calls == [(fake_station.rows[0]["record_id"], True, True)]
+    assert player.calls == [(fake_station.rows[0]["record_id"], True, True, True)]
     assert (await _next(client))["event"] == {"end": "complete", "duration": 1.4}
     await _unload(hass, entry)
 
@@ -453,6 +470,48 @@ async def test_a_size_change_is_served_as_a_second_init_after_a_discontinuity(
     assert text.count("#EXT-X-DISCONTINUITY\n") == 1
     assert sorted(n for n in files if n.startswith("init")) == ["init0.mp4", "init1.mp4"]
     assert _frames(text, files) == _video_frames(data)
+    await _unload(hass, entry)
+
+
+def _section(index: int, codec: VideoCodec, offset: int, start_s: float) -> ClipSection:
+    return ClipSection(
+        index=index, codec=codec, width=320, height=240, byte_offset=offset, start_s=start_s
+    )
+
+
+async def test_a_codec_change_plays_on_in_a_new_init_after_a_discontinuity(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_client_no_auth: ClientSessionGenerator,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HEVC, then H.264 from a keyframe midway (a new section of the library's clip):
+    the play goes on to ``complete`` with the whole length, the H.264 part in its own
+    ``avc1`` init after one discontinuity, every frame of both decoding; diagnostics
+    count the change."""
+    data, offsets = make_sections(
+        (("libx265", Part(320, 240, 3.0)), ("libx264", Part(352, 288, 3.0)))
+    )
+    Player(
+        chunks=_writes(data[: offsets[1]]),
+        first=_section(0, VideoCodec.HEVC, 0, 0.0),
+        later=[(_section(1, VideoCodec.H264, offsets[1], 3.0), _writes(data[offsets[1] :]))],
+    ).install(monkeypatch)
+    entry = await _set_up(hass, seed_warm_cache, fake_station)
+    client = await hass_ws_client(hass)
+
+    reply = await _play(client, _camera(hass), await _ref(client, _camera(hass)))
+
+    assert reply["success"], reply
+    assert (await _next(client))["event"] == {"end": "complete", "duration": 6.0}
+    text, files = await _fetch_all(await hass_client_no_auth(), reply["started"]["url"])
+    assert text.count("#EXT-X-DISCONTINUITY\n") == 1
+    assert b"hvc1" in files["init0.mp4"] and b"avc1" in files["init1.mp4"]
+    assert _frames(text, files) == 90
+    assert _plays(entry).diagnostics()["codec_changes"] == 1
     await _unload(hass, entry)
 
 
@@ -908,6 +967,7 @@ async def test_a_viewer_gone_while_the_recording_is_looked_up_starts_no_play(
             "complete": 0,
             "viewer_left": 0,
             "failed": {},
+            "codec_changes": 0,
             "active": 0,
             "bytes_held_peak": 0,
         }
@@ -1400,7 +1460,8 @@ async def test_diagnostics_count_the_plays_by_outcome(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Under ``station_recordings``: started, complete, viewer left, failed by code, the
-    plays served and the most bytes one held; no ref or token."""
+    codec changes played through, the plays served and the most bytes one held; no ref
+    or token."""
     assert await async_setup_component(hass, "diagnostics", {})
     head, _ = _halves(_clip(5.0), 3.5)
     player = Player(chunks=head, hold=True).install(monkeypatch)
@@ -1425,6 +1486,7 @@ async def test_diagnostics_count_the_plays_by_outcome(
         "complete": 1,
         "viewer_left": 1,
         "failed": {"busy": 1},
+        "codec_changes": 0,
         "active": 2,
         "bytes_held_peak": plays["bytes_held_peak"],
     }

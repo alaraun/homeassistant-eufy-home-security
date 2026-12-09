@@ -40,6 +40,7 @@ from eufy_home_security import (
     EufySecurity,
     HistoryRecord,
     MediaClip,
+    SectionCallback,
     Station,
     redact_serial,
 )
@@ -173,10 +174,15 @@ def _count_downloads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     real = Station.async_download_recording
 
     async def counting(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
-        return await real(self, record, write, wait=wait)
+        return await real(self, record, write, wait=wait, on_section=on_section)
 
     monkeypatch.setattr(Station, "async_download_recording", counting)
     return calls
@@ -381,7 +387,7 @@ async def test_a_store_keyed_by_record_id_alone_is_keyed_by_station_on_load(
     assert downloads == []
     await _unload(hass, entry)
     document = hass_storage[recordings.store_key(entry.entry_id)]
-    assert document["minor_version"] == 2
+    assert document["minor_version"] == recordings._STORE_MINOR_VERSION
     assert sorted(document["data"]["records"]) == sorted(
         [
             recordings.record_key(SYNTHETIC.station_sn, row["record_id"]),
@@ -406,6 +412,69 @@ async def test_a_store_document_that_is_no_mapping_loads_empty(
 
     assert _manager(entry).stats(SYNTHETIC.station_sn) is not None
     await _unload(hass, entry)
+
+
+@pytest.mark.parametrize("minor_version", [2, 3])
+async def test_a_store_from_before_sections_drops_its_cut_give_ups_once_and_the_sync_copies_them(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    minor_version: int,
+) -> None:
+    """Minor 2: each give-up cut at a codec change is dropped, and the next pass lists
+    from the earliest of them although a later recording is stored, so they are copied;
+    a give-up for missing frames and one for the PIN-protected key stay, and the
+    one-time listing point is gone after the pass. Minor 3 keeps them all."""
+    downloads = _count_downloads(monkeypatch)
+    now = datetime.now().astimezone()
+    cut, cut_later, failed, pinned, stored = (
+        _row(n, started=now - timedelta(minutes=minutes))
+        for n, minutes in ((1, 50), (2, 47), (3, 45), (4, 42), (5, 10))
+    )
+    fake_station.rows = [stored, pinned, failed, cut_later, cut]
+
+    def give_up(row: dict[str, Any], **extra: Any) -> dict[str, Any]:
+        record = {"file": None, "station": SYNTHETIC.station_sn}
+        return {**record, "started": _started(row).isoformat(), **extra}
+
+    seeded = {
+        recordings.record_key(SYNTHETIC.station_sn, row["record_id"]): record
+        for row, record in (
+            (cut, give_up(cut, cut=True)),
+            (cut_later, give_up(cut_later, cut=True)),
+            (failed, give_up(failed)),
+            (
+                pinned,
+                give_up(pinned, device=SYNTHETIC.camera_sn, pin_protected=True),
+            ),
+            (stored, _record(SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _started(stored))),
+        )
+    }
+    seed_warm_cache()
+    entry = add_entry(hass, options=VIDEOS_ON)
+    _seed_records(hass_storage, entry, seeded, minor_version=minor_version)
+    assert await setup_entry(hass, entry)
+
+    await _first_pass(hass, entry)
+
+    copied = [cut["record_id"], cut_later["record_id"]] if minor_version == 2 else []
+    assert downloads == copied
+    assert len(_videos(hass)) == len(copied)
+    await _unload(hass, entry)
+    document = hass_storage[recordings.store_key(entry.entry_id)]
+    assert document["minor_version"] == recordings._STORE_MINOR_VERSION
+    assert "relist" not in document["data"]
+    records = document["data"]["records"]
+    for row in (failed, pinned, stored):
+        key = recordings.record_key(SYNTHETIC.station_sn, row["record_id"])
+        assert records[key] == seeded[key]
+    for row in (cut, cut_later):
+        record = records[recordings.record_key(SYNTHETIC.station_sn, row["record_id"])]
+        assert (record["file"] is not None) is (minor_version == 2)
+        assert ("cut" in record) is (minor_version == 3)
 
 
 async def test_a_still_names_only_its_own_cameras_recording(
@@ -547,7 +616,12 @@ async def test_a_failed_download_is_retried_three_times_then_given_up_with_one_w
     calls: list[int] = []
 
     async def failing(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
         raise DeviceTimeoutError("no keyframe")
@@ -604,6 +678,50 @@ async def test_an_incomplete_recording_keeps_nothing_and_is_retried(
     await _unload(hass, entry)
 
 
+async def test_a_recording_that_changes_codec_midway_is_stored_whole_as_two_mp4s(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_storage: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The library goes on past the change as a second section: one download stores an
+    HEVC MP4 (``hvc1``) under the recording's start and an H.264 one a second later,
+    nothing is given up, and the sync counts the change."""
+    argv_log = tmp_path / "argv.jsonl"
+    monkeypatch.setenv("FAKE_FFMPEG_ARGV", str(argv_log))
+    downloads = _count_downloads(monkeypatch)
+    fake_station.recording_frames = 12
+    fake_station.recording_codec_switch = 4
+    row = _row(1, started=datetime.now().astimezone() - timedelta(minutes=10), frame_num=12)
+    fake_station.rows = [row]
+    entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON, hass_storage)
+
+    await _first_pass(hass, entry)
+
+    assert downloads == [row["record_id"]]
+    started = HistoryRecord.from_row(row).started_at
+    assert started is not None
+    assert [video.name for video in _videos(hass)] == [
+        f"{dt_util.as_local(at).strftime('%Y-%m-%d_%H-%M-%S')}_{CAMERA_NAME}_event.mp4"
+        for at in (started, started + timedelta(seconds=1))
+    ]
+    assert all(v.read_bytes().startswith(REMUX_MAGIC + b"\x47") for v in _videos(hass))
+    runs = [json.loads(line) for line in argv_log.read_text().splitlines()]
+    assert [("hvc1" in run) for run in runs] == [True, False]
+    stats = _manager(entry).stats(SYNTHETIC.station_sn)
+    assert stats is not None
+    assert (stats["stored"], stats["codec_changes"], stats["given_up"]) == (1, 1, 0)
+    await _unload(hass, entry)
+    (record,) = hass_storage[recordings.store_key(entry.entry_id)]["data"]["records"].values()
+    assert (record["file"], record["sections"]) == (
+        _videos(hass)[0].name,
+        [_videos(hass)[1].name],
+    )
+
+
 @pytest.mark.parametrize(
     ("changes", "frame_num", "tries", "phrase"),
     [
@@ -638,10 +756,15 @@ async def test_a_recording_cut_at_a_codec_change_is_given_up_at_once(
     real = Station.async_download_recording
 
     async def download(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
-        clip = await real(self, record, write, wait=wait)
+        clip = await real(self, record, write, wait=wait, on_section=on_section)
         return dataclasses.replace(clip, **changes)
 
     monkeypatch.setattr(Station, "async_download_recording", download)
@@ -664,14 +787,84 @@ async def test_a_recording_cut_at_a_codec_change_is_given_up_at_once(
     assert (stats["failed"], stats["given_up"], stats["kept"]) == (tries, 1, 0)
     assert _videos(hass) == []
     await _unload(hass, entry)
+    # The cut is noted, so a later Store migration can tell it apart.
+    (record,) = hass_storage[recordings.store_key(entry.entry_id)]["data"]["records"].values()
+    assert record["file"] is None
+    assert record.get("cut") is (True if changes.get("ended_early") else None)
+
+
+async def test_the_listing_point_of_dropped_cut_give_ups_outlives_a_restart_before_the_pass(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_storage: dict[str, Any],
+) -> None:
+    """The migration's ``relist`` (the earliest dropped start per station) is saved with
+    the Store until a pass has listed from it."""
+    now = datetime.now().astimezone().replace(microsecond=0)
+    earlier, later = now - timedelta(minutes=50), now - timedelta(minutes=20)
+    seeded = {
+        recordings.record_key(SYNTHETIC.station_sn, n): {
+            "file": None,
+            "station": SYNTHETIC.station_sn,
+            "started": at.isoformat(),
+            "cut": True,
+        }
+        for n, at in ((1, later), (2, earlier))
+    }
+    seed_warm_cache()
+    entry = add_entry(hass, options=VIDEOS_ON)
+    _seed_records(hass_storage, entry, seeded, minor_version=2)
+    assert await setup_entry(hass, entry)
+
+    await _unload(hass, entry)
+
+    data = hass_storage[recordings.store_key(entry.entry_id)]["data"]
+    assert data["records"] == {}
+    assert data["relist"] == {SYNTHETIC.station_sn: earlier.isoformat()}
+
+
+async def test_pruning_drops_the_listing_point_of_a_station_not_synced_and_moves_an_old_one(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_storage: dict[str, Any],
+) -> None:
+    """The ``relist`` of a station the entry does not sync is dropped; one before the
+    oldest kept day moves on to that day."""
+    seed_warm_cache()
+    entry = add_entry(hass, options=VIDEOS_ON)
+    key = recordings.store_key(entry.entry_id)
+    hour_ago = dt_util.utcnow() - timedelta(hours=1)
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": recordings._STORE_MINOR_VERSION,
+        "key": key,
+        "data": {
+            "records": {},
+            "since": hour_ago.isoformat(),
+            "relist": {
+                SYNTHETIC.station_sn: (dt_util.utcnow() - timedelta(days=400)).isoformat(),
+                _OTHER_STATION: hour_ago.isoformat(),
+            },
+        },
+    }
+    assert await setup_entry(hass, entry)
+    floor = dt_util.start_of_local_day(entry.runtime_data.history.oldest_kept())
+
+    await _unload(hass, entry)
+
+    assert hass_storage[key]["data"]["relist"] == {SYNTHETIC.station_sn: floor.isoformat()}
 
 
 @pytest.mark.parametrize(
-    ("ended_early", "frame_num", "code", "downloads"),
-    [(True, 6, "codec_change", 0), (False, 40, "failed", 1)],
+    ("ended_early", "frame_num", "code", "videos"),
+    [(True, 6, None, 2), (False, 40, "failed", 0)],
     ids=["cut-at-codec-change", "short"],
 )
-async def test_a_fetch_of_a_recording_the_sync_gave_up_at_a_codec_change_downloads_nothing(
+async def test_a_fetch_of_a_recording_the_sync_gave_up_downloads_it_again(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     fake_station: FakeStation,
@@ -681,20 +874,27 @@ async def test_a_fetch_of_a_recording_the_sync_gave_up_at_a_codec_change_downloa
     monkeypatch: pytest.MonkeyPatch,
     ended_early: bool,
     frame_num: int,
-    code: str,
-    downloads: int,
+    code: str | None,
+    videos: int,
 ) -> None:
-    """The sync noted why it gave up: a request for a recording cut at a codec change
-    is refused at once; one given up for another reason is downloaded again."""
+    """A request for a recording the sync gave up downloads it again: one given up as
+    cut at a codec change is stored whole once the library goes on past the change (as
+    sections: two MP4s); one given up for missing frames fails the same way again."""
     calls: list[int] = []
+    cut = [ended_early]
     real = Station.async_download_recording
 
     async def download(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
-        clip = await real(self, record, write, wait=wait)
-        return dataclasses.replace(clip, ended_early=ended_early)
+        clip = await real(self, record, write, wait=wait, on_section=on_section)
+        return dataclasses.replace(clip, ended_early=cut[0])
 
     monkeypatch.setattr(Station, "async_download_recording", download)
     fake_station.recording_frames = 6
@@ -709,6 +909,8 @@ async def test_a_fetch_of_a_recording_the_sync_gave_up_at_a_codec_change_downloa
     assert stats is not None
     assert stats["given_up"] == 1
     synced = len(calls)
+    cut[0] = False
+    fake_station.recording_codec_switch = 4
 
     client = await hass_ws_client(hass)
     camera = entity_id_for(hass, CAMERA_DOMAIN, SYNTHETIC.camera_sn, CAMERA_KEY)
@@ -721,10 +923,13 @@ async def test_a_fetch_of_a_recording_the_sync_gave_up_at_a_codec_change_downloa
     )
     reply = await client.receive_json()
 
-    assert not reply["success"], reply
-    assert reply["error"]["code"] == code
-    assert len(calls) - synced == downloads
-    assert _videos(hass) == []
+    assert reply["success"] is (code is None), reply
+    if code is not None:
+        assert reply["error"]["code"] == code
+    else:
+        assert reply["result"]["parts"] == videos
+    assert len(calls) - synced == 1
+    assert len(_videos(hass)) == videos
     await _unload(hass, entry)
 
 
@@ -895,6 +1100,78 @@ async def test_a_day_that_never_answers_ends_the_pass_and_the_next_pass_starts_a
     assert [until for until, _days in calls[:2]] == [_host_days(since)[0], hung]
     assert downloads == [row["record_id"] for row in sorted(rows, key=_started)]
     await _unload(hass, entry)
+
+
+async def test_the_listing_point_of_dropped_cut_give_ups_moves_on_with_each_finished_day(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pass from the ``relist`` that stops at a hung day leaves it at the last day it
+    finished, so the next pass starts there, not at the earliest dropped give-up; the
+    whole pass then drops it."""
+    monkeypatch.setattr(recordings, "LIST_TIMEOUT_SECONDS", 0.05)
+    downloads = _count_downloads(monkeypatch)
+    calls = _record_listings(monkeypatch)
+    noon = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+    since = noon - timedelta(days=3)
+    days = _host_days(since)
+    cut, second, third = (
+        _row(n + 1, started=noon - timedelta(days=3 - n) + timedelta(hours=1)) for n in range(3)
+    )
+    stored = _row(9, started=datetime.now().astimezone() - timedelta(minutes=10))
+    fake_station.rows = [stored, third, second, cut]
+    recorded = Station.async_list_recordings
+    hang = True
+
+    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
+        if hang and kwargs["until"] == days[2]:
+            await asyncio.Event().wait()
+        return await recorded(self, *args, **kwargs)
+
+    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    seed_warm_cache()
+    entry = add_entry(hass, options=VIDEOS_ON)
+    key = recordings.store_key(entry.entry_id)
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 2,
+        "key": key,
+        "data": {
+            "records": {
+                recordings.record_key(SYNTHETIC.station_sn, cut["record_id"]): {
+                    "file": None,
+                    "station": SYNTHETIC.station_sn,
+                    "started": _started(cut).isoformat(),
+                    "cut": True,
+                },
+                recordings.record_key(SYNTHETIC.station_sn, stored["record_id"]): _record(
+                    SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _started(stored)
+                ),
+            },
+            "since": since.isoformat(),
+        },
+    }
+    assert await setup_entry(hass, entry)
+
+    await _first_pass(hass, entry)
+
+    assert [until for until, _days in calls] == days[:2]
+    stored_recordings = _manager(entry)._stored
+    relist = recordings._host_day_start(days[1])
+    assert stored_recordings.relist_from(SYNTHETIC.station_sn) == relist
+
+    hang = False
+    calls.clear()
+    await _pass(hass, entry, RECORDING_SYNC_INTERVAL_SECONDS + 1)
+
+    assert [until for until, _days in calls] == days[1:]
+    assert downloads == [cut["record_id"], second["record_id"], third["record_id"]]
+    await _unload(hass, entry)
+    assert "relist" not in hass_storage[key]["data"]
 
 
 async def test_a_recording_still_running_on_an_earlier_day_keeps_the_next_pass_there(
@@ -1141,7 +1418,12 @@ async def test_an_end_to_end_recording_without_the_pin_key_follows_the_usual_giv
     calls: list[int] = []
 
     async def failing(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
         raise error
@@ -1318,12 +1600,17 @@ async def test_a_pin_protected_refusal_after_a_failed_try_leaves_no_retry_owed(
     real = Station.async_download_recording
 
     async def download(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
         if len(calls) == 1:
             raise DeviceTimeoutError("no keyframe")
-        return await real(self, record, write, wait=wait)
+        return await real(self, record, write, wait=wait, on_section=on_section)
 
     monkeypatch.setattr(Station, "async_download_recording", download)
     fake_station.rows = [
@@ -1400,12 +1687,17 @@ async def test_a_newer_recording_stored_withdraws_the_cameras_pin_repair(
     real = Station.async_download_recording
 
     async def download(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         if record.record_id == older["record_id"] and not failed:
             failed.append(record.record_id)
             raise DeviceTimeoutError("no keyframe")
-        return await real(self, record, write, wait=wait)
+        return await real(self, record, write, wait=wait, on_section=on_section)
 
     monkeypatch.setattr(Station, "async_download_recording", download)
     fake_station.rows = [pin, older]
@@ -1443,11 +1735,16 @@ async def test_a_pin_protected_refusal_does_not_mute_the_cameras_warning(
     real = Station.async_download_recording
 
     async def download(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         if record.record_id == broken["record_id"]:
             raise DeviceTimeoutError("no keyframe")
-        return await real(self, record, write, wait=wait)
+        return await real(self, record, write, wait=wait, on_section=on_section)
 
     monkeypatch.setattr(Station, "async_download_recording", download)
     fake_station.rows = [broken, pin]
@@ -1509,14 +1806,19 @@ async def test_an_older_pin_protected_retry_does_not_move_the_cameras_mark_back(
     real = Station.async_download_recording
 
     async def download(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         if record.record_id in (old_pin["record_id"], between["record_id"]) and (
             record.record_id not in first_tries
         ):
             first_tries.add(record.record_id)
             raise DeviceTimeoutError("no keyframe")
-        return await real(self, record, write, wait=wait)
+        return await real(self, record, write, wait=wait, on_section=on_section)
 
     monkeypatch.setattr(Station, "async_download_recording", download)
     fake_station.rows = [new_pin, between, old_pin]
