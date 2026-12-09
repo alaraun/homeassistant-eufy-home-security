@@ -1181,7 +1181,7 @@ async def test_the_detection_hd_image_gets_the_librarys_full_resolution_hold(
 ):
     """The detection's full-resolution live keyframe may take the live cap plus the
     library's hold: a call slower than the live cap alone still lands."""
-    monkeypatch.setattr(snapshots, "LIVE_SNAPSHOT_TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setattr(snapshots, "LIVE_IMAGE_TIMEOUT_SECONDS", 0.3)
     monkeypatch.setattr(snapshots, "FULL_RESOLUTION_TIMEOUT", 1.5)
     real = Station.async_event_image
 

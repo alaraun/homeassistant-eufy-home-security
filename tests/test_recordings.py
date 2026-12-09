@@ -43,6 +43,7 @@ from eufy_home_security import (
     Station,
     redact_serial,
 )
+from eufy_home_security.p2p import session as session_module
 from eufy_home_security.testing import FakeCloud, FakeStation, camera_device
 from fake_ffmpeg import REMUX_MAGIC
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
@@ -760,6 +761,15 @@ def _hang_listings(
 
     monkeypatch.setattr(Station, "async_list_recordings", listing)
     return hung
+
+
+def test_the_listing_cap_covers_the_stop_receipt_and_one_page_asked_twice() -> None:
+    """At the real constants: the library's wait for a pending live stop's receipt and
+    one history page, asked once more after a timeout, fit under the listing cap."""
+    assert recordings.LIST_TIMEOUT_SECONDS == 60
+    assert recordings.LIST_TIMEOUT_SECONDS >= (
+        session_module.MEDIA_STOP_RECEIPT_WAIT + 2 * session_module.HISTORY_QUERY_TIMEOUT
+    )
 
 
 async def test_a_listing_that_never_answers_ends_the_pass_and_the_next_pass_lists_again(

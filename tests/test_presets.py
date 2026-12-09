@@ -33,7 +33,14 @@ from eufy_home_security import (
     redact_serial,
 )
 from eufy_home_security.devices import Capability, Evidence, Support
+from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
+from eufy_home_security.station import (
+    LENS_READ_TIMEOUT,
+    PRESET_SETTLE_SECONDS,
+    PTZ_BUSY_ATTEMPTS,
+    PTZ_BUSY_DELAY,
+)
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from homeassistant.components.image import async_get_image
 from homeassistant.core import Event, HomeAssistant, State, callback
@@ -50,7 +57,11 @@ from custom_components.eufy_home_security import (
     snapshots,
     still_cache,
 )
-from custom_components.eufy_home_security.const import DOMAIN
+from custom_components.eufy_home_security.const import (
+    DOMAIN,
+    PRESET_CAPTURE_TIMEOUT_SECONDS,
+    PRESET_REFRESH_TIMEOUT_SECONDS,
+)
 
 SN = "T8170P0000000001"
 # The debug line of a live view yielding the media slot, after the camera.
@@ -169,6 +180,47 @@ async def test_a_cold_cache_gives_a_ptz_camera_only_the_refresh_presets_button(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+# A media cap sits above the library's worst case by at most this much.
+CAP_MARGIN = 5.0
+
+
+def _slot_query() -> float:
+    """The library's worst case for one slot query: every attempt's busy answer at the
+    command bound, with the pauses between them."""
+    return (
+        PTZ_BUSY_ATTEMPTS * session_module.COMMAND_TIMEOUT
+        + (PTZ_BUSY_ATTEMPTS - 1) * PTZ_BUSY_DELAY
+    )
+
+
+def test_the_slot_read_cap_covers_the_librarys_stop_receipt_wait_and_query() -> None:
+    """At the real constants: the library's wait for a pending live stop's receipt and
+    one slot query, its busy retries included, fit under the cap, a few seconds below it."""
+    assert PRESET_REFRESH_TIMEOUT_SECONDS == 57
+    bound = session_module.MEDIA_STOP_RECEIPT_WAIT + _slot_query()
+    assert 0 < PRESET_REFRESH_TIMEOUT_SECONDS - bound <= CAP_MARGIN
+
+
+def test_the_preset_capture_cap_covers_the_stop_receipt_wait_and_the_reread() -> None:
+    """At the real constants: the go-to after a pending live stop, on a multi-camera open
+    behind a HomeBase 3 the lens read (its timeout and the parameter settle), the preset
+    stream's drain and first frame (the settle falls inside it), then the preset re-read
+    on that stream (no stop pending), its busy retries included, fit under the cap, a few
+    seconds below it."""
+    assert PRESET_CAPTURE_TIMEOUT_SECONDS == 97
+    assert PRESET_SETTLE_SECONDS <= session_module.MEDIA_LIVE_FIRST_FRAME_TIMEOUT
+    bound = (
+        session_module.MEDIA_STOP_RECEIPT_WAIT
+        + session_module.COMMAND_TIMEOUT
+        + LENS_READ_TIMEOUT
+        + session_module.PARAM_SETTLE
+        + session_module.MEDIA_DRAIN_MAX
+        + session_module.MEDIA_LIVE_FIRST_FRAME_TIMEOUT
+        + _slot_query()
+    )
+    assert 0 < PRESET_CAPTURE_TIMEOUT_SECONDS - bound <= CAP_MARGIN
 
 
 async def test_refresh_presets_reads_the_slots_once_and_adds_the_entities(

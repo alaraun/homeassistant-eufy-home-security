@@ -177,6 +177,7 @@ from .const import (
     DEFAULT_REFRESH_KEYFRAME,
     DOMAIN,
     FFMPEG_DECODE_TIMEOUT_SECONDS,
+    LIVE_IMAGE_TIMEOUT_SECONDS,
     LIVE_SNAPSHOT_COOLDOWN_SECONDS,
     LIVE_SNAPSHOT_TIMEOUT_SECONDS,
     MAX_JPEG_BYTES,
@@ -304,12 +305,13 @@ async def async_open_media[T](
 
 
 def capture_timeout(full_resolution: bool) -> float:
-    """The cap on one live image call: the live keyframe's, plus with ``full_resolution``
-    the library's longest hold for the picture size to settle (``FULL_RESOLUTION_TIMEOUT``,
-    counted from the first keyframe), so the cap never cuts that hold short."""
+    """The cap on one live image call (``LIVE_IMAGE_TIMEOUT_SECONDS``, a pan/tilt camera's
+    preset re-read included), plus with ``full_resolution`` the library's longest hold for
+    the picture size to settle (``FULL_RESOLUTION_TIMEOUT``, counted from the first
+    keyframe), so the cap never cuts that hold short."""
     if full_resolution:
-        return LIVE_SNAPSHOT_TIMEOUT_SECONDS + FULL_RESOLUTION_TIMEOUT
-    return LIVE_SNAPSHOT_TIMEOUT_SECONDS
+        return LIVE_IMAGE_TIMEOUT_SECONDS + FULL_RESOLUTION_TIMEOUT
+    return LIVE_IMAGE_TIMEOUT_SECONDS
 
 
 async def async_keyframe_to_jpeg(

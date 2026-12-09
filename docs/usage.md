@@ -619,7 +619,16 @@ the event history:
 - Viewers of one camera share one stream. Each further camera of one HomeBase needs
   one session (**Sessions per HomeBase**, see
   [network.md](network.md#homebase-sessions)). A view past the limit waits about
-  20 s, then fails with HTTP 503.
+  25 s, then fails with HTTP 503.
+- A view whose camera sends no picture within 25 s of the open fails. A camera that
+  stops sending for a while (some doorbells pause for seconds) keeps its view: the
+  picture holds, and the view ends only after 28 s without one.
+- After a view ends, the next command over the same connection waits up to 20 s for
+  the camera to confirm the stop, as the eufy app does: behind a HomeBase, a command
+  to any of its devices, arming included. A view on an extra session has no such wait
+  (that session closes with the view). A camera that never confirms the stop delays
+  that command (a setting, a still, the next view); a log line ending `no receipt for
+  the live stop within 20.0s; going on` says so.
 - A standalone battery camera streams one view at a time; a live still or preset
   capture ends its view.
 - Changing **Streaming quality** (`live_streaming_resolution`) ends a running view.
