@@ -332,8 +332,9 @@ may trigger twice.
 
 In the eufy app each camera has a **Notification** switch per security mode (Security
 mode → the mode → the camera). With it off, the station sends none of that camera's
-detections while the mode is in force: its detection sensors, **Detection** event and
-automatic event image stay unchanged, and the camera still records. Its **Motion
+detections while the mode is in force: its detection sensors and **Detection**
+event stay unchanged, and the camera still records. For supported HomeBase cameras,
+Recording Activity can still update the latest event image in the HD image modes. Its **Motion
 Activity** and **Recording Activity** events still fire (they are counters, see [Local
 camera activity events](#local-camera-activity-events)). The eufy app gets no detection
 either. Turning Notification on also notifies your phone (to keep the phone quiet, see
@@ -357,7 +358,18 @@ such sensor: whether their Notification switch holds detections back is not know
 
 ## Camera images
 
-The camera entity shows its latest detection's image.
+The camera entity shows its latest event image.
+
+For a HomeBase-connected camera offering recorded trigger frames, **Recording
+Activity** can also update the image in Thumbnail, then HD and HD only modes,
+without a Detection event. After an observed recording counter increase, the
+integration looks for a newer, settled recording in the current or preceding
+day's history. The lookup is bounded to three minutes. The resulting image
+uses the recording's start time, not the counter observation time.
+
+This does not introduce periodic image polling or wake standalone cameras.
+Automatic recording refreshes update the latest-image cache without adding
+another still to the event history. Thumbnail-only mode is unchanged.
 
 **Event image** option:
 
@@ -411,7 +423,7 @@ wake costs battery), and the choice works like this:
 | **Capture live image** | what the camera sees now; only a camera with live video ([devices.md](devices.md#other-models)) | yes |
 
 The **Refresh event image keyframe** option selects which keyframe of the stored
-recording **Refresh event image** shows (unless Event image is Thumbnail only): 1, the
+recording **Refresh event image** and automatic Recording Activity refreshes show (unless Event image is Thumbnail only): 1, the
 default, is the first. Keyframe spacing depends on camera and recording, so a numbered
 keyframe is not a fixed second. Each later keyframe plays more of the recording: the
 refresh takes longer (about 2.4 s more for keyframe 5 on a HomeBase 2), and image

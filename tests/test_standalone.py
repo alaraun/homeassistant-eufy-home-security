@@ -35,6 +35,7 @@ from eufy_home_security import (
     DisconnectCause,
     GuardMode,
     ImageSource,
+    RecordedEventsCounted,
     SecurityEvent,
     SessionReplacedError,
     Station,
@@ -1679,3 +1680,36 @@ async def test_unload_cancels_an_owed_standalone_fetch(
     await hass.async_block_till_done()
     assert fake_station.event_count_queries == queries
     assert manager.image_for(SN) is None
+
+
+async def test_recording_activity_does_not_wake_standalone_camera(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list,
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """An activity count cannot start automatic retrieval on a standalone station."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    try:
+        station = entry.runtime_data.coordinators[SN].station
+        matcher = entry.runtime_data.recording_matches
+        assert station.is_standalone
+        assert matcher is not None
+
+        original_queries = len(fake_station.history_queries)
+        matcher.async_recorded_activity(
+            station,
+            RecordedEventsCounted(
+                station_sn=SN,
+                device_sn=SN,
+                count=1,
+                observed_at=dt_util.utcnow(),
+            ),
+        )
+
+        assert matcher.waiting == 0
+        await hass.async_block_till_done()
+        assert len(fake_station.history_queries) == original_queries
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()

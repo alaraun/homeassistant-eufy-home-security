@@ -150,6 +150,7 @@ from eufy_home_security import (
     CameraImage,
     DeviceBusyError,
     EufySecurityError,
+    HistoryRecord,
     ImageSource,
     LiveStreamLimitError,
     PinProtectedKeyError,
@@ -425,6 +426,7 @@ class _CameraStill:
     capture_seq: int = 0
     refresh_queued: bool = False
     refresh_seq: int = 0
+    activity_pending: tuple[HistoryRecord, int] | None = None
     # A standalone camera's detection owed its images: the newest such detection, the
     # time its images must not predate, and its arrival counter.
     standalone_event: SecurityEvent | None = None
@@ -470,6 +472,7 @@ _LIVE_JOB: Final = "live"
 _THUMBNAIL_RETRY_JOB: Final = "thumbnail_retry"
 _CAPTURE_JOB: Final = "capture_live"
 _REFRESH_JOB: Final = "refresh"
+_ACTIVITY_JOB: Final = "activity_recording"
 _STANDALONE_JOB: Final = "standalone_event"
 _STANDALONE_LIVE_JOB: Final = "standalone_live"
 # The library's RecordNotFoundError text for a standalone still the camera has not
@@ -650,6 +653,62 @@ class SnapshotManager:
         return camera.seq
 
     @callback
+    def async_activity_slot(self, station: Station, device_sn: str) -> int | None:
+        """Reserve a slot only for automatic, non-waking HD recording retrieval."""
+        if (
+            self._stopped
+            or station.is_standalone
+            or self._camera_image is CameraImageMode.THUMBNAIL
+        ):
+            return None
+        try:
+            if ImageSource.TRIGGER_FRAME not in station.image_sources(device_sn):
+                return None
+        except UnsupportedError:
+            return None
+        return self.async_hold_slot(device_sn)
+
+    def activity_slot_current(self, device_sn: str, seq: int) -> bool:
+        """Whether an automatic lookup has not been superseded by a manual image."""
+        camera = self._cameras.get(device_sn)
+        return (
+            not self._stopped
+            and camera is not None
+            and (not camera.shown_on_demand or camera.shown_seq <= seq)
+        )
+
+    def activity_wants_record(self, device_sn: str, record: HistoryRecord, seq: int) -> bool:
+        """A candidate must advance the shown recording, without outranking a later press."""
+        camera = self._cameras.get(device_sn)
+        started = record.started_at
+        if (
+            self._stopped
+            or camera is None
+            or (camera.shown_on_demand and camera.shown_seq > seq)
+            or record.device_sn != device_sn
+            or started is None
+            or record.video_path is None
+        ):
+            return False
+        if record.record_id > 0 and camera.shown_record_id == record.record_id:
+            return False
+        shown = camera.recorded_time
+        if shown is None and camera.event_time_ms is not None:
+            shown = dt_util.utc_from_timestamp(camera.event_time_ms / 1000)
+        return shown is None or started > shown
+
+    @callback
+    def async_request_activity_frame(
+        self, station: Station, device_sn: str, record: HistoryRecord, seq: int
+    ) -> None:
+        """Queue the selected recording, not an unrestricted refresh of the camera."""
+        if not self.activity_wants_record(device_sn, record, seq):
+            return
+        camera = self._cameras[device_sn]
+        camera.activity_pending = (record, seq)
+        self._enqueue(station, _ACTIVITY_JOB, device_sn)
+
+    @callback
     def async_request_matched_frame(
         self, station: Station, event: SecurityEvent, seq: int
     ) -> asyncio.Future[None]:
@@ -724,11 +783,12 @@ class SnapshotManager:
                 )
                 return False
         same_shown = key is not None and key == camera.occurrence
+        shown_ms = _shown_event_time_ms(camera)
         if (
             not same_shown
-            and camera.event_time_ms is not None
+            and shown_ms is not None
             and (camera.shown_authenticated or not authenticated)
-            and when < camera.event_time_ms
+            and when < shown_ms
         ):
             _ignored(device_sn, "older than the shown detection")
             return False
@@ -1117,6 +1177,14 @@ class SnapshotManager:
                         await self._async_refresh(worker.station, camera, device_sn)
                     finally:
                         camera.refresh_queued = False
+                elif job == _ACTIVITY_JOB:
+                    pending = camera.activity_pending
+                    camera.activity_pending = None
+                    if pending is not None:
+                        record, seq = pending
+                        await self._async_activity_frame(
+                            worker.station, camera, device_sn, record, seq
+                        )
                 elif job == _STANDALONE_JOB:
                     camera.in_flight_authenticated = True
                     try:
@@ -1265,6 +1333,32 @@ class SnapshotManager:
             # A newer detection is waiting: spend the session on that one.
             _LOGGER.debug("Trigger frame of %s: skipped, a newer detection waits", serial)
             return
+        elif (
+            frame_only
+            and event.authenticated
+            and self._refresh_keyframe == 1
+            and camera.source is StillSource.TRIGGER_FRAME
+            and camera.recorded_time is not None
+            and not camera.shown_on_demand
+            and event.record_id is not None
+            and event.record_id > 0
+            and camera.shown_record_id == event.record_id
+            and camera.image is not None
+        ):
+            # Reuse the automatic recording frame, but retain the genuine
+            # detection's timestamp, occurrence and historical still.
+            self._store(
+                camera,
+                device_sn,
+                camera.image,
+                StillSource.TRIGGER_FRAME,
+                when,
+                occurrence,
+                authenticated=True,
+                kind=_event_kind(event),
+                record_id=event.record_id,
+                seq=seq,
+            )
         else:
             _LOGGER.debug("Trigger frame of %s: fetching", serial)
             start = time.monotonic()
@@ -1619,6 +1713,45 @@ class SnapshotManager:
         if jpeg is not None and current:
             self._store(
                 camera, device_sn, jpeg, StillSource.LIVE, None, None, seq=seq, on_demand=True
+            )
+
+    async def _async_activity_frame(
+        self,
+        station: Station,
+        camera: _CameraStill,
+        device_sn: str,
+        record: HistoryRecord,
+        seq: int,
+    ) -> None:
+        """Fetch one settled recording's frame and update the current image only."""
+        if station.is_standalone or not self.activity_wants_record(device_sn, record, seq):
+            return
+        path = record.video_path
+        started = record.started_at
+        assert path is not None and started is not None
+        try:
+            async with asyncio.timeout(REFRESH_TRIGGER_FRAME_TIMEOUT_SECONDS):
+                frame = await station.async_trigger_frame(
+                    path, device_sn, keyframe_number=self._refresh_keyframe, e2e_key=record.e2e_key
+                )
+        except VideoEncryptedPictureError, PinProtectedKeyError:
+            self._video_encrypted(device_sn, "Recording activity")
+            return
+        jpeg = await async_keyframe_to_jpeg(
+            ffmpeg_command(self._hass), frame, None, FFMPEG_DECODE_TIMEOUT_SECONDS
+        )
+        if jpeg is not None and self.activity_wants_record(device_sn, record, seq):
+            self._store(
+                camera,
+                device_sn,
+                jpeg,
+                StillSource.TRIGGER_FRAME,
+                None,
+                None,
+                seq=seq,
+                recorded_time=started,
+                record_id=record.record_id or None,
+                save_history=False,
             )
 
     async def _async_refresh(self, station: Station, camera: _CameraStill, device_sn: str) -> None:
@@ -2043,7 +2176,8 @@ class SnapshotManager:
             return True
         if authenticated and not camera.shown_authenticated:
             return True
-        return camera.event_time_ms is None or when >= camera.event_time_ms
+        shown_ms = _shown_event_time_ms(camera)
+        return shown_ms is None or when >= shown_ms
 
     def _store(
         self,
@@ -2060,6 +2194,7 @@ class SnapshotManager:
         recorded_time: datetime | None = None,
         kind: str | None = None,
         record_id: int | None = None,
+        save_history: bool = True,
     ) -> None:
         """Show ``image`` and hand it to the cache and the history.
 
@@ -2095,7 +2230,7 @@ class SnapshotManager:
             self._cache.async_save(
                 still_cache.still_key(device_sn, CAMERA_STILL_NAME), image, _still_meta(camera)
             )
-        if self._history is not None:
+        if save_history and self._history is not None:
             self._history.async_save(
                 device_sn,
                 image,
@@ -2178,6 +2313,18 @@ def _history_kind(source: StillSource, kind: str | None) -> str:
     if kind is not None:
         return kind
     return "live" if source is StillSource.LIVE else "event"
+
+
+def _shown_event_time_ms(camera: _CameraStill) -> int | None:
+    """The chronological position of the shown detection or automatic recording.
+
+    Manual refreshes retain their existing arrival-order semantics.
+    """
+    if camera.event_time_ms is not None:
+        return camera.event_time_ms
+    if not camera.shown_on_demand and camera.recorded_time is not None:
+        return round(camera.recorded_time.timestamp() * 1000)
+    return None
 
 
 def _still_moment(camera: _CameraStill, stored: datetime) -> datetime:
