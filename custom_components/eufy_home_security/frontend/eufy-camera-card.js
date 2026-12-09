@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.09-1';
+const CARD_VERSION = '2026.12.10-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -151,7 +151,7 @@ const HIST_TABS = [
   ['station', 'Station', 'mdi:harddisk', 'No recordings on the station'],
 ];
 // The integration's websocket commands for the station's recordings: the list, and one recording fetched from the
-// station into the history folder ({media_content_id, url}; Save)
+// station into the history folder ({media_content_id, url, parts: the MP4s it is stored as}; Save)
 const STATION_WS = 'eufy_home_security/recordings';
 const STATION_FETCH_WS = 'eufy_home_security/recordings/fetch';
 // One recording played from the station, saving nothing (Play): a subscription whose events are {url, mime_type}
@@ -1023,23 +1023,25 @@ class EufyCameraCard extends HTMLElement {
         year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
       [date, time] = t.split(' ');
     } catch (e) { const d = new Date(ms); date = d.toISOString().slice(0, 10); time = d.toTimeString().slice(0, 5); }
-    // No kind: the integration names the file `event`, so it reads Event here too
+    // No kind: the integration names the file `event`, so it reads Event here too. A recording saved in several
+    // MP4s (a video-format change) is saved without a media id: it plays whole from the station
     return { id: rid ? `rec:${rid}` : `rec:${x.record_id}@${ms}`, rid, date, time, kind: x.kind || 'event', video: true, station: true,
       thumb: x.thumb_url || null, dur: typeof x.duration_s === 'number' ? x.duration_s : null, settled: !!x.settled,
-      mcid: x.media_content_id || null, saved: !!x.media_content_id };
+      mcid: x.media_content_id || null, saved: !!x.media_content_id || x.saved === true };
   }
 
   // Save: fetches one recording from the station into the history folder (5-10 s; the station serves one at a time)
   _fetchRecording(rid) {
     const h = this._hass;
     const it = this._srec && this._srec.items && this._srec.items.find(x => x.rid === rid);
-    if (!h || !rid || !it || this._sfetch.has(rid) || !it.settled || it.mcid) return;
+    if (!h || !rid || !it || this._sfetch.has(rid) || !it.settled || it.saved) return;
     this._sfetch.set(rid, 'save');
     this.render();
     const cam = this._camRef();
     h.callWS({ type: STATION_FETCH_WS, entity_id: cam.id, ref: rid }).then((r) => {
       if (!r || !r.media_content_id) throw new Error('The station sent no file');
-      it.mcid = r.media_content_id;
+      // Saved in several MP4s: Play streams the whole recording from the station
+      it.mcid = r.parts > 1 ? null : r.media_content_id;
       it.saved = true;
       it.pin = false;
       if (r.url) this._histUrls.set(r.media_content_id, { url: r.url, at: Date.now() });
@@ -1054,9 +1056,9 @@ class EufyCameraCard extends HTMLElement {
       .finally(() => { if (!cam.here()) return; this._sfetch.delete(rid); this.render(); });
   }
 
-  // Play: a saved recording plays its copy in the history; any other streams from the station (STATION_PLAY_WS) in
-  // the picture area, with the player's controls for seeking within what arrived, and saves nothing. One play per
-  // card: another one ends the running one.
+  // Play: a saved recording plays its copy in the history (one saved in several MP4s has none); any other streams from
+  // the station (STATION_PLAY_WS) in the picture area, with the player's controls for seeking within what arrived, and
+  // saves nothing. One play per card: another one ends the running one.
   // The play: { rid, id, item: the row played (kept while a refresh lists without it), url, muted, unsub, conn, onDrop,
   //   done: the end event ('complete' | 'error', emsg its text), lost: the websocket dropped, finAt: when either came,
   //   end: the end state shown ('complete' | 'error' | 'stopped', err its text, endAt when it showed),
@@ -3443,7 +3445,7 @@ class EufyCameraCard extends HTMLElement {
     const hBar = `<div class="hbar"><div class="stabs htabs" role="tablist" aria-label="History">${hTabs.map(htabHtml).join('')}</div>
           ${sOpen ? sTools : `<div class="hfilt" role="group" aria-label="Show in ${escapeHtml(hTab[1])}">${hfBtn('pic', 'mdi:image-outline', 'Pictures', nPic)}${hfBtn('vid', 'mdi:filmstrip', 'Videos', nVid)}${dayBtns}</div>`}</div>`;
     // A station recording: thumbnail, start, length, kind and whether it is saved or still being written. Play
-    // streams it in the picture area (a saved one plays its copy); Save fetches it into the history folder (5-10 s).
+    // streams it in the picture area (a saved one in one MP4 plays its copy); Save fetches it to the history (5-10 s).
     const recRow = (it) => {
       const lb = this._histLabel(it);
       const f = this._sfetch.get(it.rid) || (P && P.rid === it.rid && !P.url && !P.end ? 'play' : undefined);

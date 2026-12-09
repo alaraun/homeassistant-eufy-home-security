@@ -39,6 +39,7 @@ from eufy_home_security import (
     HistoryRecord,
     LiveStreamLimitError,
     MediaClip,
+    SectionCallback,
     Station,
 )
 from eufy_home_security.p2p import session as session_module
@@ -208,10 +209,15 @@ def _count_downloads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     real = Station.async_download_recording
 
     async def counting(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
-        return await real(self, record, write, wait=wait)
+        return await real(self, record, write, wait=wait, on_section=on_section)
 
     monkeypatch.setattr(Station, "async_download_recording", counting)
     return calls
@@ -232,7 +238,12 @@ def _count_lookups(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def _fail_downloads(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
     async def failing(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         raise error
 
@@ -287,7 +298,7 @@ async def test_the_listing_carries_each_recording_of_the_camera_newest_first(
     assert dt_util.parse_datetime(first["ended_at"]) == started + timedelta(seconds=10)
     assert (first["duration_s"], first["size_bytes"]) == (10.0, 2048)
     assert (first["settled"], second["settled"]) == (False, True)
-    assert (first["kind"], first["media_content_id"]) == (None, None)
+    assert (first["kind"], first["media_content_id"], first["saved"]) == (None, None, False)
     assert all(isinstance(r["ref"], str) and r["ref"] for r in result["recordings"])
     assert first["ref"] != second["ref"]
     assert first["thumb_url"].startswith(
@@ -713,7 +724,7 @@ async def test_a_fetch_stores_the_recording_as_the_sync_would_and_returns_a_play
         f"{dt_util.as_local(started).strftime('%Y-%m-%d_%H-%M-%S')}_{CAMERA_NAME}_event.mp4"
     )
     content_id = f"media-source://media_source/local/{DOMAIN}/{CAMERA_NAME}/{video.name}"
-    assert reply["result"]["media_content_id"] == content_id
+    assert (reply["result"]["media_content_id"], reply["result"]["parts"]) == (content_id, 1)
     url = reply["result"]["url"]
     assert url.startswith(f"/media/local/{DOMAIN}/{CAMERA_NAME}/{video.name}?authSig=")
     response = await (await hass_client_no_auth()).get(url)
@@ -735,6 +746,7 @@ async def test_a_fetch_stores_the_recording_as_the_sync_would_and_returns_a_play
 
     listed = await _list(client, entity_id)
     assert listed["recordings"][0]["media_content_id"] == content_id
+    assert listed["recordings"][0]["saved"] is True
 
     await _unload(hass, entry)
     stored = _store_data(hass_storage, entry)["records"][
@@ -747,6 +759,57 @@ async def test_a_fetch_stores_the_recording_as_the_sync_would_and_returns_a_play
         "device": SYNTHETIC.camera_sn,
         "started": started.isoformat(),
     }
+
+
+async def test_a_fetch_of_a_recording_in_sections_is_listed_saved_without_a_media_id(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A recording whose codec changes midway is stored as two MP4s, noted in the Store
+    with both names; every fetch answers the first with ``parts`` 2, and the listing
+    marks it saved with no media id, so the card plays it whole from the station."""
+    downloads = _count_downloads(monkeypatch)
+    fake_station.recording_frames = 12
+    fake_station.recording_codec_switch = 4
+    row = _row(4, frame_num=12)
+    fake_station.rows = [row]
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    entity_id = _camera(hass)
+    ref = (await _refs(client, entity_id))[row["record_id"]]
+
+    reply = await _fetch(client, entity_id, ref)
+
+    assert reply["success"], reply
+    first, later = _videos(hass)
+    assert reply["result"]["media_content_id"].endswith(f"/{CAMERA_NAME}/{first.name}")
+    assert reply["result"]["parts"] == 2
+    assert _manager(entry).stats.fetch_codec_changes == 1
+    again = await _fetch(client, entity_id, ref)
+    assert again["result"]["parts"] == 2
+
+    async def silent(self: Station, ref: str, **kwargs: Any) -> HistoryRecord:
+        raise DeviceTimeoutError("no answer")
+
+    monkeypatch.setattr(Station, "async_history_record_by_ref", silent)
+    _expire_listings(monkeypatch)
+    offline = await _fetch(client, entity_id, ref)
+    assert offline["result"]["parts"] == 2
+    assert downloads == [row["record_id"]]
+
+    (listed,) = (await _list(client, entity_id))["recordings"]
+    assert (listed["saved"], listed["media_content_id"]) == (True, None)
+
+    await _unload(hass, entry)
+    stored = _store_data(hass_storage, entry)["records"][
+        recordings.record_key(SYNTHETIC.station_sn, row["record_id"])
+    ]
+    assert (stored["file"], stored["sections"]) == (first.name, [later.name])
 
 
 async def test_a_fetch_with_a_key_it_does_not_take_is_refused(
@@ -1126,24 +1189,32 @@ async def test_a_fetch_whose_cloud_key_could_not_be_used_says_so(
     await _unload(hass, entry)
 
 
-async def test_a_fetch_cut_at_a_codec_change_says_so_and_is_not_downloaded_again(
+async def test_a_fetch_cut_at_a_codec_change_says_so_and_each_request_tries_again(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A download that stops at a video-codec change answers ``codec_change`` with its
-    own message, keeps nothing, and a second request is refused without a download."""
+    """A download the library cuts at a video-codec change answers ``codec_change`` with
+    its own message, keeps nothing and is noted given up as cut, so the sync leaves it;
+    a second request downloads it again (with sections the library goes on past the
+    change)."""
     calls: list[int] = []
     real = Station.async_download_recording
 
     async def cut(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
-        clip = await real(self, record, write, wait=wait)
+        clip = await real(self, record, write, wait=wait, on_section=on_section)
         return dataclasses.replace(clip, ended_early=True)
 
     monkeypatch.setattr(Station, "async_download_recording", cut)
@@ -1164,10 +1235,20 @@ async def test_a_fetch_cut_at_a_codec_change_says_so_and_is_not_downloaded_again
         assert reply["error"]["message"].startswith(
             "This recording changes video format partway through"
         )
-    assert calls == [row["record_id"]]
+    assert calls == [row["record_id"]] * 2
     assert _videos(hass) == []
-    assert (_manager(entry).stats.fetch_downloads, _manager(entry).stats.fetch_failed) == (1, 1)
+    assert (_manager(entry).stats.fetch_downloads, _manager(entry).stats.fetch_failed) == (2, 2)
     await _unload(hass, entry)
+    started = HistoryRecord.from_row(row).started_at
+    assert started is not None
+    assert _store_data(hass_storage, entry)["records"][
+        recordings.record_key(SYNTHETIC.station_sn, row["record_id"])
+    ] == {
+        "file": None,
+        "station": SYNTHETIC.station_sn,
+        "started": started.isoformat(),
+        "cut": True,
+    }
 
 
 async def test_a_station_that_refuses_the_account_answers_account_rejected_on_every_request(
@@ -1335,7 +1416,12 @@ async def test_a_fetch_stopped_by_an_unload_is_answered(
     started = asyncio.Event()
 
     async def hanging(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         started.set()
         await asyncio.Event().wait()

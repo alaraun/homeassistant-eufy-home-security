@@ -12,19 +12,22 @@ own HLS views do. Nothing is decoded, re-encoded or saved; Save is the separate
   and message a fetch gives (``station_recordings.transfer_error``).
 - **At the first segment** an empty result, then the first event ``{"url",
   "mime_type"}`` (the frontend's ``subscribeMessage`` drops a result's payload).
+- **A video-codec change midway** (a new section of the library's clip,
+  ``ClipSection``) goes on in a new init after an ``#EXT-X-DISCONTINUITY``: the remux
+  reads each section with a demuxer of its own.
 - **One end event** once the library has returned (or raised) and the remux has
   published its last segment, so the playlist already carries ``#EXT-X-ENDLIST``:
   ``{"end": "complete", "duration"}``, or ``{"end": "error", "code", "message"}``
-  (``codec_change`` for a clip cut at a video-codec change). A play that ends without
-  any segment is answered with the error instead.
+  (``codec_change`` for a clip the library cut at a video-codec change). A play that
+  ends without any segment is answered with the error instead.
 - **After the end** the play is served while the viewer stays subscribed, at most
   ``PLAY_KEEP_SECONDS`` from the end, so the player can finish and seek back.
 - **The viewer leaving** (unsubscribe, or the websocket closing) cancels the library
   call, which closes its extra session, stops the remux and frees every segment at
   once; the token answers 404 from then on.
 
-Diagnostics count plays by outcome and the most bytes one play held; no serial, ref
-or token is logged or reported.
+Diagnostics count plays by outcome, the codec changes played through and the most
+bytes one play held; no serial, ref or token is logged or reported.
 """
 
 from __future__ import annotations
@@ -46,7 +49,7 @@ from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.util.hass_dict import HassKey
 
-from eufy_home_security import EufySecurityError, HistoryRecord, redact_serial
+from eufy_home_security import ClipSection, EufySecurityError, HistoryRecord, redact_serial
 
 from .const import DOMAIN
 from .recording_hls import (
@@ -124,13 +127,15 @@ _NOT_PLAYED: Final = _End(_FAILED, ERR_FAILED, "The recording could not be playe
 
 @dataclass(slots=True)
 class PlayStats:
-    """The entry's plays since setup, by outcome (``failed`` by error code), and the
-    most bytes one play held."""
+    """The entry's plays since setup, by outcome (``failed`` by error code), the
+    video-codec changes played through (sections after a play's first), and the most
+    bytes one play held."""
 
     started: int = 0
     complete: int = 0
     viewer_left: int = 0
     failed: dict[str, int] = field(default_factory=dict)
+    codec_changes: int = 0
     bytes_held_peak: int = 0
 
 
@@ -211,6 +216,7 @@ class RecordingPlays:
             "complete": self.stats.complete,
             "viewer_left": self.stats.viewer_left,
             "failed": dict(self.stats.failed),
+            "codec_changes": self.stats.codec_changes,
             "active": len(self._plays),
             "bytes_held_peak": self.stats.bytes_held_peak,
         }
@@ -248,9 +254,23 @@ class RecordingPlays:
             play.wrote = True
             play.remuxer.feed(data)
 
+        async def on_section(section: ClipSection) -> None:
+            if not section.index:
+                return
+            # Every byte of the previous section is fed by now, so its remux runs.
+            assert play.remuxer is not None
+            self.stats.codec_changes += 1
+            _LOGGER.debug(
+                "Recording play of %s goes on in %s at %.1f s",
+                redact_serial(camera.device_sn),
+                section.codec,
+                section.start_s,
+            )
+            play.remuxer.section()
+
         try:
             clip = await camera.station.async_play_recording(
-                play.row, write, realtime=PLAY_REALTIME
+                play.row, write, realtime=PLAY_REALTIME, on_section=on_section
             )
         except asyncio.CancelledError:
             if not play.cancelled:
@@ -343,10 +363,11 @@ class RecordingPlays:
             return
         if result is not None:
             _LOGGER.debug(
-                "Recording play repackaged: %d segment(s), %d init(s), %.1f s of media"
-                " in %.2f s of CPU",
+                "Recording play repackaged: %d segment(s), %d init(s), %d section(s),"
+                " %.1f s of media in %.2f s of CPU",
                 result.segments,
                 result.inits,
+                result.sections,
                 result.media_seconds,
                 result.cpu_seconds,
             )

@@ -62,6 +62,7 @@ from eufy_home_security import (
     EufySecurityError,
     MediaClip,
     PanTilt,
+    SectionCallback,
     redact_serial,
 )
 
@@ -363,7 +364,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         seconds = duration if duration is not None else _record_length(entry.options)
         stop = asyncio.Event()
 
-        async def produce(write: ClipWriter) -> MediaClip:
+        async def produce(write: ClipWriter, _on_section: SectionCallback) -> MediaClip:
+            # A live capture ends at a video-codec change: one section.
             return await broadcast.async_capture(seconds, write, stop=stop)
 
         self._record_stop = stop
