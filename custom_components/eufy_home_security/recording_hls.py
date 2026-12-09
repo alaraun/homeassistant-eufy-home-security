@@ -468,19 +468,15 @@ class TsRemuxer:
             return
         packet.dts -= shift
         packet.pts -= shift
-        # A doorbell's AAC track can repeat a DTS. A packet whose timestamp does
-        # not increase, or that the muxer refuses, is left out: muxing it aborts
-        # the play.
+        # A camera's AAC track can repeat a DTS: a packet whose timestamp does not
+        # increase is left out (the muxer refuses it and the play would abort).
         if self._last_audio_dts is not None and packet.dts <= self._last_audio_dts:
             return
         self._last_audio_dts = packet.dts
         assert self._adts is not None
         for raw in self._adts.filter(packet):
             raw.stream = self._out_audio
-            try:
-                self._out.mux(raw)
-            except av.FFmpegError:
-                continue
+            self._out.mux(raw)
 
     def _open_segment(self, pts: int) -> None:
         assert self._video is not None
