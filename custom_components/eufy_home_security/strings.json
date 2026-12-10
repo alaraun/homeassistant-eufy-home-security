@@ -519,6 +519,12 @@
     "zoom_needs_single_view": {
       "message": "The camera zooms only in single view, so nothing was sent. Switch it to single view in the eufy app, then try again."
     },
+    "zoom_fixed_lens_view": {
+      "message": "This live view shows only the camera's fixed lens, where the camera does not zoom, so nothing was sent. Home Assistant cannot change the lens view."
+    },
+    "zoom_out_of_range": {
+      "message": "This camera zooms from {min}× to {max}×, so nothing was sent."
+    },
     "presets_full": {
       "message": "All {slots} preset slots are in use; delete a preset first. Nothing was saved."
     },

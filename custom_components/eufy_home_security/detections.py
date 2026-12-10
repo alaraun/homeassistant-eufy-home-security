@@ -320,7 +320,8 @@ def _ptz_supported(station: Station, serial: str, capability: Capability) -> boo
 
 
 def zoom_signal(entry_id: str, device_sn: str) -> SignalType[()]:
-    """The dispatcher signal telling a camera's zoom entity its live-view zoom changed.
+    """The dispatcher signal telling a camera's zoom entity its live-view zoom changed, or a
+    live view opened or closed (the library's zoom refusal may change).
 
     The name is never logged or stored.
     """

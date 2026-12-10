@@ -143,7 +143,7 @@ app, not tested, except the T8170 [above](#tested-models):
 
 | Offered | Models |
 |---|---|
-| pan/tilt, presets, zoom | T8416, T8425, T8E00; T8172 and T8172E behind a HomeBase only |
+| pan/tilt, presets, zoom | T7100, T8170E, T8416, T8425, T8E00, T8E00E; T8172 and T8172E behind a HomeBase only |
 | pan/tilt, presets | T8115, T8171, T8173, T817L, T8417, T8419, T8426, T86P2, T8W11, T8W11C |
 | pan/tilt only | T8401, T8410, T8411, T8414 |
 | presets only | T8423 |
@@ -159,6 +159,14 @@ image** entities stay empty: a preset picture is taken from live video.
 A T8173 cannot save a view as a preset, and a T8419, T8423 or T8W11 cannot change its
 default preset (their eufy app handlers have no such action). The station matters
 too: behind a HomeBase 4 only the T8115 gets these entities, behind an NVR none.
+
+Zoom reaches the model's largest zoom in the eufy app, 3× (a T8170E too), and 12× on the
+T8170 (tested). Whether a camera zooms in dual view follows the eufy app too
+([usage.md](usage.md#pantilt-cameras)): a T7100, T8172, T8172E, T8174, T8E00 or T8E00E
+does, declared (eufy app); not tested on an S4. The T8174 and T8180 (3× and 5× in the eufy
+app) get pan/tilt, presets and zoom only behind a HomeBase where the eufy app reaches them
+over P2P (decided per station and firmware, as for live video); on their own the eufy app
+reaches them over WebRTC, which the library does not implement for these commands.
 
 ### Doorbell quick responses
 
