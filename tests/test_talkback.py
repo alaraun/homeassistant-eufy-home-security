@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, asynccontextmanager
 from types import SimpleNamespace
@@ -35,6 +36,7 @@ class _SessionProbe:
         self.active = False
         self.format = SimpleNamespace(sample_rate=16_000, samples_per_frame=1024, bitrate=32_000)
         self.audio = asyncio.Event()
+        self.reject_next = False
         self.exited = asyncio.Event()
 
     @asynccontextmanager
@@ -48,6 +50,9 @@ class _SessionProbe:
 
     async def send(self, aac: bytes) -> None:
         assert aac
+        if self.reject_next:
+            self.reject_next = False
+            raise ValueError("AAC access unit exceeds the speaker limit")
         self.audio.set()
 
 
@@ -65,11 +70,18 @@ async def test_unavailable_camera_cannot_start_talkback(
     assert (await client.receive_json())["error"]["code"] == "talkback_unavailable"
 
 
+@pytest.mark.parametrize("reject_first", [False, True], ids=["normal", "first-frame-rejected"])
 async def test_only_the_owner_can_send_audio_and_disconnect_releases_talkback(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    reject_first: bool,
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
+    caplog.set_level(logging.DEBUG, logger=talkback.__name__)
     probe = _SessionProbe()
+    probe.reject_next = reject_first
     monkeypatch.setattr(
         talkback,
         "_target",
@@ -95,10 +107,18 @@ async def test_only_the_owner_can_send_audio_and_disconnect_releases_talkback(
     assert (await other.receive_json())["error"]["code"] == "talkback_inactive"
     await owner.send_json({"id": 2, **audio, "pcm": "bad"})
     assert (await owner.receive_json())["error"]["code"] == "talkback_invalid_audio"
-    for msg_id in range(3, 8):
+    for msg_id in range(3, 11):
         await owner.send_json({"id": msg_id, **audio, "pcm": silent})
-        assert (await owner.receive_json())["success"]
+        reply = await owner.receive_json()
+        assert reply.get("success"), reply
+        await asyncio.sleep(0.01)
     await asyncio.wait_for(probe.audio.wait(), 2)
+    drops = [
+        record.levelno
+        for record in caplog.records
+        if "Skipping rejected talkback frame" in record.message
+    ]
+    assert drops == ([logging.DEBUG] if reject_first else [])
 
     await owner.close()
     await asyncio.wait_for(probe.exited.wait(), 2)

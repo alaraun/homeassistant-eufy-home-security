@@ -168,7 +168,10 @@ class _Session:
                     for frame in await self.hass.async_add_executor_job(encoder.encode, pcm):
                         if not self.ready or not speaker.active:
                             return
-                        await speaker.send(frame)
+                        try:
+                            await speaker.send(frame)
+                        except ValueError:
+                            _LOGGER.debug("Skipping rejected talkback frame")
         except TimeoutError:
             self.error = "Talkback timed out. Wait for live video and try again."
         except EufySecurityError:
