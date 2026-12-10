@@ -52,7 +52,7 @@ class _SessionProbe:
         assert aac
         if self.reject_next:
             self.reject_next = False
-            raise ValueError("AAC access unit exceeds the speaker limit")
+            raise ValueError("Empty AAC-LC access unit")
         self.audio.set()
 
 
@@ -147,7 +147,9 @@ async def test_a_ready_session_without_microphone_audio_reports_its_own_timeout(
     )
     assert (await client.receive_json())["success"]
     assert (await client.receive_json())["event"]["state"] == "ready"
-    assert (await client.receive_json())["event"] == {
+    async with asyncio.timeout(1):
+        stopped = (await client.receive_json())["event"]
+    assert stopped == {
         "state": "stopped",
         "error": "No microphone audio received. Check your microphone and try again.",
     }

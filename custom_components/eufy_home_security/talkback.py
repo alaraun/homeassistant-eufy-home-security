@@ -47,6 +47,10 @@ class _Target:
     descriptor: Talkback
 
 
+class _MicrophoneIdle(TimeoutError):
+    """The browser went quiet during an active talkback session."""
+
+
 class _Encoder:
     """Use the existing Home Assistant stream dependency to encode mono AAC-LC."""
 
@@ -170,10 +174,7 @@ class _Session:
                             self.queue.get(), timeout=_MICROPHONE_IDLE_TIMEOUT
                         )
                     except TimeoutError:
-                        self.error = (
-                            "No microphone audio received. Check your microphone and try again."
-                        )
-                        return
+                        raise _MicrophoneIdle from None
                     for frame in await self.hass.async_add_executor_job(encoder.encode, pcm):
                         if not self.ready or not speaker.active:
                             return
@@ -181,8 +182,10 @@ class _Session:
                             await speaker.send(frame)
                         except ValueError:
                             _LOGGER.debug("Skipping rejected talkback frame")
+        except _MicrophoneIdle:
+            self.error = "No microphone audio received. Check your microphone and try again."
         except TimeoutError:
-            self.error = self.error or "Talkback timed out. Wait for live video and try again."
+            self.error = "Talkback timed out. Wait for live video and try again."
         except EufySecurityError:
             self.error = "The camera could not continue talkback."
         except Exception:
