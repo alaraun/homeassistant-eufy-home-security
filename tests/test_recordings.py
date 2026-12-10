@@ -14,6 +14,7 @@ import dataclasses
 import json
 import logging
 import time
+import types
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -726,6 +727,41 @@ async def test_a_fetch_of_a_recording_the_sync_gave_up_at_a_codec_change_downloa
     await _unload(hass, entry)
 
 
+def _hang_listings(
+    monkeypatch: pytest.MonkeyPatch, hangs: Callable[[dict[str, Any]], bool]
+) -> list[float | None]:
+    """Make each sync listing whose keyword arguments ``hangs`` picks never answer.
+
+    Its own bound then expires at once, so the other listings keep the real bound
+    (a short patched one also cuts them on a busy runner). Wraps the station's listing
+    as installed at the call; returns the delay each hung listing was bounded with.
+    """
+    bounds: dict[asyncio.Task[Any] | None, tuple[float | None, asyncio.Timeout]] = {}
+    hung: list[float | None] = []
+
+    def timeout(delay: float | None) -> asyncio.Timeout:
+        bound = asyncio.timeout(delay)
+        bounds[asyncio.current_task()] = (delay, bound)
+        return bound
+
+    stand_in = types.SimpleNamespace(**vars(asyncio))
+    stand_in.timeout = timeout
+    monkeypatch.setattr(recordings, "asyncio", stand_in)
+    real = Station.async_list_recordings
+
+    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
+        if hangs(kwargs):
+            # The bound the sync opened last in this task is the listing's own.
+            delay, bound = bounds[asyncio.current_task()]
+            hung.append(delay)
+            bound.reschedule(asyncio.get_running_loop().time())
+            await asyncio.Event().wait()
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    return hung
+
+
 async def test_a_listing_that_never_answers_ends_the_pass_and_the_next_pass_lists_again(
     hass: HomeAssistant,
     fake_station: FakeStation,
@@ -737,22 +773,15 @@ async def test_a_listing_that_never_answers_ends_the_pass_and_the_next_pass_list
 ) -> None:
     """The sync bounds its listing as a request does; one line says why, and the next
     pass stores what the hung one missed."""
-    monkeypatch.setattr(recordings, "LIST_TIMEOUT_SECONDS", 0.05)
-    real = Station.async_list_recordings
     hang = True
-
-    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
-        if hang:
-            await asyncio.Event().wait()
-        return await real(self, *args, **kwargs)
-
-    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    bounds = _hang_listings(monkeypatch, lambda _kwargs: hang)
     fake_station.rows = [_row(3, started=datetime.now().astimezone() - timedelta(minutes=10))]
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON, hass_storage)
 
     with caplog.at_level(logging.DEBUG, logger=recordings.__name__):
         await _first_pass(hass, entry)
 
+    assert bounds == [recordings.LIST_TIMEOUT_SECONDS]
     stats = _manager(entry).stats(SYNTHETIC.station_sn)
     assert stats is not None
     assert (stats["passes"], stats["last_error"]) == (1, "TimeoutError")
@@ -827,7 +856,6 @@ async def test_a_day_that_never_answers_ends_the_pass_and_the_next_pass_starts_a
 ) -> None:
     """Days before the hung one are stored; the next pass lists from the last finished
     day on (not the days before it), and copies nothing twice."""
-    monkeypatch.setattr(recordings, "LIST_TIMEOUT_SECONDS", 0.05)
     downloads = _count_downloads(monkeypatch)
     calls = _record_listings(monkeypatch)
     noon = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
@@ -836,19 +864,13 @@ async def test_a_day_that_never_answers_ends_the_pass_and_the_next_pass_starts_a
     rows.append(_row(9, started=datetime.now().astimezone() - timedelta(minutes=10)))
     fake_station.rows = list(reversed(rows))
     hung = _host_days(since)[1]
-    recorded = Station.async_list_recordings
     hang = True
-
-    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
-        if hang and kwargs["until"] == hung:
-            await asyncio.Event().wait()
-        return await recorded(self, *args, **kwargs)
-
-    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    bounds = _hang_listings(monkeypatch, lambda kwargs: hang and kwargs["until"] == hung)
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON, hass_storage, since=since)
 
     await _first_pass(hass, entry)
 
+    assert bounds == [recordings.LIST_TIMEOUT_SECONDS]
     stats = _manager(entry).stats(SYNTHETIC.station_sn)
     assert stats is not None
     assert stats["last_error"] == "TimeoutError"
@@ -875,24 +897,17 @@ async def test_a_recording_still_running_on_an_earlier_day_keeps_the_next_pass_t
 ) -> None:
     """A recording running on the first day keeps the next pass at that day, although a
     later day (with nothing) finished before the pass stopped."""
-    monkeypatch.setattr(recordings, "LIST_TIMEOUT_SECONDS", 0.05)
     calls = _record_listings(monkeypatch)
     noon = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
     since = noon - timedelta(days=2)
     long_running = _row(1, started=since + timedelta(hours=1), length_s=3 * 86_400)
     fake_station.rows = [long_running]
     days = _host_days(since)
-    recorded = Station.async_list_recordings
     hang = True
-
-    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
-        if hang and kwargs["until"] == days[-1]:
-            await asyncio.Event().wait()
-        return await recorded(self, *args, **kwargs)
-
-    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    bounds = _hang_listings(monkeypatch, lambda kwargs: hang and kwargs["until"] == days[-1])
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON, hass_storage, since=since)
     await _first_pass(hass, entry)
+    assert bounds == [recordings.LIST_TIMEOUT_SECONDS]
     assert [until for until, _days in calls] == days[:2]
 
     hang = False

@@ -620,14 +620,24 @@ async def test_the_limited_issue_clears_on_the_next_successful_login(
     seed_warm_cache: Callable[..., None],
 ) -> None:
     """Once eufy lets the account sign in again, the next setup's login withdraws the issue."""
+    # An hour's wait: neither the issue's expiry nor the library's login hold-off can
+    # lapse during a slow setup (a lapsed hold-off lets setup log in again and spend
+    # the library's login budget).
     entry = await _set_up_with_login_error(
-        hass, fake_cloud, seed_warm_cache, LoginLimitedError(retry_after=1)
+        hass, fake_cloud, seed_warm_cache, LoginLimitedError(retry_after=3600)
     )
     assert _login_limited_issue(hass, entry) is not None
 
     fake_cloud.login_error = None
-    await asyncio.sleep(1.2)  # the library's hold-off runs on wall time
-    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    # The wait is over: the hold-off the refusal left in the account's cache is gone.
+    cache = SessionCache(runtime.cache_store(hass, SYNTHETIC.email), SYNTHETIC.email)
+    await cache.async_load()
+    assert cache.section("throttle")
+    cache.section("throttle").clear()
+    await cache.async_save()
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
