@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 _API = f"{DOMAIN}/talkback"
 _SESSIONS: HassKey[dict[str, _Session]] = HassKey(_API)
+_MICROPHONE_IDLE_TIMEOUT = 4.0
 # Remove this release gate and the attr-defined ignores when the manifest pins the SDK
 # release containing the speaker. With that SDK mypy checks the actual call signatures.
 _SDK_HAS_TALKBACK = find_spec("eufy_home_security.p2p.talkback") is not None
@@ -164,7 +165,15 @@ class _Session:
                 self.ready = True
                 self.event(state="ready", token=self.token, frame_samples=frame_samples)
                 while speaker.active:
-                    pcm = await asyncio.wait_for(self.queue.get(), timeout=4)
+                    try:
+                        pcm = await asyncio.wait_for(
+                            self.queue.get(), timeout=_MICROPHONE_IDLE_TIMEOUT
+                        )
+                    except TimeoutError:
+                        self.error = (
+                            "No microphone audio received. Check your microphone and try again."
+                        )
+                        return
                     for frame in await self.hass.async_add_executor_job(encoder.encode, pcm):
                         if not self.ready or not speaker.active:
                             return
@@ -173,7 +182,7 @@ class _Session:
                         except ValueError:
                             _LOGGER.debug("Skipping rejected talkback frame")
         except TimeoutError:
-            self.error = "Talkback timed out. Wait for live video and try again."
+            self.error = self.error or "Talkback timed out. Wait for live video and try again."
         except EufySecurityError:
             self.error = "The camera could not continue talkback."
         except Exception:

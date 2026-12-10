@@ -127,6 +127,33 @@ async def test_only_the_owner_can_send_audio_and_disconnect_releases_talkback(
     assert (await other.receive_json())["event"]["state"] == "ready"
 
 
+async def test_a_ready_session_without_microphone_audio_reports_its_own_timeout(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe()
+    monkeypatch.setattr(talkback, "_MICROPHONE_IDLE_TIMEOUT", 0.05)
+    monkeypatch.setattr(
+        talkback,
+        "_target",
+        lambda _hass, _entity: SimpleNamespace(
+            entry_id="test-account", broadcast=probe, descriptor=None
+        ),
+    )
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json(
+        {"id": 1, "type": f"{_API}/start", "entity_id": _ENTITY, "sample_rate": 16000}
+    )
+    assert (await client.receive_json())["success"]
+    assert (await client.receive_json())["event"]["state"] == "ready"
+    assert (await client.receive_json())["event"] == {
+        "state": "stopped",
+        "error": "No microphone audio received. Check your microphone and try again.",
+    }
+    assert probe.exited.is_set()
+
+
 async def test_unloading_the_account_ends_talkback_on_an_open_connection(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
