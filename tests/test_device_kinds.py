@@ -66,7 +66,7 @@ DOORBELL_SN: Final = "T8210P0000000001"
 VIDEO_LOCK_SN: Final = "T8530P0000000001"
 # A camera with the generic camera profile (eufyCam 2C).
 GENERIC_CAMERA_SN: Final = "T8113P0000000001"
-# A T8223 camera: a live open on its own, none behind a HomeBase 3 (WebRTC there).
+# A T8223 camera: a live open on its own; behind a HomeBase 3 only over WebRTC (option off).
 WEBRTC_BEHIND_HB3_SN: Final = "T8223P0000000001"
 # A Floodlight Cam E340: pan/tilt, presets and zoom from its eufy-app handler.
 FLOODLIGHT_PTZ_SN: Final = "T8425P0000000001"
@@ -210,7 +210,7 @@ async def test_a_video_smart_lock_gets_the_camera_entities_and_stays_a_lock(
     event (the eufy app rings it as a video doorbell).
 
     Its kind stays the library's LOCK (the HomeBase card's per-mode actions read it).
-    Behind a HomeBase 3 the library opens its live view, so it gets Capture live image.
+    Behind a HomeBase 3 the library opens its live stream, so it gets Capture live image.
     """
     model = model_for_serial(VIDEO_LOCK_SN)
     assert model is not None and model.kind is DeviceKind.LOCK
@@ -221,7 +221,7 @@ async def test_a_video_smart_lock_gets_the_camera_entities_and_stays_a_lock(
     entry = await set_up_warm(hass, seed_warm_cache)
 
     station = entry.runtime_data.coordinators[fake_station.serial].station
-    assert station.live_support(VIDEO_LOCK_SN).support is not Support.UNKNOWN
+    assert station.live_support(VIDEO_LOCK_SN).support is Support.DECLARED
     entities = _entities_of(hass, VIDEO_LOCK_SN)
     assert _CAMERA_ENTITIES | _STATUS_ENTITIES | {_LIVE_CAPTURE} <= entities
     assert ("event", DOORBELL_EVENT_KEY) in entities
@@ -273,9 +273,9 @@ async def test_a_camera_whose_open_the_library_lacks_behind_its_station_gets_no_
 ) -> None:
     """The gate is the device on its station, not the model alone.
 
-    A T8223's profile grades live video declared, but the library has no open for it
-    behind a HomeBase 3: camera entity, no stream feature, no broadcast, no Capture live
-    image button.
+    A T8223's profile grades live video declared, but behind a HomeBase 3 the library
+    opens it only over WebRTC, off here: camera entity, no stream feature, no broadcast,
+    no Capture live image button.
     """
     model_profile = profile_for_serial(WEBRTC_BEHIND_HB3_SN)
     assert model_profile is not None

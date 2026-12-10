@@ -19,8 +19,9 @@ Where a device allows it, Home Assistant talks to it directly on your network. T
 cloud is still used for sign-in, the device list and device keys; for detections from
 standalone cameras and a HomeBase 2 (cloud push, when switched on); for a station that
 Home Assistant cannot find on its own network and to wake a battery camera, both
-through eufy's servers; and to connect a station the eufy app reaches only over WebRTC
-(experimental), through eufy's signaling server. The protocol work is done by the
+through eufy's servers; and to connect a station the eufy app reaches only over WebRTC,
+or to stream a camera it streams that way behind a HomeBase (experimental), through
+eufy's signaling server. The protocol work is done by the
 [`eufy-home-security`](https://pypi.org/project/eufy-home-security/) library
 ([source](https://github.com/alaraun/python-eufy-home-security)), which Home Assistant
 installs automatically. Library bugs that show without Home Assistant go to [its issue
@@ -43,12 +44,12 @@ tracker](https://github.com/alaraun/python-eufy-home-security/issues).
 |---|---|
 | HomeBase | alarm panel for the security mode, siren where supported, storage, event history |
 | Cameras: battery and wired, on a HomeBase or standalone, indoor pan & tilt, floodlight and wall light cameras | camera with stills, live video where the model supports it, detections, pan/tilt and presets, the lamp as a light, settings |
-| Video doorbells | as a camera, plus a ring event, quick responses and a siren (sound, light or both) where the eufy app offers them (the siren declared from the eufy app, not tested on hardware) |
+| Video doorbells | as a camera, plus a ring event, quick responses, each MiniBase Chime's ringtone, volume and switch, and a siren (sound, light or both) where the eufy app offers them (the chimes and the siren declared from the eufy app, not tested on hardware) |
 | Motion and entry sensors | motion or door binary sensor, battery or tamper where reported; the T870G also a siren (sound, light or both; declared from the eufy app, not tested) |
 | Smoke sensors | smoke, problem, end of life, low battery, alarm muted and testing binary sensors |
 | Smart locks, video smart locks and Wi-Fi locks without a HomeBase included, where the library reads their state | lock showing locked, unlocked or jammed, with lock and unlock where the library sends the lock's command (declared from the eufy app, not tested on hardware) |
 | Garage door cameras (T8452, T8453) | a garage door per door, open and close where a motor is connected |
-| Sirens, water and freeze, glass-break and smoke sensors (T8970, T90R0, T8920, T90G0, T90S0) | an alarm test siren that runs the eufy app's short alarm test (declared from the eufy app, not tested), optionally repeated for a set time (reported on a T8970, not tested) |
+| Sirens, water and freeze, glass-break and smoke sensors (T8970, T90R0, T8920, T90G0, T90S0) | an alarm test siren that runs the eufy app's short alarm test (declared from the eufy app, not tested), optionally repeated for a set time (reported on a T8970, not tested); the T8970 also a battery voltage sensor (measured by one user, not confirmed by eufy) |
 | Stations the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) | with an experimental option: alarm panel, settings, storage and events, no video (not tested on hardware) |
 | Keypads and other eufy devices | added as devices, with the settings the library knows |
 

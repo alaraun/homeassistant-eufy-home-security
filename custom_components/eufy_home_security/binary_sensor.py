@@ -6,13 +6,14 @@ problem, low battery, end of life, muted and testing), on while any member of th
 meaning is set.
 
 **Detection sensors.** Each camera (and doorbell) has Motion, Person, Pet and
-Vehicle sensors; a motion sensor has Motion only. A detection turns on only the
-sensor of its own class. The station announces a detection but never its end, so a
-sensor turns itself off on a timer, a configurable hold after the detection's own
-time rather than its arrival. A detection that arrives after its hold ran out
-leaves the sensor off; the detection event entity still fires for it. The hold is
-read once at platform setup, and the options flow's reload rebuilds the sensors
-with a new one.
+Vehicle sensors, plus Sound and Crying where its model declares those detections
+(``EventRouter.sound_detection_keys``, decided at setup); a motion sensor has Motion
+only. A detection turns on only the sensor of its own class. The station announces a detection but
+never its end, so a sensor turns itself off on a timer, a configurable hold after
+the detection's own time rather than its arrival. A detection that arrives after its
+hold ran out leaves the sensor off; the detection event entity still fires for it.
+The hold is read once at platform setup, and the options flow's reload rebuilds the
+sensors with a new one.
 
 **Storage sensors.** From the station's storage record (``storage.py``): a problem
 sensor per medium (disk and eMMC) that is on while the library reports that medium not
@@ -22,6 +23,9 @@ Each appears once a record reports its medium.
 **Power and station storage state.** From the parameter dump's typed state: a
 camera's charging and solar charging, a motion sensor's own low-battery flag, and the
 station's storage status. Each appears once a state reports its field.
+
+**Chimes.** A MiniBase Chime the library does not write (``chimes.py``) shows whether it
+rings for its doorbell.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, override
 
 from homeassistant.components.binary_sensor import (
@@ -46,14 +51,16 @@ from homeassistant.util import dt as dt_util
 
 from eufy_home_security import SecurityEvent, StationState, StorageMedium, SubDeviceState
 
-from . import detections
+from . import chimes, detections
 from .const import (
     ATTR_POWER_SOURCE,
     ATTR_SOLAR_CHARGING,
     ATTR_STORAGE_STATUS,
     BATTERY_LOW_KEY,
     CHARGING_KEY,
+    CHIME_ENABLED_KEY,
     CONF_DETECTION_HOLD,
+    CRYING_DETECTED_KEY,
     DEFAULT_DETECTION_HOLD_SECONDS,
     DISK_FORMATTING_KEY,
     DISK_PROBLEM_KEY,
@@ -61,6 +68,7 @@ from .const import (
     EMMC_USABLE_KEY,
     MOTION_DETECTED_KEY,
     SOLAR_CHARGING_KEY,
+    SOUND_DETECTED_KEY,
     STORAGE_PROBLEM_KEY,
 )
 from .coordinator import StationCoordinator
@@ -267,7 +275,8 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add read-only settings and camera or motion-sensor detection sensors."""
+    """Add read-only settings, camera or motion-sensor detection sensors and the switch of
+    every chime the library does not write."""
     hold = int(entry.options.get(CONF_DETECTION_HOLD, DEFAULT_DETECTION_HOLD_SECONDS))
     entities: list[BinarySensorEntity] = [
         EufySettingBinarySensor(coordinator, spec)
@@ -280,7 +289,12 @@ async def async_setup_entry(
     for coordinator in entry.runtime_data.coordinators.values():
         for device_sn, kind in detections.paired_device_kinds(coordinator.station).items():
             if detections.has_detection_entities(kind):
-                keys: tuple[str, ...] = tuple(detections.DETECTION_CLASSES)
+                keys: tuple[str, ...] = (
+                    *detections.DETECTION_CLASSES,
+                    *entry.runtime_data.router.sound_detection_keys(
+                        coordinator.station, device_sn, kind
+                    ),
+                )
             elif detections.has_motion_sensor_entities(device_sn):
                 keys = (MOTION_DETECTED_KEY,)
             else:
@@ -288,12 +302,31 @@ async def async_setup_entry(
             entities.extend(
                 EufyDetectionBinarySensor(coordinator, device_sn, key, hold) for key in keys
             )
+        entities.extend(
+            EufyChimeBinarySensor(coordinator, spec)
+            for spec in chimes.chime_specs(coordinator.station)
+            if not spec.writable
+        )
     async_add_entities(entities)
     for coordinator in entry.runtime_data.coordinators.values():
         _async_add_state_binary_sensors(entry, coordinator, async_add_entities)
     for storage in entry.runtime_data.storage.values():
         _async_add_storage_binary_sensors(entry, storage, async_add_entities)
     forget_unscheduled(hass, entry, Platform.BINARY_SENSOR, (d.key for d in STORAGE_BINARY_SENSORS))
+
+
+class EufyChimeBinarySensor(chimes.EufyChimeEntity, BinarySensorEntity):
+    """Whether a doorbell's chime the library does not write rings for it."""
+
+    def __init__(self, coordinator: StationCoordinator, spec: chimes.ChimeSpec) -> None:
+        super().__init__(coordinator, spec, CHIME_ENABLED_KEY)
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """The stored switch; None before the doorbell reports its list."""
+        chime = self.shown
+        return None if chime is None else chime.enabled
 
 
 class EufySettingBinarySensor(EufySettingEntity, BinarySensorEntity):
@@ -328,6 +361,16 @@ class EufyMeaningBinarySensor(EufySettingBinarySensor):
         return self._spec.setting.meaning_on(self.setting_value, meaning)
 
 
+# The detection sensors with a device class; every other has none (see the class).
+_DETECTION_DEVICE_CLASSES: Final = MappingProxyType(
+    {
+        MOTION_DETECTED_KEY: BinarySensorDeviceClass.MOTION,
+        SOUND_DETECTED_KEY: BinarySensorDeviceClass.SOUND,
+        CRYING_DETECTED_KEY: BinarySensorDeviceClass.SOUND,
+    }
+)
+
+
 class EufyDetectionBinarySensor(EufyPushAvailability, EufyDeviceEntity, BinarySensorEntity):
     """Whether a camera or motion sensor detected one class within the hold.
 
@@ -347,12 +390,11 @@ class EufyDetectionBinarySensor(EufyPushAvailability, EufyDeviceEntity, BinarySe
         # Only the motion sensor is motion. A person, pet or vehicle sensor has no
         # device class, as UniFi Protect's smart detections: its translation key names
         # it and its Detected/Clear states, icons.json its icon, and area summaries
-        # and voice assistants do not count a vehicle as motion.
-        self._attr_device_class = (
-            BinarySensorDeviceClass.MOTION if key == MOTION_DETECTED_KEY else None
-        )
+        # and voice assistants do not count a vehicle as motion. A sound or crying
+        # sensor is a sound.
+        self._attr_device_class = _DETECTION_DEVICE_CLASSES.get(key)
         self._serial = device_sn
-        self._classes = detections.DETECTION_CLASSES[key]
+        self._classes = detections.detection_classes(key)
         self._hold = hold
         self._off_at: datetime | None = None
         self._cancel_off: CALLBACK_TYPE | None = None

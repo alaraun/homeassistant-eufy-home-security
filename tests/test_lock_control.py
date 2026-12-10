@@ -34,6 +34,7 @@ from eufy_home_security import (
     MqttAccountRequiredError,
     RateLimitedError,
     SessionReplacedError,
+    UnsupportedConnInitError,
     UnsupportedError,
 )
 from eufy_home_security.lock_commands import control as lock_commands_control
@@ -58,6 +59,7 @@ from custom_components.eufy_home_security import lock as lock_module
 from custom_components.eufy_home_security.const import (
     DOMAIN,
     EXC_ACCOUNT_REJECTED,
+    EXC_CONNECTION_UNSUPPORTED,
     EXC_LOCK_CLOUD_UNAVAILABLE,
     EXC_LOCK_COMMAND_CANCELLED,
     EXC_LOCK_COMMAND_FAILED,
@@ -565,6 +567,11 @@ _ROUTED: Final = (
     (KeyRejectedError("rejected"), EXC_LOCK_KEY_REJECTED, None),
     (CipherUnusableError("unusable"), EXC_LOCK_KEY_UNUSABLE, None),
     (HandshakeError("no session key"), EXC_LOCK_UNREACHABLE, None),
+    (
+        UnsupportedConnInitError("3 bytes", length=3, version=1, encryption=0),
+        EXC_CONNECTION_UNSUPPORTED,
+        None,
+    ),
 )
 
 
@@ -608,6 +615,33 @@ async def test_cloud_and_station_key_failures_point_at_their_remedy(
     ]
     assert bool(issues) is (route == "issue")
     assert bool(flows) is (route == "reauth")
+
+
+async def test_a_handshake_reply_not_read_names_the_station(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_lock: FakeLock,
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A station whose handshake reply the library does not read refuses the command with
+    a message naming the station, not the "try again" of an unreachable lock."""
+    _seed(fake_station, fake_lock, LOCKED)
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    async def fails(device_sn: str, *, timeout: float | None = None) -> LockState:
+        del device_sn, timeout
+        raise UnsupportedConnInitError("3 bytes", length=3, version=1, encryption=0)
+
+    monkeypatch.setattr(entry.runtime_data.eufy, "async_unlock", fails)
+    with pytest.raises(HomeAssistantError) as raised:
+        await _call(hass, "unlock")
+
+    coordinator = entry.runtime_data.coordinators[fake_station.serial]
+    assert raised.value.translation_key == EXC_CONNECTION_UNSUPPORTED
+    assert raised.value.translation_placeholders == {
+        "station": errors.station_display_name(coordinator)
+    }
 
 
 async def test_an_account_refusal_names_the_station_and_the_lock(

@@ -38,6 +38,10 @@ current. Options are the responses' names from the doorbell's list
 removal cancels the first read); the ``voice_ids``
 attribute maps each option to the id the ``play_quick_response`` action takes.
 Available while the station's session is up.
+
+**Chime ringtone** (one per MiniBase Chime the library writes, on its doorbell's device,
+``chimes.py``): options are the library's ringtones (``CHIME_TONES``) as ``tone_<n>``,
+translated; picking one calls ``Station.async_set_chime_tone``.
 """
 
 from __future__ import annotations
@@ -64,14 +68,16 @@ from eufy_home_security import (
     PtzActionUnsupportedError,
     StationConfig,
     StationState,
+    UnsupportedConnInitError,
     UnsupportedError,
     guard_mode_label,
     redact_serial,
 )
 
-from . import detections, errors, presets, quick_responses, runtime
+from . import chimes, detections, errors, presets, quick_responses, runtime
 from .const import (
     ATTR_VOICE_IDS,
+    CHIME_TONE_KEY,
     DEFAULT_PRESET_KEY,
     LIVE_PRESET_CAMERA_DEFAULT,
     LIVE_PRESET_KEY,
@@ -120,8 +126,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add every writable enum setting of every station and paired device, each station's
-    security mode, the default preset of every pan/tilt camera and the quick response
-    select of every doorbell that has one."""
+    security mode, the default preset of every pan/tilt camera, the quick response
+    select of every doorbell that has one and the ringtone of every chime the library
+    writes."""
     del hass  # the coordinators carry everything this platform needs
     entities: list[SelectEntity] = [
         EufySettingSelect(coordinator, spec)
@@ -144,6 +151,12 @@ async def async_setup_entry(
         for coordinator in entry.runtime_data.coordinators.values()
         for device_sn in detections.paired_device_kinds(coordinator.station)
         if quick_responses.offers_list(coordinator.station, device_sn)
+    )
+    entities.extend(
+        EufyChimeToneSelect(coordinator, spec)
+        for coordinator in entry.runtime_data.coordinators.values()
+        for spec in chimes.chime_specs(coordinator.station)
+        if spec.writable
     )
     streams = runtime.streaming(entry)
     if streams is not None:
@@ -224,6 +237,12 @@ class EufyDefaultPresetSelect(EufyPushAvailability, EufyDeviceEntity, SelectEnti
             # Before UnsupportedError: a -108 receipt is both, and was sent.
             _LOGGER.debug("Default preset %d of %s not handled by the station", index, serial)
             raise errors.ptz_command_not_handled() from err
+        except UnsupportedConnInitError as err:
+            # Before UnsupportedError: the station's handshake reply, not the slot.
+            _LOGGER.debug(
+                "Default preset %d of %s not sent: handshake reply not supported", index, serial
+            )
+            raise errors.station_connection_unsupported(self.coordinator) from err
         except PtzActionUnsupportedError as err:
             _LOGGER.debug(
                 "Default preset %d of %s refused: the model has no default", index, serial
@@ -333,6 +352,10 @@ class EufyLivePresetSelect(EufyPushAvailability, EufyDeviceEntity, SelectEntity,
             # Before UnsupportedError: a -108 receipt is both, and was sent.
             _LOGGER.debug("Live view of %s not turned: not handled by the station", serial)
             raise errors.ptz_command_not_handled() from err
+        except UnsupportedConnInitError as err:
+            # Before UnsupportedError: the station's handshake reply, not the slot.
+            _LOGGER.debug("Live view of %s not turned: handshake reply not supported", serial)
+            raise errors.station_connection_unsupported(self.coordinator) from err
         except UnsupportedError as err:
             _LOGGER.debug("Live view of %s not turned: slot %s not set", serial, option)
             raise errors.preset_not_set(
@@ -379,6 +402,29 @@ class EufySettingSelect(EufySettingEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Write the value the picked label stands for; Home Assistant has checked it."""
         await self.async_write_setting(self.option_value(option))
+
+
+class EufyChimeToneSelect(chimes.EufyChimeEntity, SelectEntity):
+    """A doorbell's chime ringtone, by the library's tones."""
+
+    def __init__(self, coordinator: StationCoordinator, spec: chimes.ChimeSpec) -> None:
+        super().__init__(coordinator, spec, CHIME_TONE_KEY)
+        self._attr_options = list(chimes.TONE_OPTIONS)
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """The stored ringtone; None before the doorbell reports its list."""
+        chime = self.shown
+        return None if chime is None or chime.tone is None else chimes.tone_option(chime.tone)
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Set the ringtone ``option`` names; Home Assistant has checked it is an option."""
+        tone = chimes.TONE_OPTIONS[option]
+        await self.async_write_chime(
+            lambda station, doorbell, chime: station.async_set_chime_tone(doorbell, chime, tone)
+        )
 
 
 class EufySecurityModeSelect(EufyStationEntity, SelectEntity):

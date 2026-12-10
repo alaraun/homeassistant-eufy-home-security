@@ -171,7 +171,9 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     instead. In full screen the same button exits; it stays after live view ends and while the other controls
     fade. Esc goes back too.
   - Pan/tilt cameras: a pan/tilt pad with a home button (the default preset); zoom cameras: a zoom pill (−, the
-    value, +, and a reset to 1×). Both show only while the live picture plays.
+    value, + up to the camera's largest zoom, and a reset to 1×). Both show only while the live picture plays. The
+    pill's buttons are disabled while the camera takes no zoom (its **Live view zoom** is unavailable, in dual
+    view for one: [usage.md](usage.md#pantilt-cameras)).
   - Presets: the bar's preset button opens a row of the preset slots' pictures; a tap turns the camera there.
     - `Save view`, the row's last tile, stores the current view in the lowest free slot and makes the live
       picture at the press its picture (taken in the browser, at most 1920 px wide). The new tile joins the row
@@ -225,19 +227,22 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
       switching camera or leaving the dashboard ends the play and frees what arrived; refreshing the Station
       list does not. A tab hidden for more than 60 s ends it too (`Stopped while the page was hidden`; Play
       again starts it anew).
-    - When the HomeBase stops sending early (an error, or a recording that changes its video format part-way:
-      `The recording changes its video format here; play the rest in the eufy app`), what arrived keeps playing and
-      the message shows when the video stops. A lost connection to Home Assistant shows `Connection lost` the
-      same way. With every session in use Play shows `All sessions to the HomeBase are in use`. A recording
-      protected by the eufy app's Local Advanced Encryption is refused at once with how to turn it off.
-    - A recording already saved plays its copy from the history instead.
-  - **Save** copies the recording from the HomeBase into the history folder (5–10 s, one at a time) and marks the
-    row Saved; it then plays from there and stays in the history. A recording protected by Local Advanced
-    Encryption is not saved: `Protected by Local Advanced Encryption` shows, and how to turn it off in the eufy app
-    shows under its row (until the list is refreshed or a later Save of that row ends otherwise). A recording whose
-    video format changes part-way is not saved either; the message says to play it in the eufy app. Play and Save
-    keep working on a row while the list stays open, also on a HomeBase 2. A standalone camera has no Station
-    sub-tab.
+    - A recording whose video format changes part-way plays on: the player switches to the new format there (not yet
+      checked in Safari or with a HomeBase).
+    - When the HomeBase stops sending early (an error), what arrived keeps playing and the message shows when the
+      video stops. A lost connection to Home Assistant shows `Connection lost` the same way. With every session in
+      use Play shows `All sessions to the HomeBase are in use`. A recording protected by the eufy app's Local
+      Advanced Encryption is refused at once with how to turn it off.
+    - A recording already saved plays its copy from the history instead; one saved as several videos (see Save)
+      still plays whole from the HomeBase.
+  - **Save** copies the recording from the HomeBase into the history folder (5–10 s, one at a time) and marks the row
+    Saved; it then plays from there and stays in the history. A recording protected by Local Advanced Encryption is
+    not saved: `Protected by Local Advanced Encryption` shows, and how to turn it off in the eufy app shows under its
+    row (until the list is refreshed or a later Save of that row ends otherwise). A recording whose video format
+    changes part-way is saved as one video per format, each later one named by the first one's time plus how far into
+    the recording it starts; History shows each as its own tile, and the Station row plays the whole recording from
+    the HomeBase. Play and Save keep working on a row while the list stays open, also on a HomeBase 2. A standalone
+    camera has no Station sub-tab.
   - Files come from the integration's history in HA's media folder (`Media › eufy_home_security › <camera name>`).
     A missing folder (history off, or nothing saved yet) reads as empty.
 - **Settings:** the camera device's settings (its `select`, `number`, `switch` and `light` entities), so a new
@@ -280,6 +285,8 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     options starts with a filter field: typing narrows the list and Enter picks the first match. Arrows, Home,
     End, Page Up/Down move, typing jumps to an option starting with the typed text, Escape closes. Picking only
     stages the value, like every setting.
+  - Entities of the same setting on one device (a doorbell's MiniBase Chimes, each with a ringtone, a volume and
+    a switch) are rows of their own, each named by its entity and written to it.
   - A setting the integration makes unavailable is greyed out; one the device never reports reads
     `Not reported` until written from the card.
   - The Power tab adds a line of readings (charging, solar intensity, battery temperature, days since the last
@@ -304,12 +311,12 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
 
 - Pan/tilt, zoom and go-to-preset are on the picture only during live view.
 - Cameras behind one HomeBase stream side by side only up to the integration's "Sessions per HomeBase" budget;
-  past it the view ends with `No picture from the camera` after about 20 s.
+  past it the view ends with `No picture from the camera` after about 25 s.
 - Live view uses HA's WebRTC player where the browser receives the camera's codec over WebRTC: H.264 cameras in
   every browser, HEVC cameras in Chrome, Edge and Safari. Otherwise (an HEVC camera in Firefox) it uses HA's HLS
   player, and the first picture takes longer. A camera whose `video_codec` is not known yet (no picture since Home
   Assistant started) counts as HEVC. See [network.md](network.md) for the browser table.
-- A `New still` behind a HomeBase at its session budget waits up to about 20 s for a view to end first.
+- A `New still` behind a HomeBase at its session budget waits up to about 25 s for a view to end first.
 - A live picture that stops after it played (a camera that changes video codec mid-stream) gets a new player
   without ending the view: over WebRTC after 2 s, a new session opened beside the frozen one, which stays until the
   new one shows video (closing it first would let the camera close, and the new session would wake it again); over

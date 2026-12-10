@@ -180,10 +180,10 @@
             "name": "WebRTC stations (experimental)",
             "description": "Not tested on hardware.",
             "data": {
-              "webrtc_stations": "Stations reached only over WebRTC"
+              "webrtc_stations": "Stations and live view over WebRTC"
             },
             "data_description": {
-              "webrtc_stations": "Off by default. Adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices. You get guard mode, settings, storage and events, but no video: no live view, recordings or HD event images. Not tested on hardware, so turn it off if the station misbehaves."
+              "webrtc_stations": "Off by default. Two things the eufy app does over WebRTC. Stations: adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices; you get guard mode, settings, storage and events, but no video from them (no live view, recordings or HD event images). Live view: opens the live view of most cameras the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini (such as some Video Doorbell S4, T8217, T8223 or T8224), with Capture live image from a live call, as the live view. Not tested on hardware, so turn it off if the station or the live view misbehaves."
             }
           }
         }
@@ -248,6 +248,18 @@
           "confirm": {
             "title": "Allow one more key fetch for {station}",
             "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. Home Assistant does not fetch the key again by itself. Confirm to reload the eufy account and allow one more key fetch, for example after the device was reset or moved to another account. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          },
+          "confirm_no_key_opens": {
+            "title": "Allow one more key fetch for {station}",
+            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. No other key Home Assistant tried for this account opens its answer either (other keys tried: {other_keys_tried}): eufy serves a key under the number the device names ({cipher_id}) that the device does not use, so another fetch will likely bring the same key. The diagnostics check every key eufy holds for the account against the device's answer. Before you confirm, download the diagnostics and open an issue with them: a reload clears what they need. Confirm to reload the eufy account and allow one more key fetch anyway. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          },
+          "confirm_other_key_opens": {
+            "title": "Allow one more key fetch for {station}",
+            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. The device names key number {cipher_id}, but the key Home Assistant holds under number {matching_cipher_id} opens its answer: eufy files this device's key under another number, so another fetch will likely bring the same key. Home Assistant does not switch to that key. Before you confirm, download the diagnostics and open an issue with them: a reload clears what they need. Confirm to reload the eufy account and allow one more key fetch anyway. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          },
+          "confirm_earlier_key_opens": {
+            "title": "Allow one more key fetch for {station}",
+            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. An earlier copy of key number {cipher_id}, which Home Assistant holds for another device, opens its answer: eufy serves a new key under that number and the device still uses the earlier one, so another fetch brings the new key again. Before you confirm, download the diagnostics and open an issue with them: a reload clears what they need. Confirm to reload the eufy account and allow one more key fetch anyway. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {
@@ -322,6 +334,10 @@
       "title": "eufy serves no usable key for {station}",
       "description": "{station} needs a key for its connection method that eufy does not serve for it, so Home Assistant cannot connect to it. Fetching the key again returns the same, and signing in again does not help. Please open an issue with the integration's diagnostics download."
     },
+    "connection_unsupported": {
+      "title": "{station} answers in a connection form not supported yet",
+      "description": "{station} answers Home Assistant's connection request in a form this integration does not read yet (a {length}-byte reply, version {version}), so Home Assistant cannot connect to it. Fetching the key again, signing in again, a reset or a retry does not help. Please open an issue with the integration's diagnostics download."
+    },
     "no_devices": {
       "title": "No eufy devices found for {account}",
       "description": "The eufy account {account} lists no devices ({regions}), so Home Assistant has nothing to set up. Home Assistant does not ask again by itself. Check in the eufy app that the account sees the HomeBase or camera; a shared account sees only what the owner shared with it, and only after it accepted the invitation. Check that the integration's eufy sign-in country (in its options) is the country your eufy app signs in with, and add the country of anyone who shared a home with this account as an extra sign-in country: eufy lists a device only under the country it was set up or shared under. Changing a country asks eufy again. Otherwise turn on Look for devices under every sign-in country on each refresh and press Refresh device list on the eufy account device; you can turn it off again once the devices show."
@@ -391,11 +407,11 @@
     },
     "station_webrtc_option": {
       "title": "eufy station needs an experimental option for {account}",
-      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). Home Assistant leaves them out, except a Wi-Fi lock paired to the station, which it serves over eufy's MQTT broker. To add them, turn on the option Stations reached only over WebRTC (the integration → Configure). They then get guard mode, settings and events, but no video. The option is experimental and not tested on hardware."
+      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). Home Assistant leaves them out, except a Wi-Fi lock paired to the station, which it serves over eufy's MQTT broker. To add them, turn on the option Stations and live view over WebRTC (the integration → Configure). They then get guard mode, settings and events, but no video. The option is experimental and not tested on hardware."
     },
     "station_webrtc_unavailable": {
       "title": "eufy WebRTC station still missing for {account}",
-      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). The option Stations reached only over WebRTC is on, but Home Assistant could not load the WebRTC part of the eufy library (the aioice package), so they are still left out, except a Wi-Fi lock paired to the station, which is served over eufy's MQTT broker. Restart Home Assistant, which installs a missing aioice. If this repair stays, open an issue with the diagnostics download."
+      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). The option Stations and live view over WebRTC is on, but Home Assistant could not load the WebRTC part of the eufy library (the aioice package), so they are still left out, except a Wi-Fi lock paired to the station, which is served over eufy's MQTT broker. Restart Home Assistant, which installs a missing aioice. If this repair stays, open an issue with the diagnostics download."
     },
     "station_p2p_id_unsupported": {
       "title": "eufy station not supported for {account}",
@@ -446,6 +462,9 @@
     "light_control_off": {
       "message": "{target} was not switched, and nothing was sent: the eufy app turns the lamp's control off while {setting} is off. Turn {setting} on first, in the eufy app or with its switch here."
     },
+    "chime_limit": {
+      "message": "The doorbell takes at most {limit} chimes switched on and has that many on, so {target} was not switched on and nothing changed. Switch another chime off for this doorbell first."
+    },
     "station_unreachable": {
       "message": "The station did not answer, so {target} was not set. Home Assistant keeps reconnecting; check that it is powered on and reachable, on this network or through eufy's servers."
     },
@@ -460,6 +479,9 @@
     },
     "station_key_unusable": {
       "message": "eufy serves no key this station can use, so {target} was not set. See its repair under Settings > System > Repairs."
+    },
+    "connection_unsupported": {
+      "message": "{station} answers Home Assistant's connection request in a form this integration does not read yet, so nothing was sent; trying again does not help. See its repair under Settings > System > Repairs."
     },
     "cloud_unavailable": {
       "message": "Changing {target} needed the HomeBase's key fetched from eufy again, and eufy could not be reached or is temporarily refusing this account, so it was not set. Check Settings > System > Repairs for this account and try again later; Home Assistant does not sign in again by itself."
@@ -499,6 +521,12 @@
     },
     "zoom_needs_single_view": {
       "message": "The camera zooms only in single view, so nothing was sent. Switch it to single view in the eufy app, then try again."
+    },
+    "zoom_fixed_lens_view": {
+      "message": "This live view shows only the camera's fixed lens, where the camera does not zoom, so nothing was sent. Home Assistant cannot change the lens view."
+    },
+    "zoom_out_of_range": {
+      "message": "This camera zooms from {min}× to {max}×, so nothing was sent."
     },
     "presets_full": {
       "message": "All {slots} preset slots are in use; delete a preset first. Nothing was saved."
@@ -661,6 +689,9 @@
     "number": {
       "live_zoom": {
         "name": "Live view zoom"
+      },
+      "chime_volume": {
+        "name": "{chime} volume"
       }
     },
     "sensor": {
@@ -706,6 +737,9 @@
       "battery_temperature": {
         "name": "Battery temperature"
       },
+      "battery_voltage": {
+        "name": "Battery voltage"
+      },
       "working_days": {
         "name": "Working days"
       },
@@ -740,6 +774,24 @@
           "other": "Other problem",
           "not_usable": "Not usable"
         }
+      },
+      "chime_tone": {
+        "name": "{chime} ringtone",
+        "state": {
+          "tone_0": "Default",
+          "tone_1": "Silent",
+          "tone_2": "Beacon",
+          "tone_3": "Chord",
+          "tone_4": "Christmas",
+          "tone_5": "Circuit",
+          "tone_6": "Clock",
+          "tone_7": "Ding",
+          "tone_8": "Hillside",
+          "tone_9": "Presto"
+        }
+      },
+      "chime_volume": {
+        "name": "{chime} volume"
       }
     },
     "select": {
@@ -757,6 +809,21 @@
       },
       "quick_response": {
         "name": "Quick response"
+      },
+      "chime_tone": {
+        "name": "{chime} ringtone",
+        "state": {
+          "tone_0": "Default",
+          "tone_1": "Silent",
+          "tone_2": "Beacon",
+          "tone_3": "Chord",
+          "tone_4": "Christmas",
+          "tone_5": "Circuit",
+          "tone_6": "Clock",
+          "tone_7": "Ding",
+          "tone_8": "Hillside",
+          "tone_9": "Presto"
+        }
       }
     },
     "siren": {
@@ -788,7 +855,11 @@
         "name": "Garage door {door}"
       }
     },
-    "switch": {},
+    "switch": {
+      "chime_enabled": {
+        "name": "{chime}"
+      }
+    },
     "binary_sensor": {
       "motion_detected": {
         "name": "Motion"
@@ -813,6 +884,12 @@
           "off": "Clear",
           "on": "Detected"
         }
+      },
+      "sound_detected": {
+        "name": "Sound"
+      },
+      "crying_detected": {
+        "name": "Crying"
       },
       "disk_problem": {
         "name": "Disk problem"
@@ -852,6 +929,9 @@
       },
       "meaning_testing": {
         "name": "Testing"
+      },
+      "chime_enabled": {
+        "name": "{chime}"
       }
     },
     "button": {
@@ -902,7 +982,9 @@
               "identified_person": "Known person",
               "stranger": "Stranger",
               "pet": "Pet",
-              "vehicle": "Vehicle"
+              "vehicle": "Vehicle",
+              "sound": "Sound",
+              "crying": "Crying"
             }
           }
         }

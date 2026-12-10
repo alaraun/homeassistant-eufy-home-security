@@ -32,8 +32,10 @@ from custom_components.eufy_home_security.const import (
     STANDALONE_THUMBNAIL_DELAY_SECONDS,
 )
 
-# Synthetic serials on real standalone video lock product prefixes.
-STANDALONE_LOCK_SN: Final = "T8530P0000000001"
+# Synthetic serials on real product prefixes: two video locks the library opens live on
+# their own (no video lock model lacks a standalone live open; the no-live-stream test grades
+# the first one's stream UNKNOWN itself).
+VIDEO_LOCK_SN: Final = "T8530P0000000001"
 LIVE_SN: Final = "T8531P0000000001"
 # The parameter block a standalone device labels with its device type (synthetic).
 DEVICE_TYPE: Final = 51
@@ -43,9 +45,9 @@ STANDALONE_LOCK_STATE_PARAM: Final = 6000
 
 @pytest.fixture
 async def fake_station(request: pytest.FixtureRequest) -> AsyncIterator[FakeStation]:
-    """A standalone video lock with an optional override for the default serial."""
+    """A standalone video lock, the serial passed indirectly (default: VIDEO_LOCK_SN)."""
     station = FakeStation(
-        serial=getattr(request, "param", STANDALONE_LOCK_SN),
+        serial=getattr(request, "param", VIDEO_LOCK_SN),
         cipher_id=98,
         receipt_len=STANDALONE_RECEIPT_LEN,
         guard_mode=1,
@@ -128,6 +130,19 @@ def _count_image_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
+def _without_live_stream(monkeypatch: pytest.MonkeyPatch, serial: str) -> None:
+    """Grade ``serial``'s live stream UNKNOWN, as the library grades a model without a
+    recorded live open."""
+    orig = Station.live_support
+
+    def graded(self: Station, device_sn: str) -> Evidence:
+        if device_sn == serial:
+            return Evidence(Support.UNKNOWN, "no live open recorded")
+        return orig(self, device_sn)
+
+    monkeypatch.setattr(Station, "live_support", graded)
+
+
 async def _past_thumbnail_delay(hass: HomeAssistant) -> None:
     async_fire_time_changed(
         hass, dt_util.utcnow() + timedelta(seconds=STANDALONE_THUMBNAIL_DELAY_SECONDS + 1)
@@ -152,25 +167,21 @@ async def test_a_standalone_video_lock_without_live_stream_is_never_woken_for_im
 ) -> None:
     """Its person detection reaches its entities; no live keyframe, no delayed thumbnail,
     no event image, whatever picture the push names."""
-    model = model_for_serial(STANDALONE_LOCK_SN)
+    model = model_for_serial(VIDEO_LOCK_SN)
     assert model is not None and model.kind is DeviceKind.LOCK
-    monkeypatch.setattr(
-        Station,
-        "live_support",
-        lambda _station, _serial: Evidence(Support.UNKNOWN, "graded unknown by the test"),
-    )
+    _without_live_stream(monkeypatch, VIDEO_LOCK_SN)
     caplog.set_level(logging.DEBUG, logger="custom_components.eufy_home_security")
     entry = await set_up_warm(hass, seed_warm_cache, options={CONF_CAMERA_IMAGE: "hd"})
-    station = entry.runtime_data.coordinators[STANDALONE_LOCK_SN].station
+    station = entry.runtime_data.coordinators[VIDEO_LOCK_SN].station
     assert station.is_standalone
-    assert not detections.has_live_stream(station, STANDALONE_LOCK_SN)
-    assert not detections.standalone_wake_allowed(station, STANDALONE_LOCK_SN)
+    assert not detections.has_live_stream(station, VIDEO_LOCK_SN)
+    assert not detections.standalone_wake_allowed(station, VIDEO_LOCK_SN)
     person = record_states(
-        hass, entity_id_for(hass, "binary_sensor", STANDALONE_LOCK_SN, PERSON_DETECTED_KEY)
+        hass, entity_id_for(hass, "binary_sensor", VIDEO_LOCK_SN, PERSON_DETECTED_KEY)
     )
     calls = _count_image_calls(monkeypatch)
 
-    _deliver(entry, {**_person_push(STANDALONE_LOCK_SN, now_ms()), **extra})
+    _deliver(entry, {**_person_push(VIDEO_LOCK_SN, now_ms()), **extra})
     await hass.async_block_till_done()
     await _past_thumbnail_delay(hass)
 
@@ -228,16 +239,16 @@ def test_standalone_image_wanted_refuses_a_device_it_may_not_wake() -> None:
 
     event = decode_push(
         {
-            "station_sn": STANDALONE_LOCK_SN,
-            "device_sn": STANDALONE_LOCK_SN,
+            "station_sn": VIDEO_LOCK_SN,
+            "device_sn": VIDEO_LOCK_SN,
             "event_time": "1700000000",
             "span_id": "span-b",
             "payload": base64.b64encode(
-                json.dumps(_person_push(STANDALONE_LOCK_SN, 1_700_000_000_000)).encode()
+                json.dumps(_person_push(VIDEO_LOCK_SN, 1_700_000_000_000)).encode()
             ).decode(),
         }
     )
-    kind = detections.entity_kind(STANDALONE_LOCK_SN)
+    kind = detections.entity_kind(VIDEO_LOCK_SN)
     assert detections.has_detection_entities(kind)
     assert not detections.standalone_image_wanted(Standalone(), kind, event)  # type: ignore[arg-type]
 
@@ -251,7 +262,7 @@ async def test_a_standalone_video_lock_shows_its_own_lock_state(
     fake_station.params[DEVICE_TYPE][STANDALONE_LOCK_STATE_PARAM] = "4"
     fake_station.sd_info = (0, 32000, 16000)  # answers setup's storage query at once
     await set_up_warm(hass, seed_warm_cache)
-    entity_id = entity_id_for(hass, LOCK_DOMAIN, STANDALONE_LOCK_SN, LOCK_KEY)
+    entity_id = entity_id_for(hass, LOCK_DOMAIN, VIDEO_LOCK_SN, LOCK_KEY)
     assert state_of(hass, entity_id) == LockState.LOCKED
 
     fake_station.params[DEVICE_TYPE][STANDALONE_LOCK_STATE_PARAM] = "3"

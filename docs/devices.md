@@ -81,19 +81,23 @@ are offered, but none is tested:
 | Model | Device | Offered |
 |---|---|---|
 | T8161 | eufyCam 3C, on a HomeBase | as the T8160: detections, stills, live video, settings |
-| T8410 | Indoor Cam Pan&Tilt 2K, standalone | live video, pan/tilt one step; no presets, no zoom |
+| T8410 | Indoor Cam Pan&Tilt 2K, standalone | live video, pan/tilt one step, **Sound** and **Crying** sensors; no presets, no zoom |
 | T90M0 | eufy Motion Sensor E20 | as the T8910: Motion and a motion-only Detection event |
 | T8900 | Entry Sensor, on a HomeBase | door (binary sensor, on = open; follows each open and close), low battery |
 | T90E0 | eufy Entry Sensor E20, on a HomeBase | door (binary sensor, on = open; follows each open and close), tamper |
 | T84A1 | Wall Light Cam S100, standalone | **Light** light turns the lamp on and off and sets its brightness (the **Lighting** switch is a separate setting); **Microphone** switch, write-only (assumed state), also behind a HomeBase, where its lamp is no light but a read-only diagnostic binary sensor, off by default |
 | T90S0 | eufy Smoke Sensor E10, on a HomeBase | **Smoke** (on in an alarm), **Problem**, **End of life**, **Low battery**, **Alarm muted** and **Testing** binary sensors, from its status; the eufy app's card shows all but **Testing**, the library's reading of the test flags. The HomeBase reports a change at once; also an **Alarm test** siren ([usage.md](usage.md#sirens)) |
 | T8931 | Smoke Alarm Listener, on a HomeBase | the T90S0's binary sensors; no **Alarm test** siren |
-| T9000 | HomeBase Professional S1 | only with the experimental option [WebRTC stations](usage.md#webrtc-stations): guard mode, settings, storage and events of it and its devices; no video. Not tested on hardware |
+| T9000 | HomeBase Professional S1 | only with the experimental option [WebRTC stations](usage.md#webrtc-stations): guard mode, settings, storage and events of it and its devices; no video. Not verified on hardware: one report of a link that did not come up; the library fails over between eufy's signaling servers as the eufy app does, and the diagnostics download shows how far each connect got ([troubleshooting.md](troubleshooting.md#diagnostics)) |
 | T8N00 | Network Video Recorder S4 | as the T9000 |
 | T7000 | Network Video Recorder E5 | as the T9000 |
 | T8040 | MindBase | as the T9000 |
 | T8213 | Video Doorbell Dual S330 | **Detection radar mode** (Standard or Advanced) and nine radar distance selects, 1-5 each: **Detection radar sensitivity standard** (every angle at once) in Standard, **Detection radar sensitivity advanced angle a** to **h** (one per angle) in Advanced, each unavailable in the other mode; a mode change resets the distances, as in the eufy app. **Watch view mode** (the two cameras' live-view layout: picture-in-picture in a corner, split view or mirror) replaces **View mode**: an existing **View mode** entity becomes **Watch view mode** at the next start, with its entity id, history and automations; every option it had keeps its name, **Mirror Mode** is added |
-| T8172E | eufyCam S4 or eufyCam Solo S4 (by serial or product code) | camera with battery, the **Light** light, a **Siren** and settings; behind a HomeBase pan/tilt, presets and zoom ([below](#pan-tilt-presets-and-zoom)), and live video except behind a HomeBase Mini (T8025); on its own no live video |
+| T8203 | Video Doorbell Dual (Wired) | as other doorbells; live video and **Capture live image** on its own, and behind a HomeBase where the library sends its open (declared; live view on its own reported working by users, in a form close to the library's). A live view that pauses keeps running until 28 s without a picture ([usage.md](usage.md#live-video)) |
+| T8506 | Smart Lock C220, on its own | a **Lock**, with lock and unlock over its own connection; its short connection reply is read as the eufy app reads it. One whose serial's 7th character is 8 goes through eufy's broker, which serves it no connection: both refused ([usage.md](usage.md#locks)) |
+| T8172E | eufyCam S4 or eufyCam Solo S4 (by serial or product code) | camera with battery, the **Light** light, a **Siren** and settings; behind a HomeBase pan/tilt, presets and zoom ([below](#pan-tilt-presets-and-zoom)), and live video, behind a HomeBase Mini (T8025) only with the WebRTC stations option and without **Capture live image** ([below](#other-models)); on its own no live video |
+| T8352, T8354 | baby cameras | camera entities with **Sound** and **Crying** sensors ([below](#sound-and-crying-sensors)); their cloud pushes reach them, codes with another meaning (safety zone, temperature alarm) go to the bus event ([usage.md](usage.md#baby-and-pet-cameras)). The library has seen a T8354's sound push |
+| T8360, T7200, T7203 | baby camera, pet cameras | camera entities, no **Sound** or **Crying** sensor (no bundled settings data); a pet camera's dog detections turn on **Pet**, its pet-only codes (moving, barking, diary, temperature alarm) go to the bus event ([usage.md](usage.md#baby-and-pet-cameras)) |
 
 Report what works and what does not ([below](#reporting-a-new-device)).
 
@@ -104,17 +108,29 @@ model list (declared from eufy's own model data):
 
 | Kind | Entities |
 |---|---|
-| Camera, doorbell, video smart lock (T8530, T8531, T8532, T853A, T85M0, T85M1, T85M2, T85V0: the eufy app shows them as cameras) | camera with stills, detection sensors and event, a **Refresh event image** button, and a **Capture live image** button where it has live video; a doorbell and a video smart lock also a ring event (a video smart lock's press is declared from the eufy app, not tested). Live video where the library sends the live open the eufy app uses for that model on its station; pan/tilt, presets and zoom as [below](#pan-tilt-presets-and-zoom) (declared from the eufy app, not tested); quick responses as [below](#doorbell-quick-responses); a **Siren** where the eufy app offers the model an alarm ([usage.md](usage.md#sirens)); a light for its lamp where the library can switch it ([usage.md](usage.md#device-settings)); a video smart lock with a lock state (T8530, T8531, T8532, T85M0, T85M1, T85V0) also a **Lock** with that state, and lock and unlock as for a smart lock ([usage.md](usage.md#locks)); a garage-door camera (T8452, T8453) a **Garage door** cover per door ([usage.md](usage.md#garage-doors)). [Talk in the camera card](card.md#what-the-card-shows) uses the library's full-duplex P2P capability and requires AAC-LC live audio. Talk was reported working on a T8210 behind a HomeBase 3 (T8030). Support for other models is declared from the eufy app's data. |
+| Camera, doorbell, video smart lock (T8530, T8531, T8532, T853A, T85M0, T85M1, T85M2, T85V0: the eufy app shows them as cameras) | camera with stills, detection sensors and event, a **Refresh event image** button, and a **Capture live image** button where the library takes a live image (live video, over a WebRTC live call too); a doorbell and a video smart lock also a ring event (a video smart lock's press is declared from the eufy app, not tested). Live video where the library sends the live open the eufy app uses for that model on its station; pan/tilt, presets and zoom as [below](#pan-tilt-presets-and-zoom) (declared from the eufy app, not tested); quick responses as [below](#doorbell-quick-responses); MiniBase Chimes as [below](#doorbell-chimes); a **Siren** where the eufy app offers the model an alarm ([usage.md](usage.md#sirens)); a light for its lamp where the library can switch it ([usage.md](usage.md#device-settings)); a video smart lock with a lock state (T8530, T8531, T8532, T85M0, T85M1, T85V0) also a **Lock** with that state, and lock and unlock as for a smart lock ([usage.md](usage.md#locks)); a garage-door camera (T8452, T8453) a **Garage door** cover per door ([usage.md](usage.md#garage-doors)). [Talk in the camera card](card.md#what-the-card-shows) uses the library's full-duplex P2P capability and requires AAC-LC live audio. Talk was reported working on a T8210 behind a HomeBase 3 (T8030). Support for other models is declared from the eufy app's data. |
 | Smart lock | a **Lock** showing its state, where the library reads it (the eufy smart locks of the library's support matrix; a Wi-Fi lock no HomeBase of the account serves on a device of its own), with lock and unlock where the library sends the lock's command (over its station or eufy's MQTT broker); a lock it cannot send to refuses both and says why (declared from the eufy app, not tested on hardware; [usage.md](usage.md#locks)) |
-| HomeBase, keypad, sensor, other | none of a camera; a HomeBase gets its **Siren** where the library sounds its model; a siren or sensor whose alarm is the eufy app's short alarm test (T8970, T8920, T90R0, T90G0, T90S0) gets an **Alarm test** siren, optionally repeated for a set time ([option](usage.md#sirens), reported on a T8970, not tested); the sensor T870G gets a **Siren** with sound, light, and both, as a camera does (declared from the eufy app, not tested on hardware) ([usage.md](usage.md#sirens)) |
+| HomeBase, keypad, sensor, other | none of a camera; a HomeBase gets its **Siren** where the library sounds its model; a siren or sensor whose alarm is the eufy app's short alarm test (T8970, T8920, T90R0, T90G0, T90S0) gets an **Alarm test** siren, optionally repeated for a set time ([option](usage.md#sirens), reported on a T8970, not tested); the siren T8970 also a **Battery voltage** diagnostic sensor ([usage.md](usage.md#power-and-storage-state); its conversion measured by one user on two T8970 sirens, not confirmed by eufy); the sensor T870G gets a **Siren** with sound, light, and both, as a camera does (declared from the eufy app, not tested on hardware) ([usage.md](usage.md#sirens)) |
+
+Live video with the bare open the eufy app sends these models (declared from the eufy app,
+not tested on hardware): on their own the 4G Starlight Camera (T8150, T8151), the Cam 4G
+AUS (T8152) and the eufyCam models T8111, T8112, T8113, T8114, T8140, T8142, T8160C and
+T8161; the Video Smart Lock S330 (T8530) on its own and behind a HomeBase 2 or HomeBase 3.
 
 No live video yet: cameras behind a HomeBase 4, NVR or other recorder station, cameras the
-eufy app streams only over WebRTC (decided per camera, station and firmware as the
-app does; e.g. some standalone T8170 from firmware 3.4.0.0, and a C30 behind a HomeBase 3 on the firmware the
-app streams it over WebRTC), and a camera the library opens
-only as a standalone camera (such as the T8410) when it is paired to a HomeBase. Such a camera gets
-no **Capture live image** button, and the card shows `No live view for this model`. The
-diagnostics download names each camera's grade and its reason under `live_support`.
+eufy app streams only over WebRTC (decided per camera, station and firmware as the app
+does; e.g. some standalone T8170 from firmware 3.4.0.0, and a C30 behind a HomeBase 3 on
+the firmware the app streams it over WebRTC; behind a HomeBase 3 or HomeBase Mini, some of
+these get live view with the WebRTC stations option, below), and a camera the library
+opens only as a standalone camera (such as the T8410) when it is paired to a HomeBase.
+Such a camera gets no **Capture live image** button, and the card shows `No live view for
+this model`. The diagnostics download names each camera's grade and its reason under
+`live_support`.
+Behind a HomeBase 3 or HomeBase Mini, a camera the eufy app streams over WebRTC gets
+live view with the experimental [WebRTC stations](usage.md#live-view-over-webrtc-behind-a-homebase)
+option where the library opens it on the WebRTC live call (for example a Video Doorbell
+S4, T8215, T8217, T8223 or T8224), with **Capture live image** from that call.
+Declared from the eufy app, not tested on hardware.
 A camera with several lenses opens its live view as the eufy app does: with its lenses
 stacked in one picture where the app does so, 8:9 (taller than wide). The card's default
 `picture: auto` shows that picture whole; `picture: landscape` crops it to 16:9. Verified with
@@ -129,7 +145,7 @@ app, not tested, except the T8170 [above](#tested-models):
 
 | Offered | Models |
 |---|---|
-| pan/tilt, presets, zoom | T8416, T8425, T8E00; T8172 and T8172E behind a HomeBase only |
+| pan/tilt, presets, zoom | T7100, T8170E, T8416, T8425, T8E00, T8E00E; T8172 and T8172E behind a HomeBase only |
 | pan/tilt, presets | T8115, T8171, T8173, T817L, T8417, T8419, T8426, T86P2, T8W11, T8W11C |
 | pan/tilt only | T8401, T8410, T8411, T8414 |
 | presets only | T8423 |
@@ -145,6 +161,28 @@ image** entities stay empty: a preset picture is taken from live video.
 A T8173 cannot save a view as a preset, and a T8419, T8423 or T8W11 cannot change its
 default preset (their eufy app handlers have no such action). The station matters
 too: behind a HomeBase 4 only the T8115 gets these entities, behind an NVR none.
+
+Zoom reaches the model's largest zoom in the eufy app, 3× (a T8170E too), and 12× on the
+T8170 (tested). Whether a camera zooms in dual view follows the eufy app too
+([usage.md](usage.md#pantilt-cameras)): a T7100, T8172, T8172E, T8174, T8E00 or T8E00E
+does, declared (eufy app); not tested on an S4. The T8174 and T8180 (3× and 5× in the eufy
+app) get pan/tilt, presets and zoom only behind a HomeBase where the eufy app reaches them
+over P2P (decided per station and firmware, as for live video); on their own the eufy app
+reaches them over WebRTC, which the library does not implement for these commands.
+
+### Sound and crying sensors
+
+A camera gets a **Sound** sensor where its model's data has the eufy app's sound
+notification setting, a **Crying** sensor where it has the crying one; its
+**Detection** event then also fires `sound` or `crying` ([usage.md](usage.md#detections)).
+Declared from the eufy app, not tested on hardware:
+
+| Offered | Models |
+|---|---|
+| Sound and Crying | T817L, T8352, T8354, T8400, T8401, T8410, T8410C, T8411, T8416, T8417, T8440, T8441, T8442, T8W11C |
+| Sound only | T8174, T8414, T8419, T8W11 |
+
+Every other model gets neither; its sound and crying pushes go to the bus event.
 
 ### Doorbell quick responses
 
@@ -181,6 +219,20 @@ Whether a doorbell gets the select is decided when the integration starts or rel
 a station firmware update counts for it from the next reload, which follows by itself
 within the hour of eufy's device list naming the new firmware; the action checks at each
 call.
+
+### Doorbell chimes
+
+These doorbells and video smart locks keep a list of MiniBase Chimes, and get a
+[ringtone, volume and switch](usage.md#doorbell-chimes) per chime the account owns:
+T8213, T8214, T8214C, T8215, T8217, T8223, T8224, T8531, T8532, T85M0, T85M1, T85V0.
+Declared from the eufy app, not tested on hardware.
+
+| Chime | Entities |
+|---|---|
+| MiniBase Chime (T8023), Repeater (T8024) | ringtone select, volume slider 1-26, switch |
+| Wi-Fi Doorbell Chime 2 (T8026), eufy Doorbell Chime mini (T8028) | read-only: ringtone and volume (1-100) sensors, a binary sensor for the switch, disabled by default; the eufy app writes them through their repeater, which the integration does not do |
+
+A T8215 does not list a T8028. A T8217 takes at most 7 chimes switched on.
 
 Every device also gets:
 

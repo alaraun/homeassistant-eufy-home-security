@@ -55,13 +55,13 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from eufy_home_security import (
-    MAX_ZOOM,
     MIN_ZOOM,
     CaptureStoppedError,
     ClipWriter,
     EufySecurityError,
     MediaClip,
     PanTilt,
+    SectionCallback,
     redact_serial,
 )
 
@@ -240,6 +240,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         # view the library would refuse to open.
         if detections.has_live_stream(coordinator.station, device_sn):
             self._attr_supported_features = CameraEntityFeature.STREAM
+        # Only where the library takes a live image of the camera (has_live_image).
+        self._live_image = detections.has_live_image(coordinator.station, device_sn)
 
     @override
     async def stream_source(self) -> str | None:
@@ -327,7 +329,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
             raise errors.presets_unsupported()
 
     async def async_zoom(self, direction: str) -> None:
-        """The ``zoom`` action: the live-view zoom one step in or out, within 1x-12x."""
+        """The ``zoom`` action: the live-view zoom one step in or out, within 1x and the
+        model's largest zoom (``Station.max_zoom``)."""
         streams = runtime.streaming(self.coordinator.config_entry)
         if not detections.has_pan_tilt_control(self.coordinator.station, self._serial):
             raise errors.pan_tilt_unsupported()
@@ -338,7 +341,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         ):
             raise errors.zoom_unsupported()
         step = ZOOM_ACTION_STEP if direction == ZOOM_IN else -ZOOM_ACTION_STEP
-        zoom = min(MAX_ZOOM, max(MIN_ZOOM, streams.live_zoom(self._serial) + step))
+        top = self.coordinator.station.max_zoom(self._serial)
+        zoom = min(top, max(MIN_ZOOM, streams.live_zoom(self._serial) + step))
         await ptz.async_set_live_zoom(self.coordinator, self._serial, zoom, SERVICE_ZOOM)
 
     async def async_record(self, duration: int | None = None) -> ServiceResponse:
@@ -361,7 +365,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         seconds = duration if duration is not None else _record_length(entry.options)
         stop = asyncio.Event()
 
-        async def produce(write: ClipWriter) -> MediaClip:
+        async def produce(write: ClipWriter, _on_section: SectionCallback) -> MediaClip:
+            # A live capture ends at a video-codec change: one section.
             return await broadcast.async_capture(seconds, write, stop=stop)
 
         self._record_stop = stop
@@ -463,17 +468,13 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """The cached image; with none, maybe a live keyframe in the background, only
-        where the camera has a live stream (the library refuses a live open otherwise).
+        where the library takes a live image of the camera (it refuses one otherwise).
 
         A ``width``/``height`` request the small copy fits is answered with it, else
         the full image, which Home Assistant scales.
         """
         image = self._manager.image_for(self._serial)
-        if (
-            image is None
-            and self.available
-            and self.supported_features & CameraEntityFeature.STREAM
-        ):
+        if image is None and self.available and self._live_image:
             self._manager.async_request_live(self.coordinator.station, self._serial)
         if image is not None and small_images.fits_small(width, height):
             return await self._manager.small_image_for(self._serial) or image

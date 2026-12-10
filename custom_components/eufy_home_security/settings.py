@@ -39,7 +39,11 @@ from eufy_home_security.devices import (
     SettingRole,
     SettingShown,
 )
-from eufy_home_security.devices.model_settings import PARENTLESS_ONLY, mode_table_settings
+from eufy_home_security.devices.model_settings import (
+    CHIME_SETTING,
+    PARENTLESS_ONLY,
+    mode_table_settings,
+)
 
 # The per-mode delays every paired camera or sensor carries, one per guard mode.
 _DELAY_KEYS: frozenset[str] = frozenset(s.key for s in mode_table_settings(Scope.SUB_DEVICE))
@@ -333,6 +337,8 @@ def setting_platform(setting: Setting) -> Platform | None:
     """The platform ``setting`` belongs on, or ``None`` for no entity.
 
     - A per-mode delay or action mask: none, the HomeBase card edits it (``is_per_mode``).
+    - A doorbell's MiniBase Chime list: none, each chime has its own entities
+      (``chimes.py``), and its read names every chime by serial and MAC.
     - A writable setting with a ``control``: its platform (switch, select, number, a
       switch per member for ``toggles``, text), unless its value is structured
       (``Setting.structured``): no control, it is treated as read-only below.
@@ -343,7 +349,7 @@ def setting_platform(setting: Setting) -> Platform | None:
       rest.
     - Neither (a cloud-listed model, an app-local value): no entity, it never has a value.
     """
-    if is_per_mode(setting):
+    if is_per_mode(setting) or setting.key == CHIME_SETTING:
         return None
     if setting.writable and setting.control is not None and not setting.structured:
         return _CONTROLS[setting.control]

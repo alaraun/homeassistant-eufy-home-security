@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations reached only over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings, storage and events, no video. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings, storage and events, no video. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -177,6 +177,10 @@ reloads the integration.
     connection to it (the library's MQTT client is missing from the install; the log says
     so);
   - a second lock or unlock while a command of the same lock still waits.
+- A lock whose station answers Home Assistant's connection in a form the integration
+  does not read yet fails each command at once with a message that says so, and the
+  station gets a [repair](troubleshooting.md#repair-connection-unsupported) naming the
+  reply; trying again does not help.
 - Unloading or reloading the account entry stops a waiting command; the call then ends
   with an error, and whether the lock moved shows with its next report.
 - Locked, unlocked, locking, unlocking and jammed as the lock reports them; passage mode
@@ -240,6 +244,16 @@ Each camera has a Motion, Person, Pet and Vehicle sensor and a **Detection** eve
 entity. A detection turns on only the sensor of its own kind (a person detection
 leaves Motion off) for the **Detection hold** seconds; the event entity fires for every
 kind, so an automation for "anything detected" triggers on it.
+
+A camera whose model has the eufy app's sound or crying notification also has a
+**Sound** or **Crying** sensor, or both
+([which models](devices.md#sound-and-crying-sensors): the baby cameras and many security
+cameras), held as the others, and its **Detection** event also fires `sound` or
+`crying`. On such a camera, security cameras included, a sound or crying push goes to
+these entities and not to the `eufy_home_security_event` bus event: an automation
+triggers on the **Detection** event or the sensor. Declared from the eufy app, not
+tested on hardware. On a camera without them, a sound or crying push fires the
+`eufy_home_security_event` bus event ([Baby and pet cameras](#baby-and-pet-cameras)).
 
 When detection notifications are disabled, supported cameras can still report
 local activity using the events described below.
@@ -355,6 +369,23 @@ back** is off; see
 [troubleshooting.md](troubleshooting.md#no-detections-from-a-camera). Motion sensors get no
 such sensor: whether their Notification switch holds detections back is not known.
 
+### Baby and pet cameras
+
+A baby camera (T8352, T8354, T8360) or pet camera (T7200, T7203) gets a camera's
+entities; on its own it is its own station, as a standalone camera. With [Cloud
+push](#cloud-push) on, its pushes reach them: motion, person and pet as for any camera,
+a pet camera's dog detections (a dog, licking, poop) on its **Pet** sensor, and sound
+and crying where the model has them (the T8352 and T8354). The library has seen a
+T8354's sound push; the rest is declared from the eufy app, not tested on hardware.
+
+These cameras use some codes with another meaning: a baby leaving or entering its
+safety zone, a pet moving or barking, a new pet diary entry, a temperature alarm. Such a
+push turns on no sensor and rings no doorbell. It fires the `eufy_home_security_event`
+bus event, as every push no entity takes does; its keys are `device_id`, `msg_type`,
+`event_type`, `triggered_at`, `authenticated`, `source`, `product_line` (`eufy_security`,
+`eufy_care` or `eufy_pet` for a cloud push, none over the LAN) and `meaning` (such as
+`baby left the safety zone`, none for a code with its usual meaning).
+
 ## Camera images
 
 The camera entity shows its latest detection's image.
@@ -408,7 +439,7 @@ wake costs battery), and the choice works like this:
 | Button | Shows | Wakes the camera |
 |---|---|---|
 | **Refresh event image** | HomeBase camera: the newest event the HomeBase recorded for that camera in the last 7 days (the HomeBase is not searched further back), per the Event image choice; with no event in that window the image stays. Standalone camera: its newest event thumbnail | HomeBase camera: no. Standalone camera: yes |
-| **Capture live image** | what the camera sees now; only a camera with live video ([devices.md](devices.md#other-models)) | yes |
+| **Capture live image** | what the camera sees now; only a camera whose live image the library takes (live video, over a WebRTC live call too; [devices.md](devices.md#other-models)) | yes |
 
 The **Refresh event image keyframe** option selects which keyframe of the stored
 recording **Refresh event image** shows (unless Event image is Thumbnail only): 1, the
@@ -505,15 +536,20 @@ from then on is copied into the event history as an MP4:
   matched, once those are done, so a later detection that shows it names the video too)
   and after a copy pass already running; the 15-minute pass copies the rest.
 - Named like the event's image (same date, time and kind), so the two sit side by
-  side; a recording whose image was not saved is named by its start, kind `event`.
+  side; a recording whose image was not saved is named by its start, kind `event`. A
+  name another MP4 already holds moves on by a second: no video is overwritten.
 - The HomeBase plays the recording off its own storage: no camera is woken. Each copy
   uses one session of **Sessions per HomeBase** while it runs.
 - Copied once: a restart or a deleted file does not copy it again. A copy that fails
   is tried again on later passes, three times in all; then one warning is logged and
   the recording stays on the HomeBase only. A recording whose video codec changes
-  partway is cut at the change on every copy, so it is not tried again; play it in the
-  eufy app. A recording end-to-end encrypted under the owner's cloud key whose key could
-  not be fetched or used counts as a failed copy and is tried again the same way.
+  partway (recordings of an S4 (T8172) were seen to go from HEVC to H.264 midway) is
+  copied whole as one MP4 per codec: the first named like the event, each later one by
+  that name's time plus how far into the recording it starts (at least a second after
+  the one before), same kind. Recordings an earlier version gave up at such a change
+  are copied once after the update, within the kept days. A recording end-to-end
+  encrypted under the owner's cloud key whose key could not be fetched or used counts
+  as a failed copy and is tried again the same way.
 - A recording protected by the eufy app's **Local Advanced Encryption** cannot be
   copied: its key is protected by the PIN of that encryption, which Home Assistant
   neither asks for nor stores. It is not tried again and logs no warning; a repair
@@ -556,18 +592,21 @@ request (the camera card's **Station** list, over the websocket commands
   and a play past it waits for a session, then fails with "every session of the
   HomeBase is in use". Closing the
   player stops the HomeBase sending at once. A recording whose video codec changes
-  partway plays up to the change. A recording protected by Local Advanced Encryption
+  partway plays on past the change: the playlist starts the new codec after a
+  discontinuity, and the player switches over at its first keyframe (Home Assistant's
+  player in Firefox and Chrome on test video; not yet checked with a HomeBase or in
+  Safari). A recording protected by Local Advanced Encryption
   (see [Event videos](#event-videos)) does not play; the card says how to turn the
   encryption off. Tested with the fake station and with recorded
   HomeBase video in Firefox and Chrome; not yet checked with a HomeBase.
 - **Save** copies it into the event history exactly as an event video: same name,
   noted as copied (the option's sync skips it), kept and deleted with the history. A
-  recording whose video codec changes partway cannot be saved: the card says so, and
-  later requests for it (or one the event-videos sync gave up for this) are refused
-  without downloading it again; play it in the eufy app. One protected by Local
-  Advanced Encryption is refused: the card shows "Protected by Local Advanced
-  Encryption" and, under that recording's row, how to turn it off. Needs **Event
-  history** above 0 days.
+  recording whose video codec changes partway is saved as one MP4 per codec, as an
+  event video is; the card's Station list then still plays it whole from the HomeBase,
+  and each MP4 is its own tile under History. Save of one the event-videos sync gave
+  up at the change downloads it again. One protected by Local Advanced Encryption is
+  refused: the card shows "Protected by Local Advanced Encryption" and, under that
+  recording's row, how to turn it off. Needs **Event history** above 0 days.
 
 A recording still running can be played or saved once it has finished. A HomeBase 2's
 recordings are listed, played and saved the same way (the library's HomeBase 2 listing, playback and download checked on a
@@ -615,7 +654,16 @@ the event history:
 - Viewers of one camera share one stream. Each further camera of one HomeBase needs
   one session (**Sessions per HomeBase**, see
   [network.md](network.md#homebase-sessions)). A view past the limit waits about
-  20 s, then fails with HTTP 503.
+  25 s, then fails with HTTP 503.
+- A view whose camera sends no picture within 25 s of the open fails. A camera that
+  stops sending for a while (some doorbells pause for seconds) keeps its view: the
+  picture holds, and the view ends only after 28 s without one.
+- After a view ends, the next command over the same connection waits up to 20 s for
+  the camera to confirm the stop, as the eufy app does: behind a HomeBase, a command
+  to any of its devices, arming included. A view on an extra session has no such wait
+  (that session closes with the view). A camera that never confirms the stop delays
+  that command (a setting, a still, the next view); a log line ending `no receipt for
+  the live stop within 20.0s; going on` says so.
 - A standalone battery camera streams one view at a time; a live still or preset
   capture ends its view.
 - Changing **Streaming quality** (`live_streaming_resolution`) ends a running view.
@@ -637,7 +685,7 @@ Which cameras get these: [devices.md](devices.md#pan-tilt-presets-and-zoom).
 | **Save current view** button | Store the current view in the lowest free slot (5 slots) |
 | **Default preset** select | The preset the camera returns to when idle |
 | **Live view preset** select | The preset every live view opens at |
-| **Live view zoom** number | 1×–12×, applied whenever a view opens |
+| **Live view zoom** number | 1× to the model's largest zoom: 12× on the T8170, the eufy app's 3× on the others (a T8170E too), applied whenever a view opens |
 | `eufy_home_security.capture_preset` | `preset` (0-based) |
 | `eufy_home_security.goto_preset` | one-off turn to `preset` |
 | `eufy_home_security.pan_tilt` | `direction`: `left`, `right`, `up`, `down` |
@@ -663,6 +711,25 @@ Which cameras get these: [devices.md](devices.md#pan-tilt-presets-and-zoom).
   the card's Save view tile) and refuses `save_preset`. One that cannot change its
   default preset (T8419, T8423, T8W11) shows its **Default preset** but refuses a
   change and `make_default`. Nothing is sent.
+- Zoom follows the eufy app's view rules: a T8170, T8170E, T8180 or T8425 zooms only in
+  single view and refuses zoom in dual view, while a T7100, T8172, T8172E, T8174, T8E00
+  or T8E00E zooms in dual view too (declared (eufy app); not tested on an S4), and a
+  T8416 zooms in every view (it does not report its view mode). A view mode the library
+  cannot read is refused as dual view is, and the error asks for single view. The T8174
+  and T8180 zoom only behind a HomeBase where the eufy app reaches them over P2P
+  ([devices.md](devices.md#pan-tilt-presets-and-zoom)).
+- **Live view zoom** is unavailable while the camera takes no zoom (dual view where it
+  zooms only in single view, a view mode the library cannot read, a live view of its
+  fixed lens alone), checked again at every station update and every live view start and
+  stop; it comes back with its value. Meanwhile the `zoom` action is refused with the
+  reason, the card's zoom buttons are disabled, and Home Assistant skips a
+  `number.set_value` from an automation (it logs that the entity is unavailable).
+  Nothing is sent.
+- A camera that lists lenses (T7100, T8E00, T8E00E) does not zoom in a live view of its
+  fixed lens alone. Home Assistant never chooses the lens view, and its live views open
+  with the lenses stacked, where zoom works, so this refusal is not expected here;
+  should it happen, the `zoom` action's error names it, and Home Assistant cannot change
+  the view. Not verified on hardware.
 
 ## Doorbell quick responses
 
@@ -686,6 +753,44 @@ on a doorbell.
   (such as a station firmware below the bound), and so does an id outside
   -2147483648 to 2147483647. Nothing is sent.
 - A response without a name shows as its id; a name used twice gets its id appended.
+
+## Doorbell chimes
+
+A doorbell that keeps a list of MiniBase Chimes (which models:
+[devices.md](devices.md#doorbell-chimes)) gets entities for each chime the eufy account
+owns, as the eufy app's MiniBase Chime screen lists them. They sit on the doorbell's
+device and carry the chime's name from the eufy app, or its product name (such as
+MiniBase Chime) when that name is blank. Declared from the eufy app, not tested on
+hardware.
+
+| Entity | Effect |
+|---|---|
+| **<chime> ringtone** select | The ringtone the chime plays when this doorbell rings: Default, Silent, Beacon, Chord, Christmas, Circuit, Clock, Ding, Hillside or Presto |
+| **<chime> volume** number | The chime's volume for this doorbell, a slider from 1 to 26 |
+| **<chime>** switch | Whether the chime rings for this doorbell |
+
+- The values are unknown until the doorbell reports its chime list, and follow each
+  station update after that. A chime the doorbell holds no entry for shows the eufy
+  app's starting values: off, Default, half the volume range.
+- A change reads the doorbell's list first, changes that one chime as the eufy app does
+  and writes the whole list back; a chime that is on plays the new ringtone or volume.
+  A refused or unanswered change raises a
+  [setting error](troubleshooting.md#setting-errors) and the entity keeps its value.
+- A doorbell takes a limited number of chimes switched on (a T8217: 7). Switching on
+  one more is refused with the limit, and nothing is written: switch another chime off
+  first.
+- A Wi-Fi Doorbell Chime 2 (T8026) or eufy Doorbell Chime mini (T8028) is written
+  through its repeater first, which the integration does not do. Its ringtone and
+  volume are sensors and its switch a binary sensor (volume range 1 to 100), diagnostic
+  and disabled by default, showing what the doorbell stores.
+- Which chimes a doorbell lists follows the account's device list: a chime added,
+  removed or renamed in the eufy app shows after **Refresh device list**, which reloads
+  the integration and removes the entities of a chime that is gone.
+- The doorbell's own chime list setting has no entity: it names each chime by serial
+  and network address. No state or attribute shows a chime's serial.
+- On the [camera card](card.md) the ringtone, volume and switch of each chime the
+  integration writes are in the doorbell's **Doorbell & chime** tab, each chime with its
+  own rows. The read-only sensors of a T8026 or T8028 are not shown there.
 
 ## Standalone battery cameras and doorbells
 
@@ -717,7 +822,7 @@ Experimental: declared from the eufy app, not tested on hardware.
 
 - The eufy app reaches some stations only over WebRTC: the HomeBase Professional S1
   (T9000), the Network Video Recorder S4 (T8N00) and E5 (T7000) and the MindBase
-  (T8040). With the option **Stations reached only over WebRTC** off (the default), such
+  (T8040). With the option **Stations and live view over WebRTC** off (the default), such
   a station and its devices are left out, and the repair **eufy station needs an
   experimental option** names them.
 - With it on, they get the entities of any station and its devices: the alarm panel (arm
@@ -740,6 +845,32 @@ Experimental: declared from the eufy app, not tested on hardware.
   [troubleshooting.md](troubleshooting.md#repair-issues).
 - Turn the option off if such a station misbehaves; the reload leaves it out again.
   Its debug log is under `eufy_home_security.rtc`.
+
+### Live view over WebRTC behind a HomeBase
+
+- The eufy app streams some cameras behind a HomeBase 3 or HomeBase Mini over WebRTC,
+  decided per model, station and firmware (for example a Video Doorbell S4, T8215).
+  With the option off they offer no stream, and the card shows `No live view for this
+  model`.
+- With it on, such a camera gets live view where the library opens it on the WebRTC live
+  call: through the station's eufy signaling server, as the eufy app does. A T8223 or
+  T8224 also gets the station's data call, which carries some of its live commands, as
+  in the eufy app. The HomeBase itself stays on its local connection.
+- Such a view fails after 20 s without a first picture and ends after 10 s without one.
+- **Capture live image** and the live still (the live snapshot option) take the picture
+  from the live call: the next keyframe of a live view open on that camera, else a call
+  placed for the picture and ended after it, which wakes a battery camera. Such a
+  picture has no size, and full resolution does not apply. A capture may take several
+  minutes before it gives up (each call step has its own wait). Such pictures are taken
+  one at a time per HomeBase, beside its other image fetches (detection images, Refresh
+  image), which do not wait for them. Event images come from the HomeBase as for its
+  other cameras.
+- A live view opened while a call placed for such a picture runs waits for that call to
+  end, up to 180 s; the call of a T8223 or T8224 can take longer, and the view then
+  fails (open it again). A call refused with 480 ends the HomeBase's other live views
+  over WebRTC, as the library signs in again.
+- The diagnostics download names each camera's live grade and its reason under
+  `live_support`.
 
 ## Cloud push
 
@@ -802,8 +933,9 @@ doorbells (the HomeBase still reports a charging field for them), the Siren (T89
 E20 sirens keep theirs), the Keypad (T8960), the Entry Sensor (T8900; the E20 keeps its),
 the Water and Freeze Sensor (T8920), the Smoke Alarm Listener (T8931) and the Doorbell
 Chime mini (T8028). A **Battery low** binary sensor, where the device reports one, stays.
-Rows an earlier release created for such a device are removed at setup; their history
-stays in the recorder, and automations on those entity ids stop working.
+The Siren (T8970) gets a **Battery voltage** sensor instead (below). Rows an earlier
+release created for such a device are removed at setup; their history stays in the
+recorder, and automations on those entity ids stop working.
 
 | Device | Entity | Type | Shows |
 |---|---|---|---|
@@ -814,6 +946,7 @@ stays in the recorder, and automations on those entity ids stop working.
 | Camera | **Working days** | diagnostic sensor, days | Days since the last USB charge |
 | Camera | **Detected events**, **Recorded events** | diagnostic sensors, total increasing | Counted since the last USB charge; as automation triggers see [Automation triggers](#automation-triggers) |
 | Motion or entry sensor | **Battery low** | diagnostic binary sensor (battery) | The sensor's own low-battery flag |
+| Siren (T8970) | **Battery voltage** | diagnostic sensor, V | The battery's voltage, read from the raw battery value the siren reports (measured by one user on two T8970 sirens, not confirmed by eufy); exists from setup on, unknown until reported, and while outside 2.6-3.4 V (a cell below 2.6 V, or a rechargeable cell above 3.4 V). Attribute `battery_voltage_raw` (the raw value, also outside that range) |
 | HomeBase, or a camera that is its own station | **Storage problem** | diagnostic binary sensor (problem) | On when the storage status is not one the app shows as normal for that model. Attribute `storage_status` (raw code) |
 
 **Disk and eMMC** entities (used, free, size, used percentage, temperature, wear,
@@ -1044,6 +1177,8 @@ the camera and its settings. The limits above apply.
   the new setting with its entity id, history and automations. This covers the package
   check switch of the T8213, T8214 and T8214C, and the T8213's view mode
   ([devices.md](devices.md#models-from-eufy-app-code)).
+- A doorbell's MiniBase Chime list has no entity of its own: each chime gets a
+  ringtone, a volume and a switch ([Doorbell chimes](#doorbell-chimes)).
 - **Per-mode actions and delays** (what each camera, doorbell and sensor does in Home,
   Away and Custom 1–3, and each mode's entry and leaving delays) have no entities: the
   [HomeBase card](homebase-card.md) edits them. Their switches, numbers and sensors

@@ -34,7 +34,9 @@ shows or what the user must be told:
   between commands, so its connection events never touch availability: that follows
   the cached state and ``SubDeviceState.online``. A session lost to a rejected key
   raises the station's key-rejected issue, one lost to a key eufy serves unusable
-  (``CipherUnusableError``) its key-unusable issue, and a restored one clears both.
+  (``CipherUnusableError``) its key-unusable issue, one lost to a handshake reply the
+  library does not read (``UnsupportedConnInitError``) its connection-unsupported
+  issue, and a restored one clears them.
   One lost for a key the cloud does not hold (``CREDENTIALS_UNAVAILABLE``) raises the
   station's cipher-unavailable issue (cipher-key-missing for a keyless answer), which
   a restored session clears too.
@@ -56,25 +58,28 @@ shows or what the user must be told:
   account for 24 h after repeated sign-ins. ``DevicesChanged`` also names a device whose
   listed firmware changed (a lock no station serves under its own serial), so the reload
   decides every firmware-dependent entity again.
-- ``SecurityEvent`` goes through the dispatcher, never the coordinator, to the
-  entities of the device it names when one consumes it
-  (``detections.device_event_consumed``) and the device is paired to the delivering
-  station. A station push (alarm, alarm delay, arming) goes to that station's
-  entities when one consumes it (``detections.station_event_consumed``). Every other
-  one fires the ``eufy_home_security_event`` bus event, with six fixed keys and a
-  device registry id, never a serial. An enriching copy and an unauthenticated alarm
+- ``SecurityEvent`` goes through the dispatcher, never the coordinator, to the entities
+  of the device it names when one consumes it (``detections.device_event_consumed``; a
+  sound or crying only where setup built its sensor, ``sound_detection_keys``) and the
+  device is paired to the delivering station. A station push (alarm, alarm delay,
+  arming) goes to that station's entities when one consumes it
+  (``detections.station_event_consumed``). Every other one fires the
+  ``eufy_home_security_event`` bus event, with eight fixed keys and a device registry
+  id, never a serial; a code a baby-care or pet push reads otherwise carries its
+  ``product_line`` and ``meaning`` there. An enriching copy and an unauthenticated alarm
   stop fire nothing, except an enriching copy whose detection is more specific than
-  every copy of that occurrence dispatched so far (``detections.is_kind_upgrade``):
-  a motion push followed by the same detection as a person goes to the device's
-  entities again. The router remembers the rank dispatched per occurrence for the
-  last ``DELIVERED_OCCURRENCES`` occurrences. Nothing is dispatched outside the consuming window, from after
-  the platforms are forwarded to the start of unload: an event then goes to the bus.
-  The library has already de-duplicated every event it delivers, so the router keeps
-  no seen-set beyond those ranks. Each one received for a station this entry serves is counted by
-  cipher for the diagnostics. A camera detection carrying a media path or naming a
-  picture also goes to the snapshot manager, enriching copies included. One the library
-  must match to its recording (``Station.needs_recording_match``: a HomeBase 2's cloud
-  push names none) goes to the recording matcher (``recording_match.py``).
+  every copy of that occurrence dispatched so far (``detections.is_kind_upgrade``): a
+  motion push followed by the same detection as a person goes to the device's entities
+  again. The router remembers the rank dispatched per occurrence for the last
+  ``DELIVERED_OCCURRENCES`` occurrences. Nothing is dispatched outside the consuming
+  window, from after the platforms are forwarded to the start of unload: an event then
+  goes to the bus. The library has already de-duplicated every event it delivers, so the
+  router keeps no seen-set beyond those ranks. Each one received for a station this
+  entry serves is counted by cipher, and a cloud push by product line, for the
+  diagnostics. A camera detection carrying a media path or naming a picture also goes to
+  the snapshot manager, enriching copies included. One the library must match to its
+  recording (``Station.needs_recording_match``: a HomeBase 2's cloud push names none)
+  goes to the recording matcher (``recording_match.py``).
 - ``DetectedEventsCounted`` and ``RecordedEventsCounted`` go to the camera's
   activity entities on a private dispatcher signal, inside the consuming window
   and only for a device belonging to the delivering station. The library tracks
@@ -160,6 +165,7 @@ from eufy_home_security import (
     ManagedAlarmEnd,
     MqttConnectionChanged,
     PresetsChanged,
+    ProductLine,
     PushChanged,
     RecordedEventsCounted,
     SecurityEvent,
@@ -167,6 +173,7 @@ from eufy_home_security import (
     StationsChanged,
     StationStateChanged,
     StorageChanged,
+    UnsupportedConnInitError,
     ZoomChanged,
     redact_serial,
 )
@@ -175,6 +182,9 @@ from . import detections, errors, runtime
 from .const import CONNECTION_LOSS_GRACE_SECONDS, DOMAIN, EVENT_EUFY_HOME_SECURITY
 
 if TYPE_CHECKING:
+    from eufy_home_security import Station
+    from eufy_home_security.devices import DeviceKind
+
     from .coordinator import StationCoordinator
     from .presets import PresetManager
     from .recording_match import RecordingMatcher
@@ -189,6 +199,8 @@ DELIVERY_FIELDS: Final = frozenset({"mode_tables", "guard_mode", "effective_mode
 # The keys of a station's received-event counters: a P2P frame's cipher, or "cloud"
 # for an event that came through no P2P frame.
 CIPHER_COUNTER_KEYS: Final = ("gcm", "ecb", "cloud")
+# The keys of a station's received cloud-event counters: each product line's value.
+PRODUCT_LINE_COUNTER_KEYS: Final = tuple(line.value for line in ProductLine)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -244,6 +256,8 @@ class EventRouter:
         self._consuming = False
         # Per station serial, the SecurityEvents received by cipher.
         self._events_by_cipher: dict[str, dict[str, int]] = {}
+        # Per station serial, the cloud SecurityEvents received by product line.
+        self._events_by_line: dict[str, dict[str, int]] = {}
         # Set once an entry reload is scheduled, so a second request before it runs
         # schedules nothing more. The reload builds a new router.
         self._reload_pending = False
@@ -254,7 +268,28 @@ class EventRouter:
         # Per occurrence (dedupe key), the highest detection rank dispatched to its
         # device's entities; the oldest is forgotten first.
         self._delivered_ranks: OrderedDict[str, int] = OrderedDict()
+        # Per (station, device) serial, the sound sensor keys the platforms built.
+        self._sound_keys: dict[tuple[str, str], tuple[str, ...]] = {}
         entry.async_on_unload(self._async_cancel_pending_losses)
+
+    def sound_detection_keys(
+        self, station: Station, device_sn: str, kind: DeviceKind | None
+    ) -> tuple[str, ...]:
+        """The sound sensor keys of the device ``device_sn`` on ``station``
+        (:func:`detections.sound_detection_keys`), decided at the first call and kept for
+        this router's life.
+
+        The platforms build the device's sound sensors and detection event types from it
+        at setup, and the router consumes a sound push only for a key decided here, so a
+        settings listing that arrives later changes neither until the next reload.
+        """
+        decided = (station.serial, device_sn)
+        keys = self._sound_keys.get(decided)
+        if keys is None:
+            keys = self._sound_keys[decided] = detections.sound_detection_keys(
+                station, device_sn, kind
+            )
+        return keys
 
     def loss_pending(self, station_sn: str) -> bool:
         """Whether ``station_sn``'s session is down but still inside the loss grace."""
@@ -277,6 +312,15 @@ class EventRouter:
         """
         counts = self._events_by_cipher.get(station_sn)
         return dict.fromkeys(CIPHER_COUNTER_KEYS, 0) if counts is None else dict(counts)
+
+    def events_received_by_product_line(self, station_sn: str) -> dict[str, int]:
+        """How many cloud ``SecurityEvent``s this router received for a station, by
+        product line (``SecurityEvent.product_line``), counted as
+        :meth:`events_received_by_cipher`. Keys are the ``ProductLine`` values, zero when
+        nothing arrived; a P2P event names no line and is not counted.
+        """
+        counts = self._events_by_line.get(station_sn)
+        return dict.fromkeys(PRODUCT_LINE_COUNTER_KEYS, 0) if counts is None else dict(counts)
 
     @property
     def reload_pending(self) -> bool:
@@ -568,6 +612,11 @@ class EventRouter:
                 event.station_sn, dict.fromkeys(CIPHER_COUNTER_KEYS, 0)
             )
             counts[key] += 1
+            if event.product_line is not None:
+                lines = self._events_by_line.setdefault(
+                    event.station_sn, dict.fromkeys(PRODUCT_LINE_COUNTER_KEYS, 0)
+                )
+                lines[event.product_line.value] += 1
         coordinator = (
             self._coordinators.get(event.station_sn) if event.station_sn is not None else None
         )
@@ -644,11 +693,14 @@ class EventRouter:
             # Only a device paired to the station that delivered the event: the serial
             # comes from the payload, which an ECB frame can forge.
             device = detections.paired_devices(coordinator.station).get(event.device_sn)
+            # Only the sound keys the platforms built entities for (none if they built none).
+            sounds = self._sound_keys.get((coordinator.station.serial, event.device_sn), ())
             if device is not None and detections.device_event_consumed(
                 event.device_sn,
                 device.product_code,
                 detections.entity_kind(event.device_sn),
                 event,
+                detections.sound_detections(sounds),
             ):
                 _LOGGER.debug(
                     "Push for %s dispatched to its device entities%s",
@@ -718,7 +770,12 @@ class EventRouter:
 
     @callback
     def _fire_fallback(self, event: SecurityEvent, coordinator: StationCoordinator | None) -> None:
-        """Fire the bus event for a push no entity consumes: six keys, no serial."""
+        """Fire the bus event for a push no entity consumes: eight keys, no serial.
+
+        ``product_line`` names a cloud push's product line (None over P2P) and ``meaning``
+        the library's text for a code that line reads otherwise (``product_line_meaning``:
+        a baby leaving its safety zone, not a vehicle).
+        """
         self._hass.bus.async_fire(
             EVENT_EUFY_HOME_SECURITY,
             {
@@ -728,6 +785,10 @@ class EventRouter:
                 "triggered_at": detections.triggered_at(event),
                 "authenticated": event.authenticated,
                 "source": event.source.value,
+                "product_line": (
+                    event.product_line.value if event.product_line is not None else None
+                ),
+                "meaning": event.product_line_meaning,
             },
         )
 
@@ -768,9 +829,13 @@ class EventRouter:
                 (coordinator.station for coordinator in self._coordinators.values()),
             )
         elif isinstance(event.error, KeyRejectedError):
-            errors.raise_key_rejected_issue(self._hass, self._entry, event.station_sn)
+            errors.raise_key_rejected_issue(self._hass, self._entry, event.station_sn, event.error)
         elif isinstance(event.error, CipherUnusableError):
             errors.raise_key_unusable_issue(self._hass, self._entry, event.station_sn)
+        elif isinstance(event.error, UnsupportedConnInitError):
+            errors.raise_connection_unsupported_issue(
+                self._hass, self._entry, event.station_sn, event.error
+            )
         coordinator = self._coordinators.get(event.station_sn)
         if (
             not event.connected

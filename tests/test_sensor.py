@@ -28,11 +28,13 @@ from eufy_home_security.devices import Setting, SettingKind, model_for_serial, p
 from eufy_home_security.devices import types as device_types
 from eufy_home_security.devices.model_settings import settings_of
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation, camera_device
+from homeassistant.components.sensor import ATTR_STATE_CLASS
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
+    ATTR_ENTITY_ID,
     ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -45,11 +47,13 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.eufy_home_security.const import (
     BATTERY_KEY,
+    BATTERY_VOLTAGE_KEY,
     DOMAIN,
     EMMC_USED_KEY,
     FIRMWARE_KEY,
     MODEL_KEY,
     POLL_INTERVAL_SECONDS,
+    REFRESH_DEVICE_LIST_KEY,
     SIGNAL_STRENGTH_KEY,
 )
 
@@ -73,6 +77,11 @@ _CAMERA_WIFI_RSSI: Final = "-52"
 # The motion sensor's, from ``add_motion_sensor``.
 _SENSOR_BATTERY: Final = "90"
 _SENSOR_SUB1G_RSSI: Final = "-70"
+# A T8970 siren and a T8960 keypad, paired on their own channels.
+_SIREN_SN: Final = "T8970P0000000001"
+_SIREN_CHANNEL: Final = 2
+_KEYPAD_SN: Final = "T8960P0000000001"
+_KEYPAD_CHANNEL: Final = 3
 
 
 def _set_cloud_firmware(cloud: FakeCloud, serial: str, firmware: str) -> None:
@@ -440,6 +449,135 @@ async def test_a_device_the_station_reports_offline_goes_unavailable(
         # One device, not the system: the camera and the station are untouched.
         assert state_of(hass, camera_battery) == _CAMERA_BATTERY, status
         assert state_of(hass, station_firmware) == _STATION_FIRMWARE, status
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+# ── battery voltage ──────────────────────────────────────────────────────────
+
+
+def _pair(
+    cloud: FakeCloud, station: FakeStation, serial: str, channel: int, params: dict[int, str]
+) -> None:
+    """Pair ``serial`` on ``channel`` with the block ``params``; before ``set_up_warm``."""
+    cloud.devices.append(camera_device(serial, station_sn=station.serial, channel=channel))
+    station.params[channel] = params
+
+
+@pytest.mark.parametrize(
+    ("params", "shown", "raw"),
+    [
+        ({_BATTERY_PARAM: "63"}, "3.19", 63),
+        # Below the library's window: no voltage, the raw value stays.
+        ({_BATTERY_PARAM: "1"}, STATE_UNKNOWN, 1),
+        ({_SUB1G_RSSI_PARAM: "-70"}, STATE_UNKNOWN, None),
+    ],
+    ids=["in_window", "below_window", "not_reported"],
+)
+async def test_a_t8970_sirens_battery_voltage(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    params: dict[int, str],
+    shown: str,
+    raw: int | None,
+) -> None:
+    """A T8970 gets a diagnostic Battery voltage sensor in V from the library's
+    ``battery_voltage``, attribute ``battery_voltage_raw``; still no Battery (%)."""
+    _pair(fake_cloud, fake_station, _SIREN_SN, _SIREN_CHANNEL, params)
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    entity_id = entity_id_for(hass, SENSOR_DOMAIN, _SIREN_SN, BATTERY_VOLTAGE_KEY)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == shown
+    assert state.attributes["battery_voltage_raw"] == raw
+    assert state.attributes[ATTR_DEVICE_CLASS] == "voltage"
+    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "V"
+    assert state.attributes[ATTR_STATE_CLASS] == "measurement"
+    assert state.attributes["friendly_name"].endswith("Battery voltage")
+    registered = er.async_get(hass).async_get(entity_id)
+    assert registered is not None
+    assert registered.unique_id == f"{_SIREN_SN}_battery_voltage"
+    assert registered.entity_category is EntityCategory.DIAGNOSTIC
+    assert registered.options["sensor"]["suggested_display_precision"] == 2
+    assert _entity_id_or_none(hass, _SIREN_SN, BATTERY_KEY) is None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_no_battery_voltage_without_a_recorded_conversion(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A keypad and a camera reporting a raw battery value get no Battery voltage."""
+    _pair(fake_cloud, fake_station, _KEYPAD_SN, _KEYPAD_CHANNEL, {_BATTERY_PARAM: "63"})
+    _pair(fake_cloud, fake_station, _SIREN_SN, _SIREN_CHANNEL, {_BATTERY_PARAM: "63"})
+    fake_station.params[_CAMERA_CHANNEL][_BATTERY_PARAM] = "63"
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    # The siren paired beside them is the positive control.
+    assert _entity_id_or_none(hass, _SIREN_SN, BATTERY_VOLTAGE_KEY) is not None
+    for serial in (_KEYPAD_SN, SYNTHETIC.camera_sn, SYNTHETIC.station_sn):
+        assert _entity_id_or_none(hass, serial, BATTERY_VOLTAGE_KEY) is None, serial
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(("status", "shown"), [("0", STATE_UNAVAILABLE), ("1", "3.19")])
+async def test_an_offline_sirens_battery_voltage_is_unavailable(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    status: str,
+    shown: str,
+) -> None:
+    """The siren's online flag decides availability, as for every sub-device sensor."""
+    params = {_BATTERY_PARAM: "63", _DEV_STATUS_PARAM: status}
+    _pair(fake_cloud, fake_station, _SIREN_SN, _SIREN_CHANNEL, params)
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    entity_id = entity_id_for(hass, SENSOR_DOMAIN, _SIREN_SN, BATTERY_VOLTAGE_KEY)
+    assert state_of(hass, entity_id) == shown
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_siren_paired_after_setup_gets_its_battery_voltage_on_the_reload(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A T8970 the device list names after setup gets its Battery voltage sensor on the
+    reload the changed list starts."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    assert _entity_id_or_none(hass, _SIREN_SN, BATTERY_VOLTAGE_KEY) is None
+    before = len(built_clients)
+
+    _pair(fake_cloud, fake_station, _SIREN_SN, _SIREN_CHANNEL, {_BATTERY_PARAM: "63"})
+    button = entity_id_for(hass, "button", entry.entry_id, REFRESH_DEVICE_LIST_KEY)
+    await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: button}, blocking=True)
+    await wait_until(lambda: len(built_clients) == before + 1 and entry.state.value == "loaded")
+    await hass.async_block_till_done()
+
+    entity_id = entity_id_for(hass, SENSOR_DOMAIN, _SIREN_SN, BATTERY_VOLTAGE_KEY)
+    registered = er.async_get(hass).async_get(entity_id)
+    assert registered is not None
+    assert registered.unique_id == f"{_SIREN_SN}_battery_voltage"
+    assert state_of(hass, entity_id) == "3.19"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

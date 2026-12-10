@@ -22,7 +22,8 @@ garage door's (``GarageDoorChanged``) on :func:`garage_door_signal`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final
 
@@ -42,6 +43,7 @@ from eufy_home_security import (
     DeviceAlarmChanged,
     GarageDoorChanged,
     GuardMode,
+    ImageSource,
     LockStateChanged,
     ManagedAlarmChanged,
     MqttConnectionChanged,
@@ -51,6 +53,7 @@ from eufy_home_security import (
     SecurityEvent,
     Station,
     StationFeature,
+    UnsupportedError,
 )
 from eufy_home_security.devices import (
     Capability,
@@ -63,10 +66,12 @@ from eufy_home_security.devices import (
 from .const import (
     ATTR_PERSON_NAME,
     ATTR_TRIGGERED_AT,
+    CRYING_DETECTED_KEY,
     DOMAIN,
     MOTION_DETECTED_KEY,
     PERSON_DETECTED_KEY,
     PET_DETECTED_KEY,
+    SOUND_DETECTED_KEY,
     VEHICLE_DETECTED_KEY,
 )
 
@@ -83,8 +88,8 @@ MOTION_SENSOR_CATEGORY: Final = "MotionSensor"
 
 # Each detection the event entity fires, and the event type it fires. The dog
 # detections fire ``pet``, so no detection that lights the pet sensor falls to the
-# fallback. Anything missing here (a doorbell press, crying, a sound) is not a
-# detection event.
+# fallback. A doorbell press is not a detection event; a sound and crying are one only
+# on a camera with their sensor (:data:`SOUND_DETECTIONS`).
 DETECTION_EVENT_TYPES: Final[Mapping[DetectionType, str]] = MappingProxyType(
     {
         DetectionType.MOTION: "motion",
@@ -124,9 +129,36 @@ DETECTION_CLASSES: Final[Mapping[str, frozenset[DetectionType]]] = MappingProxyT
     }
 )
 
+
+@dataclass(frozen=True, slots=True)
+class SoundDetection:
+    """A sound sensor's detection, the model setting that declares it and its event type.
+
+    ``setting`` is the eufy app's notification switch for that detection: a model whose
+    data has it reports the detection (declared, eufy app).
+    """
+
+    detection: DetectionType
+    setting: str
+    event_type: str
+
+
+# The sound sensors, built only for a camera whose model has the setting; their event
+# types fire on that camera's detection event. In the order the sensors are added.
+SOUND_DETECTIONS: Final[Mapping[str, SoundDetection]] = MappingProxyType(
+    {
+        SOUND_DETECTED_KEY: SoundDetection(
+            DetectionType.SOUND, "notification_ai_sound_switch", "sound"
+        ),
+        CRYING_DETECTED_KEY: SoundDetection(
+            DetectionType.CRYING, "notification_ai_crying_switch", "crying"
+        ),
+    }
+)
+
 # How specific each detection is: a later push of one occurrence that names a higher
-# rank upgrades it (the library's order: motion < person, pet, vehicle < stranger <
-# identified person). A detection missing here is never an upgrade.
+# rank upgrades it (the library's order: motion < person, pet, vehicle, the dog kinds <
+# stranger < identified person). A detection missing here is never an upgrade.
 DETECTION_RANK: Final[Mapping[DetectionType, int]] = MappingProxyType(
     {
         DetectionType.MOTION: 0,
@@ -269,6 +301,30 @@ def has_motion_sensor_entities(serial: str) -> bool:
     )
 
 
+def sound_detection_keys(station: Station, serial: str, kind: DeviceKind | None) -> tuple[str, ...]:
+    """The sound sensor keys (:data:`SOUND_DETECTIONS`) of the device ``serial`` on
+    ``station``: for a device with detection entities, each whose setting its model has
+    (``Station.has_setting`` True). Its None (a model without settings data) builds none."""
+    if not has_detection_entities(kind):
+        return ()
+    return tuple(
+        key
+        for key, sound in SOUND_DETECTIONS.items()
+        if station.has_setting(sound.setting, serial) is True
+    )
+
+
+def sound_detections(keys: Iterable[str]) -> frozenset[DetectionType]:
+    """The detections of the sound sensor ``keys`` (:data:`SOUND_DETECTIONS` keys)."""
+    return frozenset(SOUND_DETECTIONS[key].detection for key in keys)
+
+
+def detection_classes(key: str) -> frozenset[DetectionType]:
+    """The detections that turn on the detection sensor ``key``."""
+    sound = SOUND_DETECTIONS.get(key)
+    return DETECTION_CLASSES[key] if sound is None else frozenset({sound.detection})
+
+
 def has_preset_entities(station: Station, serial: str) -> bool:
     """Whether the camera ``serial`` on ``station`` gets the pan/tilt preset entities.
 
@@ -318,7 +374,8 @@ def _ptz_supported(station: Station, serial: str, capability: Capability) -> boo
 
 
 def zoom_signal(entry_id: str, device_sn: str) -> SignalType[()]:
-    """The dispatcher signal telling a camera's zoom entity its live-view zoom changed.
+    """The dispatcher signal telling a camera's zoom entity its live-view zoom changed, or a
+    live view opened or closed (the library's zoom refusal may change).
 
     The name is never logged or stored.
     """
@@ -366,6 +423,22 @@ def has_live_stream(station: Station, serial: str) -> bool:
     station's kind). A pure lookup, safe on the event loop. Never a serial prefix.
     """
     return station.live_support(serial).support is not Support.UNKNOWN
+
+
+def has_live_image(station: Station, serial: str) -> bool:
+    """Whether the camera ``serial`` on ``station`` gets live keyframes (``Capture live
+    image``, the still of a camera without one).
+
+    It has a live stream (:func:`has_live_stream`) and ``Station.image_sources`` offers
+    ``ImageSource.LIVE`` (a camera streamed over a WebRTC live call too, from that call).
+    False for a device the station does not pair. A pure lookup, safe on the event loop.
+    """
+    if not has_live_stream(station, serial):
+        return False
+    try:
+        return ImageSource.LIVE in station.image_sources(serial)
+    except UnsupportedError:
+        return False
 
 
 def standalone_wake_allowed(station: Station, serial: str) -> bool:
@@ -416,6 +489,18 @@ def detection_event_type(event: SecurityEvent) -> str | None:
     return DETECTION_EVENT_TYPES.get(detection)
 
 
+def device_event_type(event: SecurityEvent, sounds: frozenset[DetectionType]) -> str | None:
+    """The event type a camera's detection event fires for ``event``: its detection event
+    type, or the sound event type of one of the camera's sound detections ``sounds``
+    (:func:`sound_detections`); None when it fires nothing."""
+    if (event_type := detection_event_type(event)) is not None:
+        return event_type
+    for sound in SOUND_DETECTIONS.values():
+        if event.detection is sound.detection and sound.detection in sounds:
+            return sound.event_type
+    return None
+
+
 def detection_rank(event: SecurityEvent) -> int | None:
     """How specific ``event``'s detection is (:data:`DETECTION_RANK`); None outside it."""
     detection = event.detection
@@ -432,20 +517,28 @@ def is_kind_upgrade(event: SecurityEvent, delivered_rank: int | None) -> bool:
 
 
 def device_event_consumed(
-    serial: str, product_code: str | None, kind: DeviceKind | None, event: SecurityEvent
+    serial: str,
+    product_code: str | None,
+    kind: DeviceKind | None,
+    event: SecurityEvent,
+    sounds: frozenset[DetectionType] = frozenset(),
 ) -> bool:
     """Whether an entity of the paired device ``serial`` (of product ``product_code`` and
     entity kind ``kind``) consumes the device event ``event``.
 
-    Consumed: a catalogued detection on a device with detection entities, a motion
-    detection on a motion sensor, and a doorbell press on a device with the ring event
-    (:func:`has_doorbell_entity`). A press from anything else goes to the fallback. The
-    caller has already checked that the device is paired to the station that delivered
-    the event.
+    Consumed: a catalogued detection on a device with detection entities, one of the
+    device's sound detections ``sounds`` (:func:`sound_detections`), a motion detection
+    on a motion sensor, and a doorbell press on a device with the ring event
+    (:func:`has_doorbell_entity`). A press from anything else goes to the fallback. An
+    event without a detection (a baby-care or pet code the library reads otherwise) is
+    never consumed. The caller has already checked that the device is paired to the
+    station that delivered the event.
     """
     if event.detection is DetectionType.DOORBELL_PRESS and has_doorbell_entity(
         serial, product_code
     ):
+        return True
+    if event.detection is not None and event.detection in sounds:
         return True
     if (
         event.device_sn is not None

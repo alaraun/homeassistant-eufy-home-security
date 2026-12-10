@@ -2,31 +2,33 @@
 
 Three websocket commands and one view, registered once per Home Assistant instance:
 
-- ``eufy_home_security/recordings`` ``{entity_id, days?, limit?, before?, day?}`` lists the
-  camera's recordings on the station's disk, newest first: start, end, length, size,
-  whether it has settled, the kind of its detection's still when known, the media id
-  of its MP4 once stored, and a signed URL of its thumbnail. ``days`` is the window
-  back from today (default the entry's history days, 1-30). Each row carries the
-  library's ``ref``, the key every later request names it by. With ``limit`` or
-  ``before`` the answer is one page of ``Station.async_list_recordings_page``: up to
-  ``limit`` rows (default 10) after the cursor ``before``, ``PAGE_DAYS`` days asked at
-  most. ``more`` and ``next`` (the library's opaque cursor) say whether and where the
-  next page starts (a full page says ``more``; the next one may be empty); a cursor the
-  library did not issue for this camera is ``invalid_format``. ``day`` (``YYYY-MM-DD``)
-  pages only that day's recordings: the window reaches back to it (up to
-  ``MAX_LIST_DAYS``; an older day lists nothing). Without ``limit``, ``before`` or
-  ``day``, the whole window in one answer (``more`` False). A listing or page is reused
-  for ``LIST_CACHE_SECONDS`` per camera and arguments, and identical queries in flight
-  share one. A standalone camera keeps no recordings on a station: ``supported`` False,
-  nothing is queried.
-- ``eufy_home_security/recordings/fetch`` ``{entity_id, ref}`` stores one
-  recording in the event history exactly as the event-videos sync does
-  (``recordings.StoredRecordings``: same name, same Store, so the sync never fetches
-  it again and the retention covers it) and returns its ``media_content_id`` and a
-  signed ``url`` from the media source, playable by a ``<video>``. A stored one whose
-  file still exists returns without a download. The station plays it off its disk: no
-  camera is woken. A ``ref`` no fresh listing holds is looked up on the station
-  (``Station.async_history_record_by_ref``).
+- ``eufy_home_security/recordings`` ``{entity_id, days?, limit?, before?, day?}`` lists
+  the camera's recordings on the station's disk, newest first: start, end, length, size,
+  whether it has settled, the kind of its detection's still when known, whether it is
+  stored (``saved``) and the media id of its MP4 once stored as one file (none for one
+  stored in sections: only the station plays it whole), and a signed URL of its
+  thumbnail. ``days`` is the window back from today (default the entry's history days,
+  1-30). Each row carries the library's ``ref``, the key every later request names it
+  by. With ``limit`` or ``before`` the answer is one page of
+  ``Station.async_list_recordings_page``: up to ``limit`` rows (default 10) after the
+  cursor ``before``, ``PAGE_DAYS`` days asked at most. ``more`` and ``next`` (the
+  library's opaque cursor) say whether and where the next page starts (a full page says
+  ``more``; the next one may be empty); a cursor the library did not issue for this
+  camera is ``invalid_format``. ``day`` (``YYYY-MM-DD``) pages only that day's
+  recordings: the window reaches back to it (up to ``MAX_LIST_DAYS``; an older day lists
+  nothing). Without ``limit``, ``before`` or ``day``, the whole window in one answer
+  (``more`` False). A listing or page is reused for ``LIST_CACHE_SECONDS`` per camera
+  and arguments, and identical queries in flight share one. A standalone camera keeps no
+  recordings on a station: ``supported`` False, nothing is queried.
+- ``eufy_home_security/recordings/fetch`` ``{entity_id, ref}`` stores one recording in
+  the event history exactly as the event-videos sync does
+  (``recordings.StoredRecordings``: same name, same Store, so the sync never fetches it
+  again and the retention covers it) and returns its ``media_content_id`` and a signed
+  ``url`` from the media source, playable by a ``<video>``, and ``parts``, the number of
+  MP4s it is stored as (more than one past a video-codec change; those are the first
+  one's). A stored one whose file still exists returns without a download. The station
+  plays it off its disk: no camera is woken. A ``ref`` no fresh listing holds is looked
+  up on the station (``Station.async_history_record_by_ref``).
 - ``eufy_home_security/recordings/play`` ``{entity_id, ref}`` (a subscription) plays one
   settled recording straight to a viewer as fMP4 HLS made in memory and saves nothing
   (``recording_plays.RecordingPlays``): an empty result, then the playlist URL as an
@@ -38,8 +40,9 @@ Three websocket commands and one view, registered once per Home Assistant instan
 
 Errors carry a code: ``not_found``, ``not_settled``, ``unavailable``, ``busy`` (the
 station's session budget is spent), ``account_rejected`` (the station refuses this eufy
-account, -104; the message is the sharing hint), ``codec_change`` (the download stops
-where the recording's video codec changes, on every try: not downloaded again),
+account, -104; the message is the sharing hint), ``codec_change`` (a download the
+library cut where the recording's video codec changes; with the sections asked for, it
+goes on there instead, one MP4 per section, ``history.py``),
 ``pin_protected`` (end-to-end encrypted with the eufy app's Local Advanced Encryption,
 which the library refuses before anything is sent; the message names the remedy) and
 ``failed``. A download and a play answer a library error alike (:func:`transfer_error`).
@@ -196,6 +199,8 @@ class RequestStats:
     fetch_calls: int = 0
     fetch_downloads: int = 0
     fetch_failed: int = 0
+    # Video-codec changes in the recordings a fetch stored: MP4s after a recording's first.
+    fetch_codec_changes: int = 0
     thumb_calls: int = 0
     thumb_fetches: int = 0
 
@@ -337,13 +342,16 @@ class StationRecordings:
     async def async_rows_json(
         self, camera: _Camera, rows: list[HistoryRecord]
     ) -> list[dict[str, Any]]:
-        """The listing's rows as the websocket result carries them."""
+        """The listing's rows as the websocket result carries them; ``saved`` reads a
+        recording's first MP4 only (with that file deleted, a Save downloads it all again)."""
         now = dt_util.utcnow()
         stored = {
             row.record_id: found
             for row in rows
             if (found := self._stored_file(camera, row.record_id, row.started_at)) is not None
         }
+        # A recording stored in sections plays whole from the station only.
+        whole = {record_id for record_id, found in stored.items() if not found.sections}
         paths = {
             record_id: path
             for record_id, found in stored.items()
@@ -356,6 +364,7 @@ class StationRecordings:
         for row in rows:
             named = self._stored.history.still_name(camera.device_sn, row.record_id)
             path = paths.get(row.record_id)
+            kept = path is not None and path in existing
             result.append(
                 {
                     "record_id": row.record_id,
@@ -366,9 +375,10 @@ class StationRecordings:
                     "size_bytes": row.size_bytes,
                     "settled": Station.recording_settled(row, now=now),
                     "kind": named[1] if named is not None else None,
+                    "saved": kept,
                     "media_content_id": (
                         history.media_content_id(self._hass, path)
-                        if path is not None and path in existing
+                        if path is not None and kept and row.record_id in whole
                         else None
                     ),
                     "thumb_url": (
@@ -417,23 +427,22 @@ class StationRecordings:
         self._remember(camera, found)
         return found
 
-    async def async_fetch(self, camera: _Camera, ref: str) -> dict[str, str]:
-        """Store the recording in the history unless it is; its media id and a play URL."""
+    async def async_fetch(self, camera: _Camera, ref: str) -> dict[str, Any]:
+        """Store the recording in the history unless it is; its media id, a play URL and
+        the number of MP4s it is stored as."""
         self.stats.fetch_calls += 1
         # A recording listed before and stored since plays without the station.
         if (noted := self._ref_ids.get((camera.device_sn, ref))) is not None and (
-            path := await self._kept_path(camera, *noted)
+            kept := await self._kept(camera, *noted)
         ) is not None:
-            return await self._async_playable(path)
+            return await self._async_playable(*kept)
         row = await self.async_row(camera, ref)
-        if (path := await self._kept_path(camera, row.record_id, row.started_at)) is not None:
-            return await self._async_playable(path)
+        if (kept := await self._kept(camera, row.record_id, row.started_at)) is not None:
+            return await self._async_playable(*kept)
         if not Station.recording_settled(row):
             raise RecordingError(ERR_NOT_SETTLED, "The recording is still running")
         if not self._stored.history.enabled:
             raise RecordingError(ERR_FAILED, "Event history is off, so nothing can be saved")
-        if self._stored.is_cut(camera.station.serial, row.record_id, row.started_at):
-            raise RecordingError(ERR_CODEC_CHANGE, _CODEC_CHANGE_MESSAGE)
         if not camera.station.connected:
             raise RecordingError(ERR_UNAVAILABLE, "The HomeBase is not connected")
         self.stats.fetch_downloads += 1
@@ -456,14 +465,15 @@ class StationRecordings:
                 type(err).__name__,
             )
             if isinstance(err, IncompleteClipError) and err.clip.ended_early:
-                # Cut at the same change on every try: noted so no request downloads it again.
+                # Cut at the same change on every try: noted so the sync does not try it again.
                 if row.started_at is not None:
                     self._stored.give_up(
                         row.record_id, camera.station.serial, row.started_at, cut=True
                     )
                 raise RecordingError(ERR_CODEC_CHANGE, _CODEC_CHANGE_MESSAGE) from err
             raise RecordingError(ERR_FAILED, "The recording could not be saved") from err
-        return await self._async_playable(saved.path)
+        self.stats.fetch_codec_changes += len(saved.sections)
+        return await self._async_playable(saved.path, 1 + len(saved.sections))
 
     async def async_playable_row(self, camera: _Camera, ref: str) -> HistoryRecord:
         """The recording ``ref`` when it can be played now: ``not_settled`` while it
@@ -480,17 +490,19 @@ class StationRecordings:
     ) -> StoredFile | None:
         return self._stored.stored_file(camera.station.serial, record_id, started, camera.device_sn)
 
-    async def _kept_path(
+    async def _kept(
         self, camera: _Camera, record_id: int, started: datetime | None
-    ) -> Path | None:
-        """The history file the camera's recording was stored to, if it still exists."""
-        stored = self._stored_file(camera, record_id, started)
-        path = self._stored.path_of(stored, camera.device_sn) if stored is not None else None
+    ) -> tuple[Path, int] | None:
+        """The history file the camera's recording was stored to, if it still exists,
+        and the number of MP4s it was stored as."""
+        if (stored := self._stored_file(camera, record_id, started)) is None:
+            return None
+        path = self._stored.path_of(stored, camera.device_sn)
         if path is None or not await self._hass.async_add_executor_job(self._stored.is_kept, path):
             return None
-        return path
+        return path, 1 + len(stored.sections)
 
-    async def _async_playable(self, path: Path) -> dict[str, str]:
+    async def _async_playable(self, path: Path, parts: int) -> dict[str, Any]:
         content_id = history.media_content_id(self._hass, path)
         try:
             media = await async_resolve_media(self._hass, content_id, None)
@@ -499,6 +511,7 @@ class StationRecordings:
         return {
             "media_content_id": content_id,
             "url": async_process_play_media_url(self._hass, media.url, allow_relative_url=True),
+            "parts": parts,
         }
 
     async def async_thumbnail(self, camera: _Camera, ref: str) -> bytes | None:

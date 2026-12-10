@@ -1,9 +1,11 @@
 """Tests for pan/tilt presets on a standalone T8170."""
 
+import asyncio
 import base64
 import json
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -25,32 +27,55 @@ from eufy_home_security import (
     CommandUnsupportedError,
     DeviceBusyError,
     DeviceTimeoutError,
+    FrameStream,
+    LiveStream,
     PresetSlotsFullError,
     PtzAction,
     PtzActionUnsupportedError,
     Station,
     UnsupportedError,
+    ZoomRefusal,
+    ZoomRefusedError,
     redact_serial,
 )
 from eufy_home_security.devices import Capability, Evidence, Support
+from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
+from eufy_home_security.station import (
+    LENS_READ_TIMEOUT,
+    PRESET_SETTLE_SECONDS,
+    PTZ_BUSY_ATTEMPTS,
+    PTZ_BUSY_DELAY,
+)
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from homeassistant.components.image import async_get_image
 from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from PIL import Image
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    mock_restore_cache,
+    mock_restore_cache_with_extra_data,
+)
 
 from custom_components.eufy_home_security import (
     detections,
     history,
     preset_upload,
     presets,
+    ptz,
+    runtime,
     snapshots,
     still_cache,
+    streaming,
 )
-from custom_components.eufy_home_security.const import DOMAIN
+from custom_components.eufy_home_security.const import (
+    DOMAIN,
+    PRESET_CAPTURE_TIMEOUT_SECONDS,
+    PRESET_REFRESH_TIMEOUT_SECONDS,
+)
 
 SN = "T8170P0000000001"
 # The debug line of a live view yielding the media slot, after the camera.
@@ -169,6 +194,47 @@ async def test_a_cold_cache_gives_a_ptz_camera_only_the_refresh_presets_button(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+# A media cap sits above the library's worst case by at most this much.
+CAP_MARGIN = 5.0
+
+
+def _slot_query() -> float:
+    """The library's worst case for one slot query: every attempt's busy answer at the
+    command bound, with the pauses between them."""
+    return (
+        PTZ_BUSY_ATTEMPTS * session_module.COMMAND_TIMEOUT
+        + (PTZ_BUSY_ATTEMPTS - 1) * PTZ_BUSY_DELAY
+    )
+
+
+def test_the_slot_read_cap_covers_the_librarys_stop_receipt_wait_and_query() -> None:
+    """At the real constants: the library's wait for a pending live stop's receipt and
+    one slot query, its busy retries included, fit under the cap, a few seconds below it."""
+    assert PRESET_REFRESH_TIMEOUT_SECONDS == 57
+    bound = session_module.MEDIA_STOP_RECEIPT_WAIT + _slot_query()
+    assert 0 < PRESET_REFRESH_TIMEOUT_SECONDS - bound <= CAP_MARGIN
+
+
+def test_the_preset_capture_cap_covers_the_stop_receipt_wait_and_the_reread() -> None:
+    """At the real constants: the go-to after a pending live stop, on a multi-camera open
+    behind a HomeBase 3 the lens read (its timeout and the parameter settle), the preset
+    stream's drain and first frame (the settle falls inside it), then the preset re-read
+    on that stream (no stop pending), its busy retries included, fit under the cap, a few
+    seconds below it."""
+    assert PRESET_CAPTURE_TIMEOUT_SECONDS == 97
+    assert PRESET_SETTLE_SECONDS <= session_module.MEDIA_LIVE_FIRST_FRAME_TIMEOUT
+    bound = (
+        session_module.MEDIA_STOP_RECEIPT_WAIT
+        + session_module.COMMAND_TIMEOUT
+        + LENS_READ_TIMEOUT
+        + session_module.PARAM_SETTLE
+        + session_module.MEDIA_DRAIN_MAX
+        + session_module.MEDIA_LIVE_FIRST_FRAME_TIMEOUT
+        + _slot_query()
+    )
+    assert 0 < PRESET_CAPTURE_TIMEOUT_SECONDS - bound <= CAP_MARGIN
 
 
 async def test_refresh_presets_reads_the_slots_once_and_adds_the_entities(
@@ -1473,6 +1539,13 @@ async def test_zooming_while_watching_zooms_the_running_view(
     [
         (DeviceBusyError("busy"), "capture_in_progress"),
         (UnsupportedError("dual view"), "zoom_needs_single_view"),
+        (ZoomRefusedError("x", reason=ZoomRefusal.NO_ZOOM), "zoom_unsupported"),
+        (ZoomRefusedError("x", reason=ZoomRefusal.DUAL_VIEW), "zoom_needs_single_view"),
+        (
+            ZoomRefusedError("x", reason=ZoomRefusal.UNREADABLE_VIEW_MODE),
+            "zoom_needs_single_view",
+        ),
+        (ZoomRefusedError("x", reason=ZoomRefusal.FIXED_LENS_VIEW), "zoom_fixed_lens_view"),
         (CommandUnsupportedError(1350, -108), "ptz_command_not_handled"),
         (CommandRejectedError(1350, 1), "setting_rejected"),
     ],
@@ -1488,6 +1561,9 @@ async def test_a_failed_zoom_while_watching_keeps_the_zoom_and_says_why(
     error,
     translation_key,
 ):
+    """A refusal or failure of the send itself keeps the zoom and is mapped; a
+    ``ZoomRefusedError`` (the camera's state changed after the up-front check) by its
+    ``reason``."""
     entry = await set_up_warm(hass, seed_warm_cache)
     zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
     response = await _watch(hass, await hass_client_no_auth(), fake_station)
@@ -1503,6 +1579,533 @@ async def test_a_failed_zoom_while_watching_keeps_the_zoom_and_says_why(
     assert exc.value.translation_key == translation_key
     assert float(state_of(hass, zoom_id)) == 1.0
     assert fake_station.streaming
+
+    response.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _as_product(fake_cloud: FakeCloud, product_code: str) -> None:
+    """List the camera under ``product_code`` (its cloud ``device_new_pn``)."""
+    fake_cloud.devices[0]["device_new_pn"] = product_code
+
+
+@pytest.mark.parametrize(("product_code", "largest"), [("T8170", 12.0), ("T8170E", 3.0)])
+async def test_the_live_view_zoom_slider_ends_at_the_models_largest_zoom(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    product_code,
+    largest,
+):
+    """The slider's top is ``Station.max_zoom``: the app's largest zoom for a T8170E,
+    the hardware-verified range for the T8170 itself."""
+    _as_product(fake_cloud, product_code)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[SN].station
+    state = _state(hass, entity_id_for(hass, "number", SN, "live_zoom"))
+
+    assert station.max_zoom(SN) == largest
+    assert (state.attributes["min"], state.attributes["max"]) == (1.0, largest)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_the_zoom_action_stops_at_the_models_largest_zoom(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
+):
+    _as_product(fake_cloud, "T8170E")
+    entry = await set_up_warm(hass, seed_warm_cache)
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+
+    for _ in range(3):
+        await _camera_action(hass, "zoom", direction="in")
+    assert float(state_of(hass, zoom_id)) == 3.0
+    assert fake_station.zoom_writes == []
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(("restored", "shown"), [("2.5", 2.5), ("3", 3.0), ("5", 1.0)])
+async def test_a_restored_zoom_above_the_models_largest_is_dropped(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    restored,
+    shown,
+):
+    """A zoom kept from a wider range (another model's) is not restored; one within the
+    model's range is."""
+    _as_product(fake_cloud, "T8170E")
+    entry = await set_up_warm(hass, seed_warm_cache)
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_restore_cache(hass, [State(zoom_id, restored)])
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert float(state_of(hass, zoom_id)) == shown
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("zoom", [0.5, 3.5])
+async def test_a_zoom_outside_the_models_range_names_the_range(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station, zoom
+):
+    """A zoom outside 1x to ``Station.max_zoom`` is a validation error naming that range,
+    raised before the library is asked, with or without a view; the zoom stays."""
+    _as_product(fake_cloud, "T8170E")
+    entry = await set_up_warm(hass, seed_warm_cache)
+    coordinator = entry.runtime_data.coordinators[SN]
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+
+    with pytest.raises(ServiceValidationError) as exc:
+        await ptz.async_set_live_zoom(coordinator, SN, zoom, "zoom")
+    assert exc.value.translation_key == "zoom_out_of_range"
+    assert exc.value.translation_placeholders == {"min": "1", "max": "3"}
+    assert float(state_of(hass, zoom_id)) == 1.0
+
+    await ptz.async_set_live_zoom(coordinator, SN, 3.0, "zoom")
+    await hass.async_block_till_done()
+    assert float(state_of(hass, zoom_id)) == 3.0
+    assert fake_station.zoom_writes == []
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_library_value_error_in_range_is_not_reported_as_out_of_range(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    hass_client_no_auth,
+    monkeypatch,
+):
+    """A ``ValueError`` from the library for a zoom within the range surfaces as is."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    response = await _watch(hass, await hass_client_no_auth(), fake_station)
+    assert await _read_some(response)
+
+    async def _fails(self, sn, zoom):
+        raise ValueError("unrelated")
+
+    monkeypatch.setattr(Station, "async_set_zoom", _fails)
+
+    with pytest.raises(ValueError, match="unrelated"):
+        await _set_zoom(hass, 2)
+    assert float(state_of(hass, zoom_id)) == 1.0
+
+    response.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+_ZOOM_REFUSAL_KEYS = [
+    (ZoomRefusal.NO_ZOOM, "zoom_unsupported"),
+    (ZoomRefusal.DUAL_VIEW, "zoom_needs_single_view"),
+    (ZoomRefusal.UNREADABLE_VIEW_MODE, "zoom_needs_single_view"),
+    (ZoomRefusal.FIXED_LENS_VIEW, "zoom_fixed_lens_view"),
+]
+
+
+@pytest.mark.parametrize(
+    ("reason", "translation_key"),
+    [
+        (ZoomRefusal.FIXED_LENS_VIEW, "zoom_fixed_lens_view"),
+        (ZoomRefusal.DUAL_VIEW, "zoom_needs_single_view"),
+    ],
+)
+async def test_a_refusal_of_a_camera_listing_lenses_is_named_by_its_reason(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    hass_client_no_auth,
+    monkeypatch,
+    reason,
+    translation_key,
+):
+    """The error follows ``ZoomRefusedError.reason``, not the camera's lens list: a dual-view
+    refusal of a camera that lists lenses says single view."""
+    _as_product(fake_cloud, "T8E00")
+    entry = await set_up_warm(hass, seed_warm_cache)
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    response = await _watch(hass, await hass_client_no_auth(), fake_station)
+    assert await _read_some(response)
+
+    async def _fails(self, sn, zoom):
+        raise ZoomRefusedError("refused", reason=reason)
+
+    monkeypatch.setattr(Station, "async_set_zoom", _fails)
+    monkeypatch.setattr(Station, "lenses", lambda self, sn: ("fixed", "moving"))
+
+    with pytest.raises(HomeAssistantError) as exc:
+        await _set_zoom(hass, 2)
+    assert exc.value.translation_key == translation_key
+    assert float(state_of(hass, zoom_id)) == 1.0
+
+    response.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(("reason", "translation_key"), _ZOOM_REFUSAL_KEYS)
+@pytest.mark.parametrize("zoom", [2.0, 5.0])
+async def test_a_refused_zoom_says_why_before_the_range_and_stores_nothing(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    monkeypatch,
+    zoom,
+    reason,
+    translation_key,
+):
+    """``Station.zoom_refusal`` is asked before the range, in ``Station.async_set_zoom``'s
+    order: a refused camera gets the refusal's error for a zoom in range or not, with no
+    view running too, and nothing is stored or sent."""
+    _as_product(fake_cloud, "T8170E")
+    entry = await set_up_warm(hass, seed_warm_cache)
+    coordinator = entry.runtime_data.coordinators[SN]
+    sent: list[float] = []
+
+    async def _sends(self, sn, value):
+        sent.append(value)
+
+    monkeypatch.setattr(Station, "async_set_zoom", _sends)
+    monkeypatch.setattr(Station, "zoom_refusal", lambda self, sn: reason)
+
+    with pytest.raises(HomeAssistantError) as exc:
+        await ptz.async_set_live_zoom(coordinator, SN, zoom, "zoom")
+    assert exc.value.translation_key == translation_key
+    streams = runtime.streaming(entry)
+    assert streams is not None
+    assert streams.live_zoom(SN) == 1.0
+    assert sent == []
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("reason", list(ZoomRefusal))
+async def test_the_zoom_number_is_unavailable_while_the_library_refuses_zoom(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    monkeypatch,
+    reason,
+):
+    """Unavailable while ``Station.zoom_refusal`` gives a reason, asked again at each
+    coordinator update; back with its zoom once it gives None."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    coordinator = entry.runtime_data.coordinators[SN]
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    assert float(state_of(hass, zoom_id)) == 1.0
+    refusal: list[ZoomRefusal | None] = [reason]
+    monkeypatch.setattr(Station, "zoom_refusal", lambda self, sn: refusal[0])
+
+    coordinator.async_update_listeners()
+    assert state_of(hass, zoom_id) == "unavailable"
+
+    refusal[0] = None
+    coordinator.async_update_listeners()
+    assert float(state_of(hass, zoom_id)) == 1.0
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_camera_the_library_cannot_address_has_no_zoom_number_or_zoom_action(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station, monkeypatch
+):
+    """``Station.zoom_refusal`` raising (no channel for the camera) reads as refused: the
+    number is unavailable and the zoom action says ``zoom_unsupported``; nothing is stored
+    or sent."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    coordinator = entry.runtime_data.coordinators[SN]
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+
+    def _raises(self, sn):
+        raise UnsupportedError("the cloud reports no channel")
+
+    monkeypatch.setattr(Station, "zoom_refusal", _raises)
+    coordinator.async_update_listeners()
+    assert state_of(hass, zoom_id) == "unavailable"
+
+    with pytest.raises(ServiceValidationError) as exc:
+        await _camera_action(hass, "zoom", direction="in")
+    assert exc.value.translation_key == "zoom_unsupported"
+    streams = runtime.streaming(entry)
+    assert streams is not None
+    assert streams.live_zoom(SN) == 1.0
+    assert fake_station.zoom_writes == []
+    assert state_of(hass, zoom_id) == "unavailable"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_the_zoom_number_follows_the_camera_when_the_library_takes_zoom(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
+):
+    """The zoom gate adds to the camera's own availability: a failed poll of a station
+    reached on demand takes the number away while ``Station.zoom_refusal`` is None."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    coordinator = entry.runtime_data.coordinators[SN]
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    assert coordinator.station.connects_on_demand
+    assert coordinator.station.zoom_refusal(SN) is None
+    assert float(state_of(hass, zoom_id)) == 1.0
+
+    coordinator.async_set_update_error(UpdateFailed("a poll timed out"))
+    await hass.async_block_till_done()
+    assert state_of(hass, zoom_id) == "unavailable"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_the_zoom_number_follows_the_zoom_gate_as_a_live_view_opens_and_closes(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    hass_client_no_auth,
+    monkeypatch,
+):
+    """The library's answer changes with the live views open (the fixed-lens rule), so the
+    number is written again after each live open and close this integration makes, with
+    no coordinator update between."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    opened = []
+    open_live = Station.async_open_live
+
+    async def _open_live(self, *args, **kwargs):
+        stream = await open_live(self, *args, **kwargs)
+        opened.append(stream)
+        return stream
+
+    # The fixed-lens rule's shape: refused while a live view the library opened is open.
+    monkeypatch.setattr(Station, "async_open_live", _open_live)
+    monkeypatch.setattr(
+        Station,
+        "zoom_refusal",
+        lambda self, sn: ZoomRefusal.FIXED_LENS_VIEW if any(not s.closed for s in opened) else None,
+    )
+    assert float(state_of(hass, zoom_id)) == 1.0
+
+    response = await _watch(hass, await hass_client_no_auth(), fake_station)
+    assert await _read_some(response)
+    await wait_until(lambda: state_of(hass, zoom_id) == "unavailable", timeout=5)
+
+    response.close()
+    await wait_until(lambda: state_of(hass, zoom_id) != "unavailable", timeout=10)
+    assert len(opened) == 1
+    assert float(state_of(hass, zoom_id)) == 1.0
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _gate_on_open_views(monkeypatch: pytest.MonkeyPatch) -> list[LiveStream]:
+    """Give ``Station.zoom_refusal`` the fixed-lens rule's shape (refused while a live view
+    the library opened is open); returns the streams opened."""
+    opened: list[LiveStream] = []
+    open_live = Station.async_open_live
+
+    async def _open_live(self, *args, **kwargs):
+        stream = await open_live(self, *args, **kwargs)
+        opened.append(stream)
+        return stream
+
+    monkeypatch.setattr(Station, "async_open_live", _open_live)
+    monkeypatch.setattr(
+        Station,
+        "zoom_refusal",
+        lambda self, sn: ZoomRefusal.FIXED_LENS_VIEW if any(not s.closed for s in opened) else None,
+    )
+    return opened
+
+
+def _live_openers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, Callable[[], Awaitable[FrameStream]]]:
+    """Record each camera's live open (``make_broadcast``'s ``open_stream``) at setup."""
+    openers: dict[str, Callable[[], Awaitable[FrameStream]]] = {}
+    make = streaming.make_broadcast
+
+    def _make(station, device_sn, open_stream):
+        openers[device_sn] = open_stream
+        return make(station, device_sn, open_stream)
+
+    monkeypatch.setattr(streaming, "make_broadcast", _make)
+    return openers
+
+
+async def test_a_live_open_cancelled_while_zooming_writes_the_zoom_number_again(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station, monkeypatch
+):
+    """An open cancelled while it sends the chosen zoom closes the stream and writes the
+    number again, as a stream's normal close does."""
+    openers = _live_openers(monkeypatch)
+    opened = _gate_on_open_views(monkeypatch)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    coordinator = entry.runtime_data.coordinators[SN]
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    await _set_zoom(hass, 3)
+    sending = asyncio.Event()
+
+    async def _held(self, sn, zoom):
+        sending.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(Station, "async_set_zoom", _held)
+    opening = asyncio.ensure_future(openers[SN]())
+    async with asyncio.timeout(10):
+        await sending.wait()
+    coordinator.async_update_listeners()
+    assert state_of(hass, zoom_id) == "unavailable"
+
+    opening.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await opening
+    assert len(opened) == 1
+    assert opened[0].closed
+    await wait_until(lambda: state_of(hass, zoom_id) != "unavailable", timeout=5)
+    assert float(state_of(hass, zoom_id)) == 3.0
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_live_close_that_raises_still_writes_the_zoom_number_again(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station, monkeypatch
+):
+    """The number is written again after the stream's close even when the close raises."""
+    openers = _live_openers(monkeypatch)
+    opened = _gate_on_open_views(monkeypatch)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    stream = await openers[SN]()
+    await wait_until(lambda: state_of(hass, zoom_id) == "unavailable", timeout=5)
+    close = type(opened[0]).aclose
+
+    async def _close_fails(self):
+        await close(self)
+        raise ConnectionResetError("close failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(opened[0]), "aclose", _close_fails)
+        with pytest.raises(ConnectionResetError):
+            await stream.aclose()
+    await wait_until(lambda: state_of(hass, zoom_id) != "unavailable", timeout=5)
+    assert float(state_of(hass, zoom_id)) == 1.0
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _zoom_data(value: float | None) -> dict[str, object]:
+    """The live zoom number's stored data with ``value`` as its zoom."""
+    return {
+        "native_max_value": 12.0,
+        "native_min_value": 1.0,
+        "native_step": 0.5,
+        "native_unit_of_measurement": "×",
+        "native_value": value,
+    }
+
+
+@pytest.mark.parametrize(
+    ("state", "stored", "shown"),
+    [
+        ("unavailable", 2.5, 2.5),
+        ("2", 2.5, 2.5),
+        ("unavailable", 13.0, 1.0),
+        ("unavailable", 0.5, 1.0),
+        ("2", None, 2.0),
+    ],
+)
+async def test_the_zoom_is_restored_from_the_numbers_stored_data(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    state,
+    stored,
+    shown,
+):
+    """The zoom comes back from the number's stored data, which a restart while the number
+    is unavailable (dual view) keeps; the state is read only without a stored zoom, and a
+    zoom outside 1x to the model's largest is dropped."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_restore_cache_with_extra_data(hass, [(State(zoom_id, state), _zoom_data(stored))])
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert float(state_of(hass, zoom_id)) == shown
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_t8170_in_dual_view_has_no_zoom_until_single_view(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    hass_client_no_auth,
+):
+    """The library's own dual-view refusal (param 6243 = 12) takes the zoom number away at
+    the dump that reports it; the zoom action says ``zoom_needs_single_view`` and sends
+    nothing. The dump that reports single view brings the number back with its zoom."""
+    fake_station.params[48][6243] = "12"
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[SN].station
+    zoom_id = entity_id_for(hass, "number", SN, "live_zoom")
+    response = await _watch(hass, await hass_client_no_auth(), fake_station)
+    assert await _read_some(response)
+    assert float(state_of(hass, zoom_id)) == 1.0
+
+    fake_station.send_param_dump()
+    await wait_until(lambda: state_of(hass, zoom_id) == "unavailable", timeout=5)
+    assert station.zoom_refusal(SN) is ZoomRefusal.DUAL_VIEW
+    writes = list(fake_station.zoom_writes)
+
+    with pytest.raises(HomeAssistantError) as exc:
+        await _camera_action(hass, "zoom", direction="in")
+    assert exc.value.translation_key == "zoom_needs_single_view"
+    assert fake_station.zoom_writes == writes
+
+    fake_station.params[48][6243] = "0"
+    fake_station.send_param_dump()
+    await wait_until(lambda: state_of(hass, zoom_id) != "unavailable", timeout=5)
+    assert float(state_of(hass, zoom_id)) == 1.0
 
     response.close()
     assert await hass.config_entries.async_unload(entry.entry_id)

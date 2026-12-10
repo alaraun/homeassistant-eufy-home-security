@@ -43,6 +43,8 @@ from eufy_home_security import (
     Station,
     VideoCodec,
 )
+from eufy_home_security.p2p import session as session_module
+from eufy_home_security.station import CAMERA_IMAGE_DAYS
 from eufy_home_security.testing import FakeCloud, FakeStation, camera_device
 from fake_ffmpeg import FAKE_FFMPEG_PREFIX
 from homeassistant.components.alarm_control_panel import DOMAIN as ALARM_DOMAIN
@@ -68,7 +70,11 @@ from custom_components.eufy_home_security.const import (
     DOMAIN,
     LAST_EVENT_IMAGE_KEY,
     LIVE_SNAPSHOT_COOLDOWN_SECONDS,
+    REFRESH_THUMBNAIL_TIMEOUT_SECONDS,
+    REFRESH_TRIGGER_FRAME_TIMEOUT_SECONDS,
     THUMBNAIL_RETRY_DELAY_SECONDS,
+    THUMBNAIL_TIMEOUT_SECONDS,
+    TRIGGER_FRAME_TIMEOUT_SECONDS,
 )
 from custom_components.eufy_home_security.snapshots import SnapshotManager
 
@@ -581,6 +587,38 @@ async def test_a_thumbnail_past_its_safety_bound_still_reaches_the_trigger_frame
     await wait_until(lambda: not manager.busy)
     assert manager.source_for(SYNTHETIC.camera_sn) == "trigger_frame"
     await _unload(hass, entry)
+
+
+def test_the_thumbnail_cap_covers_the_librarys_stop_receipt_query_and_fetch() -> None:
+    """At the real constants: the library's wait for a pending live stop's receipt, its
+    history query and its still fetch fit under the cap, so its own failures come first."""
+    assert THUMBNAIL_TIMEOUT_SECONDS == 50
+    assert THUMBNAIL_TIMEOUT_SECONDS >= (
+        session_module.MEDIA_STOP_RECEIPT_WAIT
+        + session_module.HISTORY_QUERY_TIMEOUT
+        + session_module.STILL_FETCH_TIMEOUT
+    )
+
+
+@pytest.mark.parametrize(
+    ("cap", "fetch"),
+    [
+        (REFRESH_THUMBNAIL_TIMEOUT_SECONDS, session_module.STILL_FETCH_TIMEOUT),
+        (REFRESH_TRIGGER_FRAME_TIMEOUT_SECONDS, TRIGGER_FRAME_TIMEOUT_SECONDS),
+    ],
+    ids=["thumbnail", "trigger_frame"],
+)
+def test_the_refresh_caps_cover_the_stop_receipt_the_history_walk_and_the_fetch(
+    cap: float, fetch: float
+) -> None:
+    """At the real constants: the library's wait for a pending live stop's receipt, one
+    history page per day of its walk and the image's fetch fit under the Refresh cap."""
+    assert (REFRESH_THUMBNAIL_TIMEOUT_SECONDS, REFRESH_TRIGGER_FRAME_TIMEOUT_SECONDS) == (140, 170)
+    assert cap >= (
+        session_module.MEDIA_STOP_RECEIPT_WAIT
+        + CAMERA_IMAGE_DAYS * session_module.HISTORY_QUERY_TIMEOUT
+        + fetch
+    )
 
 
 async def test_an_invalid_record_id_logs_no_error_and_still_reaches_the_trigger_frame(
