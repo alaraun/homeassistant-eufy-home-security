@@ -183,7 +183,7 @@
               "webrtc_stations": "Stations and live view over WebRTC"
             },
             "data_description": {
-              "webrtc_stations": "Off by default. Two things the eufy app does over WebRTC. Stations: adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices; you get guard mode, settings, storage and events, but no video from them (no live view, recordings or HD event images). Live view: opens the live view of most cameras the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini (such as some Video Doorbell S4, T8223 or T8224; not the T8217), with Capture live image from a live call, as the live view. Not tested on hardware, so turn it off if the station or the live view misbehaves."
+              "webrtc_stations": "Off by default. Two things the eufy app does over WebRTC. Stations: adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices; you get guard mode, settings, storage and events, but no video from them (no live view, recordings or HD event images). Live view: opens the live view of most cameras the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini (such as some Video Doorbell S4, T8217, T8223 or T8224), with Capture live image from a live call, as the live view. Not tested on hardware, so turn it off if the station or the live view misbehaves."
             }
           }
         }

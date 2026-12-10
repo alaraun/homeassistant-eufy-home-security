@@ -955,13 +955,16 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
             "no video",
             "not tested",
             "live view of most cameras",
-            "T8223 or T8224; not the T8217",
+            "T8217, T8223 or T8224",
             "behind a HomeBase 3 or HomeBase Mini",
             "with Capture live image from a live call, as the live view",
         ):
             assert fact.lower() in webrtc_text.lower(), (
                 f"{path.name}: the WebRTC stations description does not say {fact!r}"
             )
+        assert "not the t8217" not in webrtc_text.lower(), (
+            f"{path.name}: the WebRTC stations description still leaves out the T8217"
+        )
         live_text = next(
             texts["data_description"][CONF_LIVE_SNAPSHOT]
             for texts in step["sections"].values()

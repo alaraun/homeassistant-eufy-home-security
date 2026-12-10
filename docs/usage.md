@@ -760,11 +760,10 @@ Experimental: declared from the eufy app, not tested on hardware.
   decided per model, station and firmware (for example a Video Doorbell S4, T8215).
   With the option off they offer no stream, and the card shows `No live view for this
   model`.
-- With it on, such a camera gets live view where the library opens it on the WebRTC
-  live call: through the station's eufy signaling server, as the eufy app does. A T8223
-  or T8224 also gets the station's data call, which carries some of its live commands,
-  as in the eufy app. Not the T8217 (an open the library does not build). The HomeBase
-  itself stays on its local connection.
+- With it on, such a camera gets live view where the library opens it on the WebRTC live
+  call: through the station's eufy signaling server, as the eufy app does. A T8223 or
+  T8224 also gets the station's data call, which carries some of its live commands, as
+  in the eufy app. The HomeBase itself stays on its local connection.
 - Such a view fails after 20 s without a first picture and ends after 10 s without one.
 - **Capture live image** and the live still (the live snapshot option) take the picture
   from the live call: the next keyframe of a live view open on that camera, else a call

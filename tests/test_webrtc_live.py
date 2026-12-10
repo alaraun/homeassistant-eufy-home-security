@@ -64,6 +64,8 @@ from custom_components.eufy_home_security.snapshots import SnapshotManager
 DOORBELL_SN: Final = "T8215P1000000003"
 # A doorbell whose live commands ride the station's data call as well: synthetic serial.
 DATA_CALL_DOORBELL_SN: Final = "T8223P1000000004"
+# A Video Doorbell C45, whose live open names the player's view mode: synthetic serial.
+VIEW_MODE_DOORBELL_SN: Final = "T8217P1000000005"
 # A media cap sits above the library's worst case by at most this much.
 CAP_MARGIN: Final = 5.0
 # The doorbell's detection thumbnail.
@@ -81,6 +83,7 @@ def fake_cloud(fake_station: FakeStation) -> FakeCloud:
     }
     cloud.devices.append(camera_device(DOORBELL_SN, name="Door"))
     cloud.devices.append(camera_device(DATA_CALL_DOORBELL_SN, name="Gate"))
+    cloud.devices.append(camera_device(VIEW_MODE_DOORBELL_SN, name="Porch"))
     return cloud
 
 
@@ -117,7 +120,7 @@ async def _ask_still(hass: HomeAssistant, serial: str) -> None:
     assert await entity.async_camera_image() is None
 
 
-@pytest.mark.parametrize("serial", [DOORBELL_SN, DATA_CALL_DOORBELL_SN])
+@pytest.mark.parametrize("serial", [DOORBELL_SN, DATA_CALL_DOORBELL_SN, VIEW_MODE_DOORBELL_SN])
 async def test_with_the_option_on_the_doorbell_streams_and_takes_live_images(
     hass: HomeAssistant,
     built_clients: list[EufySecurity],
@@ -150,17 +153,19 @@ async def test_with_the_option_on_the_doorbell_streams_and_takes_live_images(
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize("serial", [DOORBELL_SN, DATA_CALL_DOORBELL_SN, VIEW_MODE_DOORBELL_SN])
 async def test_with_the_option_off_the_doorbell_offers_no_stream(
     hass: HomeAssistant,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     live_requests: list[str],
+    serial: str,
 ) -> None:
     """Without the WebRTC opt-in the library refuses the open: no stream, no button."""
     entry = await set_up_warm(hass, seed_warm_cache)
-    assert not _streams(hass, DOORBELL_SN)
-    assert _entity_id(hass, BUTTON_DOMAIN, DOORBELL_SN, CAPTURE_LIVE_IMAGE_KEY) is None
-    await _ask_still(hass, DOORBELL_SN)
+    assert not _streams(hass, serial)
+    assert _entity_id(hass, BUTTON_DOMAIN, serial, CAPTURE_LIVE_IMAGE_KEY) is None
+    await _ask_still(hass, serial)
     assert live_requests == []
 
     assert await hass.config_entries.async_unload(entry.entry_id)
