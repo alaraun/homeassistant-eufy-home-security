@@ -220,6 +220,9 @@ async def async_get_config_entry_diagnostics(
             # Ids of the station settings read from the cloud's copy; values can be private.
             "cloud_param_ids": list(state.cloud_param_ids) if state is not None else None,
             "events_received_by_cipher": data.router.events_received_by_cipher(station.serial),
+            "events_received_by_product_line": data.router.events_received_by_product_line(
+                station.serial
+            ),
             "storage": _storage_figures(station.storage),
             "presets": _preset_figures(station),
             # Whether each camera gets a live stream, and why.

@@ -2,8 +2,9 @@
 
 One detection event per camera (and per doorbell, which is also a camera that
 detects). It fires when the library delivers a motion, person, identified person,
-stranger, pet or vehicle detection for that device, carrying the detection's own
-time rather than the moment Home Assistant heard about it.
+stranger, pet or vehicle detection for that device, and a sound or crying on a camera
+whose model declares them (``EventRouter.sound_detection_keys``, decided at setup),
+carrying the detection's own time rather than the moment Home Assistant heard about it.
 
 The router dispatches to the entity only what ``detections.device_event_consumed``
 says it consumes, and the library has already de-duplicated every event across
@@ -102,7 +103,17 @@ async def async_setup_entry(
         for device_sn, device in detections.paired_devices(coordinator.station).items():
             kind = detections.entity_kind(device_sn)
             if detections.has_detection_entities(kind):
-                entities.append(EufyDetectionEvent(coordinator, device_sn))
+                entities.append(
+                    EufyDetectionEvent(
+                        coordinator,
+                        device_sn,
+                        detections.sound_detections(
+                            entry.runtime_data.router.sound_detection_keys(
+                                coordinator.station, device_sn, kind
+                            )
+                        ),
+                    )
+                )
             elif detections.has_motion_sensor_entities(device_sn):
                 entities.append(EufyMotionSensorEvent(coordinator, device_sn))
             if detections.has_doorbell_entity(device_sn, device.product_code):
@@ -133,7 +144,8 @@ async def async_setup_entry(
 
 class EufyDetectionEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity):
     """What one camera detected, fired once per occurrence and again when a later push
-    names a more specific kind of it."""
+    names a more specific kind of it. A camera with sound detections
+    (:func:`detections.sound_detections`) also declares and fires their event types."""
 
     entity_description = EventEntityDescription(
         key=DETECTION_EVENT_KEY,
@@ -141,9 +153,23 @@ class EufyDetectionEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity):
         event_types=list(detections.DETECTION_EVENT_TYPE_NAMES),
     )
 
-    def __init__(self, coordinator: StationCoordinator, device_sn: str) -> None:
+    def __init__(
+        self,
+        coordinator: StationCoordinator,
+        device_sn: str,
+        sounds: frozenset[DetectionType] = frozenset(),
+    ) -> None:
         super().__init__(coordinator, device_sn, DETECTION_EVENT_KEY)
         self._serial = device_sn
+        self._sounds = sounds
+        self._attr_event_types = [
+            *(self.entity_description.event_types or ()),
+            *(
+                sound.event_type
+                for sound in detections.SOUND_DETECTIONS.values()
+                if sound.detection in sounds
+            ),
+        ]
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -160,7 +186,7 @@ class EufyDetectionEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity):
     @callback
     def _async_on_security_event(self, event: SecurityEvent) -> None:
         """Fire the detection ``event`` names, with its allow-listed attributes."""
-        event_type = detections.detection_event_type(event)
+        event_type = detections.device_event_type(event, self._sounds)
         if event_type is None:
             # Entities sharing a device signal ignore what they do not declare:
             # ``_trigger_event`` raises on an undeclared type.

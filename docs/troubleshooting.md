@@ -40,10 +40,12 @@ candidate types, no addresses), LAN warnings, storage figures, event-video copy 
 recording's first because its video codec changed,
 `station_recordings.fetch_codec_changes` those a Save stored, and
 `station_recordings.plays.codec_changes` the changes plays went on past), cloud push state
-(`push`), whether the security mode in force sends each device's detections
-(`detection_delivery`), whether each camera gets a live stream and why (`live_support`:
-its grade, `verified`, `declared` or `unknown`, and the library's reason), options,
-`models` (how the library knows each product code; see
+(`push`; each station's cloud pushes counted by product line in
+`events_received_by_product_line`: `eufy_security`, `eufy_care` for a baby camera,
+`eufy_pet` for a pet camera), whether the security mode in force sends each device's
+detections (`detection_delivery`), whether each camera gets a live stream and why
+(`live_support`: its grade, `verified`, `declared` or `unknown`, and the library's
+reason), options, `models` (how the library knows each product code; see
 [devices.md](devices.md#other-models)), `skipped_devices` (each device the integration
 builds nothing for, by shortened serial, and the library's reason: `webrtc_only` and
 `rtc_unavailable` are the stations of the three WebRTC repairs below and their devices)
