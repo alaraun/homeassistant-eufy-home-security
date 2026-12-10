@@ -156,11 +156,12 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     (unless the card sets `capture_entity`).
   - Live: a bar with Stop, ∞, Record, sound (starts muted) and presets.
   - **Talk** appears in the live bar for cameras the library supports for full-duplex P2P talkback
-    with AAC-LC live audio. The prototype was tested on a T8210 paired with a T8030 HomeBase 3. Open
-    the dashboard over HTTPS, press the microphone button and allow microphone access. The Home
-    Assistant Companion app also needs microphone permission in the device's system settings.
+    with AAC-LC live audio. The prototype was reported working on a T8210 behind a HomeBase 3 (T8030).
+    Support for other models is declared from the eufy app's data. Open the dashboard over HTTPS,
+    press the microphone button and allow microphone access. The Home Assistant Companion app also
+    needs microphone permission in the device's system settings.
     Microphone audio goes over the browser's authenticated connection to Home Assistant, which forwards
-    it to the camera’s station on your network without saving it. The camera audio unmutes when Talk starts.
+    it to the camera's station on your network without saving it. The camera audio unmutes when Talk starts.
     Press **Stop talking** to end the session. Talk also ends when the live view closes or reaches its
     time limit, when you switch cameras, or when you hide the dashboard. Talk requires control
     permission for the camera.
