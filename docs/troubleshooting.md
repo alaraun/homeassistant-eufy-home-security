@@ -28,28 +28,31 @@ in `configuration.yaml` (above) for the full request trail.
 ## Diagnostics
 
 **⋮ → Download diagnostics** on the integration entry: session health (in each station's
-`session`, `connect_path` and `connects_by_path` say whether its links come up on the
-LAN, `lan`, or through eufy's servers, `rendezvous`, and `lan_reply_blocked` whether a
-station on Home Assistant's network needed eufy's servers because its LAN reply did not
-arrive), LAN warnings,
-storage figures, event-video copy counters (`recording_sync`; each camera's recordings
-given up for Local Advanced Encryption in `pin_protected_by_camera`), cloud push state
-(`push`), whether the security mode in force sends each device's detections
-(`detection_delivery`), whether each camera gets a live stream and why (`live_support`:
-its grade, `verified`, `declared` or `unknown`, and the library's reason), options,
-`models` (how the library knows each product code; see
+`session`, `connect_path` and `connects_by_path` say whether its links come up on the LAN,
+`lan`, or through eufy's servers, `rendezvous`, and `lan_reply_blocked` whether a station
+on Home Assistant's network needed eufy's servers because its LAN reply did not arrive;
+`conn_init_reply` the shape of the station's last handshake reply; after a rejected key,
+`key_probe` which other key Home Assistant holds opens the station's reply, by key number;
+for a station reached over WebRTC, `rtc` how far its connects got: steps, answer codes and
+candidate types, no addresses), LAN warnings, storage figures, event-video copy counters
+(`recording_sync`; each camera's recordings given up for Local Advanced Encryption in
+`pin_protected_by_camera`), cloud push state (`push`), whether the security mode in force
+sends each device's detections (`detection_delivery`), whether each camera gets a live
+stream and why (`live_support`: its grade, `verified`, `declared` or `unknown`, and the
+library's reason), options, `models` (how the library knows each product code; see
 [devices.md](devices.md#other-models)), `skipped_devices` (each device the integration
 builds nothing for, by shortened serial, and the library's reason: `webrtc_only` and
 `rtc_unavailable` are the stations of the three WebRTC repairs below and their devices)
-and `account_report`: every device eufy's lists
-name for the account, whether the integration serves it, its firmware, and whether
-eufy's keys for it are usable; `unserved_devices` lists each device no station of the
-entry serves and what serves it (`mqtt`: a Wi-Fi lock served over eufy's MQTT broker;
-`other_account`: another account entry's; `none`: nothing serves it, such as another eufy
-product). Serials are shortened and device names removed; no key
-leaves Home Assistant. The account report asks the eufy cloud a few questions on the
-existing session (never a sign-in), so the download takes a few seconds. It works for
-an account where no device was found too.
+and `account_report`: every device eufy's lists name for the account, whether the
+integration serves it, its firmware, and whether eufy's keys for it are usable (after a
+rejected key, `opens_rejected_reply_of` names the eufy key number whose key opens that
+station's reply; a restart or reload clears the reply until the station rejects its key
+again); `unserved_devices` lists each device no station of the entry serves and what
+serves it (`mqtt`: a Wi-Fi lock served over eufy's MQTT broker; `other_account`: another
+account entry's; `none`: nothing serves it, such as another eufy product). Serials are
+shortened and device names removed; no key leaves Home Assistant. The account report asks
+the eufy cloud a few questions on the existing session (never a sign-in), so the download
+takes a few seconds. It works for an account where no device was found too.
 
 ## Repair issues
 
@@ -62,18 +65,19 @@ explains their fix.
 | <a id="repair-session-replaced"></a>eufy ended Home Assistant's session | another client signed in with the same account | **Fix**, which signs the other client out; see [network.md](network.md#eufy-account) |
 | <a id="repair-login-limited"></a>eufy is refusing sign-ins | a sign-in was needed and eufy refused it | wait until the time it names (when it names none, wait a while before any sign-in); each early attempt can restart the wait. It clears at that time, or at the next start of the integration that needs no sign-in |
 | <a id="repair-login-budget"></a>Home Assistant is holding back eufy sign-ins | the integration's own limit of 3 sign-ins per 6 hours on one eufy cluster is used up; every sign-in country on that cluster, extra countries included, counts against it | wait until the time it names; it clears then, or at the next start that needs no sign-in |
-| <a id="repair-key-rejected"></a>A station or camera rejects its key | the device refused its key after one refetch, so Home Assistant cannot connect to it | **Fix** allows one more key fetch |
+| <a id="repair-key-rejected"></a>A station or camera rejects its key | the device refused its key after one refetch, so Home Assistant cannot connect to it. The fix's text says what Home Assistant found: no other key it tried opens the device's answer (the text gives how many it tried), one held under another key number does (eufy files the device's key under another number), or an earlier copy of the same key number does (the device still uses an earlier key); in those cases another fetch likely brings the same key | **Fix** allows one more key fetch; before it, download the diagnostics and open an issue with them |
 | <a id="repair-credentials-refreshed"></a>Fetched the key again | the key was refreshed; information only (the variant "with a sign-in" used one eufy sign-in) | dismiss |
 | <a id="repair-account-id-mismatch"></a>HomeBase stamps its events with another eufy account | commands may be ignored | check that the account is the owner or the owner shared the HomeBase with it |
 | <a id="repair-cipher-unavailable"></a>eufy has no key for a station or camera | eufy holds no key for the key number the device uses, so Home Assistant cannot connect to it | in the eufy app, on the owner's account, check the device is there and shared with this account, then reload; asked again at most once an hour otherwise |
 | <a id="repair-cipher-key-missing"></a>eufy sends no key for a station or camera | eufy answers for the key number the device uses but without the key, so Home Assistant cannot connect to it; signing in does not help | reload; asked again at most once an hour otherwise. If it stays, open an issue with the diagnostics download |
 | <a id="repair-key-unusable"></a>eufy serves no usable key for a station or camera | eufy serves no key for the device's connection method, so Home Assistant cannot connect to it; fetching again or signing in does not help | open an issue with the diagnostics download |
+| <a id="repair-connection-unsupported"></a>A station or camera answers in a connection form not supported yet | the device answers Home Assistant's connection request in a form the integration does not read yet (the repair names the reply's length and version), so Home Assistant cannot connect to it and its commands fail at once (a lock, the alarm panel, a siren, a setting, pan/tilt, presets, zoom, a quick response or a HomeBase card write with a message naming it; a garage door in the log); fetching the key again, signing in, a reset or a retry does not help. It clears when the device connects, for example after a firmware update | open an issue with the diagnostics download |
 | <a id="repair-no-devices"></a>No eufy devices found | no eufy region lists a device for the account | check the account sees the devices in the eufy app and the **eufy sign-in country** option matches the country the app signs in with, add the country of anyone who shared a home with it as an extra country (experimental; [network.md](network.md#eufy-sign-in-country)), or turn on **Look for devices under every sign-in country on each refresh**, press **Refresh device list**; see [network.md](network.md#eufy-regions). Still none: open an issue with the diagnostics download |
 | <a id="repair-pending-invites"></a>eufy invitation not accepted | the account has an invitation it has not accepted (a home or device shared with it; with devices listed, read on **Refresh device list**); the repair names the home or device and who sent it | **Fix** shows each open invitation in turn, with a code field when the sender protected it; after the last one Home Assistant reloads and asks eufy once more for the devices. Or accept it in the eufy app, signed in with this account, then **Fix** loads the devices. See [network.md](network.md#eufy-account) |
 | <a id="repair-station-p2p-id-unsupported"></a>eufy station not supported | eufy lists a station whose P2P id local connections do not accept; the eufy app does not connect to it locally either. The repair names it by its model and last four serial characters. It and its paired devices are left out; the account's other stations work | none in Home Assistant; it is checked again on every reload and **Refresh device list** |
 | <a id="repair-station-webrtc-only"></a>eufy station needs WebRTC | eufy lists a station the eufy app reaches only over its WebRTC connection (decided per station as the eufy app does, e.g. the HomeBase Professional S1 T9000 or the NVR T8N00), but its entry in eufy's device list lacks what Home Assistant needs to connect that way (`webrtc_only` in the diagnostics). It and its paired devices are left out, named by model and last four serial characters, except a Wi-Fi lock paired to it, which is served over eufy's MQTT broker ([usage.md](usage.md#locks)); the account's other stations work | none in Home Assistant, the WebRTC stations option included; it is checked again on every reload and **Refresh device list**. If it stays, open an issue with the diagnostics download |
-| <a id="repair-station-webrtc-option"></a>eufy station needs an experimental option | eufy lists such a station whose entry has what the connection needs, while the option **Stations reached only over WebRTC** is off (`rtc_unavailable` in the diagnostics). It and its paired devices are left out, named as above | turn the option on: experimental, no video, not tested on hardware; see [usage.md](usage.md#webrtc-stations) |
-| <a id="repair-station-webrtc-unavailable"></a>eufy WebRTC station still missing | the option **Stations reached only over WebRTC** is on, but Home Assistant could not load the WebRTC part of the eufy library (the `aioice` package), so such a station is still left out (`rtc_unavailable` in the diagnostics) | restart Home Assistant, which installs a missing `aioice`. If the repair stays, look in the log for `aioice` or `Requirements for eufy_home_security` errors, and open an issue with the diagnostics download (`skipped_devices` shows `rtc_unavailable`) |
+| <a id="repair-station-webrtc-option"></a>eufy station needs an experimental option | eufy lists such a station whose entry has what the connection needs, while the option **Stations and live view over WebRTC** is off (`rtc_unavailable` in the diagnostics). It and its paired devices are left out, named as above | turn the option on: experimental, no video, not tested on hardware; see [usage.md](usage.md#webrtc-stations) |
+| <a id="repair-station-webrtc-unavailable"></a>eufy WebRTC station still missing | the option **Stations and live view over WebRTC** is on, but Home Assistant could not load the WebRTC part of the eufy library (the `aioice` package), so such a station is still left out (`rtc_unavailable` in the diagnostics) | restart Home Assistant, which installs a missing `aioice`. If the repair stays, look in the log for `aioice` or `Requirements for eufy_home_security` errors, and open an issue with the diagnostics download (`skipped_devices` shows `rtc_unavailable`) |
 | <a id="repair-device-serial-unsupported"></a>eufy device not supported | eufy lists a device whose serial number is not only letters and digits; it is left out (a station with its paired devices) | none in Home Assistant; if the device shows in the eufy app, open an issue with the diagnostics download |
 | <a id="repair-variant-reset"></a>Some eufy settings show extra copies | a setting with several versions on a device has versions the eufy app does not use enabled (from an older release, or before the integration recorded who set them); the repair lists the devices | **Fix** disables the versions the eufy app does not use and enables the one it uses where it is disabled, then reloads if it enabled one; nothing is deleted, and controls you enabled or disabled yourself stay as they are. Ignore it to keep them; see [devices.md](devices.md#settings) |
 | <a id="repair-media-not-persistent"></a>Camera event history is not kept | no host directory mounted at `/media` (Container) | see [usage.md](usage.md#event-history) |
@@ -167,6 +171,7 @@ link took.
   [usage.md](usage.md#event-videos). Their event pictures are not shown either (a
   second repair); see [usage.md](usage.md#camera-images).
 - **Stations the eufy app reaches only over WebRTC** (HomeBase Professional S1, NVR):
-  only with an experimental option, without video, not tested on hardware; see
-  [usage.md](usage.md#webrtc-stations).
+  only with an experimental option, without video, not verified on hardware; see
+  [usage.md](usage.md#webrtc-stations). For one that stays unavailable, attach the
+  diagnostics download: its station's `session.rtc` shows how far each connect got.
 - Not supported: firmware installation.

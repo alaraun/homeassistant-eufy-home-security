@@ -63,7 +63,7 @@ _REQUIRED_MANIFEST_KEYS = (
 # The `mqtt` extra brings the MQTT client the locks served over eufy's broker need, the
 # `rtc` extra the WebRTC link of the experimental WebRTC stations option (aioice).
 # Extras sorted, as `packaging` writes them.
-_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt,rtc]==0.4.24"
+_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt,rtc]==0.4.25"
 # aioice again, on its own: Home Assistant's is_installed ignores extras, so an install
 # that already has the pinned library never gets the `rtc` extra's packages. Its own entry
 # is checked by name and installed at the next start where it is missing. The library's
@@ -948,11 +948,37 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
             f"{path.name}: the experimental section's title does not say (experimental)"
         )
         webrtc_text = experimental["data_description"][CONF_WEBRTC_STATIONS]
-        for fact in ("HomeBase Professional S1", "NVR", "WebRTC", "no video", "not tested"):
+        for fact in (
+            "HomeBase Professional S1",
+            "NVR",
+            "WebRTC",
+            "no video",
+            "not tested",
+            "live view of most cameras",
+            "T8217, T8223 or T8224",
+            "behind a HomeBase 3 or HomeBase Mini",
+            "with Capture live image from a live call, as the live view",
+        ):
             assert fact.lower() in webrtc_text.lower(), (
                 f"{path.name}: the WebRTC stations description does not say {fact!r}"
             )
+        assert "not the t8217" not in webrtc_text.lower(), (
+            f"{path.name}: the WebRTC stations description still leaves out the T8217"
+        )
+        live_text = next(
+            texts["data_description"][CONF_LIVE_SNAPSHOT]
+            for texts in step["sections"].values()
+            if CONF_LIVE_SNAPSHOT in texts["data_description"]
+        )
+        assert "webrtc" not in live_text.lower(), (
+            f"{path.name}: the live snapshot description leaves out the cameras on a WebRTC "
+            f"live call, whose live still comes from that call"
+        )
         webrtc_label = experimental["data"][CONF_WEBRTC_STATIONS]
+        for part in ("stations", "live view", "webrtc"):
+            assert part in webrtc_label.lower(), (
+                f"{path.name}: the WebRTC option's label {webrtc_label!r} does not name {part!r}"
+            )
         option_repair = document["issues"]["station_webrtc_option"]["description"]
         for needed in (webrtc_label, "Configure", "no video", "not tested"):
             assert needed.lower() in option_repair.lower(), (

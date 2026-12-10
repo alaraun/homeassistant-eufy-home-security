@@ -423,8 +423,11 @@ def short_handshake(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def short_media_idle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A stream with no frame for half a second ends; the library waits 3 s."""
+    """A stream with no frame for half a second ends; the library waits 3 s for a
+    playback and 28 s for a live stream (its quiet-gap wait plus 25 s)."""
     monkeypatch.setattr(session_module, "MEDIA_IDLE_TIMEOUT", 0.5)
+    monkeypatch.setattr(session_module, "MEDIA_LIVE_WAIT", 0.25)
+    monkeypatch.setattr(session_module, "MEDIA_LIVE_IDLE_TIMEOUT", 0.5)
 
 
 @pytest.fixture

@@ -240,6 +240,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         # view the library would refuse to open.
         if detections.has_live_stream(coordinator.station, device_sn):
             self._attr_supported_features = CameraEntityFeature.STREAM
+        # Only where the library takes a live image of the camera (has_live_image).
+        self._live_image = detections.has_live_image(coordinator.station, device_sn)
 
     @override
     async def stream_source(self) -> str | None:
@@ -463,17 +465,13 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """The cached image; with none, maybe a live keyframe in the background, only
-        where the camera has a live stream (the library refuses a live open otherwise).
+        where the library takes a live image of the camera (it refuses one otherwise).
 
         A ``width``/``height`` request the small copy fits is answered with it, else
         the full image, which Home Assistant scales.
         """
         image = self._manager.image_for(self._serial)
-        if (
-            image is None
-            and self.available
-            and self.supported_features & CameraEntityFeature.STREAM
-        ):
+        if image is None and self.available and self._live_image:
             self._manager.async_request_live(self.coordinator.station, self._serial)
         if image is not None and small_images.fits_small(width, height):
             return await self._manager.small_image_for(self._serial) or image

@@ -64,6 +64,7 @@ from eufy_home_security import (
     PtzActionUnsupportedError,
     StationConfig,
     StationState,
+    UnsupportedConnInitError,
     UnsupportedError,
     guard_mode_label,
     redact_serial,
@@ -224,6 +225,12 @@ class EufyDefaultPresetSelect(EufyPushAvailability, EufyDeviceEntity, SelectEnti
             # Before UnsupportedError: a -108 receipt is both, and was sent.
             _LOGGER.debug("Default preset %d of %s not handled by the station", index, serial)
             raise errors.ptz_command_not_handled() from err
+        except UnsupportedConnInitError as err:
+            # Before UnsupportedError: the station's handshake reply, not the slot.
+            _LOGGER.debug(
+                "Default preset %d of %s not sent: handshake reply not supported", index, serial
+            )
+            raise errors.station_connection_unsupported(self.coordinator) from err
         except PtzActionUnsupportedError as err:
             _LOGGER.debug(
                 "Default preset %d of %s refused: the model has no default", index, serial
@@ -333,6 +340,10 @@ class EufyLivePresetSelect(EufyPushAvailability, EufyDeviceEntity, SelectEntity,
             # Before UnsupportedError: a -108 receipt is both, and was sent.
             _LOGGER.debug("Live view of %s not turned: not handled by the station", serial)
             raise errors.ptz_command_not_handled() from err
+        except UnsupportedConnInitError as err:
+            # Before UnsupportedError: the station's handshake reply, not the slot.
+            _LOGGER.debug("Live view of %s not turned: handshake reply not supported", serial)
+            raise errors.station_connection_unsupported(self.coordinator) from err
         except UnsupportedError as err:
             _LOGGER.debug("Live view of %s not turned: slot %s not set", serial, option)
             raise errors.preset_not_set(

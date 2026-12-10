@@ -17,6 +17,7 @@ from eufy_home_security import (
     EufySecurityError,
     GarageDoorState,
     Station,
+    UnsupportedConnInitError,
     entity_unique_id,
 )
 from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
@@ -495,6 +496,15 @@ _FAILURES: Final = (
     ),
     (CommandRejectedError(1700, 1, "refused"), "the camera refused the open command"),
     (EufySecurityError("other"), "the open command failed (EufySecurityError)"),
+    # The translated message, as Home Assistant renders it: without its final full stop.
+    (
+        UnsupportedConnInitError("3 bytes", length=3, version=1, encryption=0),
+        (
+            f"the open command was not sent: {GARAGE_NAME} answers Home Assistant's connection"
+            " request in a form this integration does not read yet, so nothing was sent; trying"
+            " again does not help. See its repair under Settings > System > Repairs"
+        ),
+    ),
 )
 
 

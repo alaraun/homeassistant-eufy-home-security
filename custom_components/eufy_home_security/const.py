@@ -313,6 +313,9 @@ EXC_SESSION_REPLACED_SEE_REPAIRS: Final = "session_replaced_see_repairs"
 EXC_STATION_KEY_REJECTED: Final = "station_key_rejected"
 # An arm or disarm refused because eufy serves no key the station can use.
 EXC_STATION_KEY_UNUSABLE: Final = "station_key_unusable"
+# A command refused because the station's handshake reply has a form the library does not
+# read (UnsupportedConnInitError); no retry or key fetch changes it.
+EXC_CONNECTION_UNSUPPORTED: Final = "connection_unsupported"
 # An arm or disarm that needed eufy's cloud, which refused or was down.
 EXC_CLOUD_UNAVAILABLE: Final = "cloud_unavailable"
 # No cached device list and no cloud to fetch one from: setup retries.
@@ -466,6 +469,8 @@ ISSUE_CIPHER_KEY_MISSING: Final = "cipher_key_missing"
 # eufy serves a station a key that does not parse (the legacy RSA handshake); no
 # re-fetch helps, so the issue is not fixable.
 ISSUE_KEY_UNUSABLE: Final = "key_unusable"
+# A station whose handshake reply has a form the library does not read yet; not fixable.
+ISSUE_CONNECTION_UNSUPPORTED: Final = "connection_unsupported"
 # The account lists no devices in any eufy cloud region, and none is asked again.
 ISSUE_NO_DEVICES: Final = "no_devices"
 # Invitations sent to the account that it has not accepted in the eufy app.
@@ -592,13 +597,21 @@ ZOOM_OUT: Final = "out"
 ATTR_PRESET: Final = "preset"
 # The preset image entity's one attribute: its slot index, never a path.
 ATTR_PRESET_INDEX: Final = "preset_index"
-# A HA-side cap on one whole preset job (Station.async_preset_image): a cold wake of
-# up to ~10 s, the go-to, the library's own stream idle bound and its settle, with
-# margin. The library bounds each step itself; this only caps the whole.
-PRESET_CAPTURE_TIMEOUT_SECONDS: Final = 45
-# A HA-side cap on one slot read (Station.async_refresh_presets), at the live
-# keyframe's value: a wake plus one bounded query.
-PRESET_REFRESH_TIMEOUT_SECONDS: Final = 30
+# A HA-side cap on one whole preset job (Station.async_preset_image), above the library's
+# worst case, term by term: the go-to's wait for a pending live stop's receipt (20 s,
+# MEDIA_STOP_RECEIPT_WAIT) and its answer (6 s, COMMAND_TIMEOUT); on a multi-camera open
+# behind a HomeBase 3 (T8172, T8172E, T8174) the lens read (3 s, LENS_READ_TIMEOUT, plus
+# 1 s PARAM_SETTLE); the drain (5 s, MEDIA_DRAIN_MAX) and the first frame (25 s,
+# MEDIA_LIVE_FIRST_FRAME_TIMEOUT; the 7 s settle falls inside it); the preset re-read on
+# that stream before its stop, four attempts of 6 s each when every busy answer comes at
+# the command bound, 3 s apart (24 + 9 s): 93 s in all. The library bounds each step
+# itself; this only caps the whole.
+PRESET_CAPTURE_TIMEOUT_SECONDS: Final = 97
+# A HA-side cap on one slot read (Station.async_refresh_presets), above the library's
+# worst case: its wait for a pending live stop's receipt (20 s, before any command on the
+# connection), then the query, four attempts of 6 s each when every busy answer comes at
+# the command bound, 3 s apart (24 + 9 s): 53 s in all.
+PRESET_REFRESH_TIMEOUT_SECONDS: Final = 57
 # The account service device's name. A plain name, not a translation key: device-name
 # translations resolve from a cache that may be cold at setup (device_registry.py).
 ACCOUNT_DEVICE_NAME: Final = "eufy account"
@@ -613,23 +626,51 @@ ATTR_IMAGE_UPDATED: Final = "image_updated"
 # Safety bounds on one media operation, so a station worker never hangs. The
 # library bounds each step itself; these only cap the whole.
 TRIGGER_FRAME_TIMEOUT_SECONDS: Final = 45
-LIVE_SNAPSHOT_TIMEOUT_SECONDS: Final = 30
-# The thumbnail tier (Station.async_event_thumbnail): the library's own bounds are a
-# 15 s history query (StationSession.async_history_record) then a 12 s still fetch
-# (the method's timeout default), 27 s in all. The cap sits just above that, at the
-# live keyframe's value, so it never cuts a library-bounded step short and only
-# catches a path the library leaves unbounded (e.g. a wait for the op lock).
-THUMBNAIL_TIMEOUT_SECONDS: Final = 30
+# A live keyframe (Station.async_snapshot), above the library's worst case, term by term:
+# the wait for a pending live stop's receipt (20 s, when a view just ended on the
+# connection); on a multi-camera open behind a HomeBase 3 the lens read that waits it
+# out first (3 s, LENS_READ_TIMEOUT, plus 1 s PARAM_SETTLE) and then the drain (5 s; it
+# overlaps the stop wait otherwise); the first frame (25 s) and the keyframe window
+# (0.5 s): 54.5 s in all.
+LIVE_SNAPSHOT_TIMEOUT_SECONDS: Final = 59
+# A live image (Station.async_camera_image and async_event_image, LIVE): the live
+# keyframe's 54.5 s, then on a pan/tilt camera the library's preset re-read on that
+# stream before its stop, four attempts of 6 s each when every busy answer comes at the
+# command bound, 3 s apart (24 + 9 s): 87.5 s in all. A full-resolution image adds the
+# library's hold (snapshots.capture_timeout).
+LIVE_IMAGE_TIMEOUT_SECONDS: Final = 92
+# A live image of a camera the library streams on a WebRTC live call (Station.async_camera_image,
+# LIVE; no full resolution there), above the sum of the steps the library bounds. One call: the
+# answer (60 s, ANSWER_TIMEOUT), ICE (20 s, ICE_TIMEOUT), the open (15 s, LIVE_OPEN_TIMEOUT)
+# and one re-login after a 480 (two attempts of 9 s, 2 x RELOGIN_WAIT): 113 s; a T8223 or
+# T8224 places the station's data call first (answer and ICE, 80 s): 193 s. With a live view
+# opening, the image waits for that open (193 s) and its keyframe (20 s, FIRST_FRAME_TIMEOUT);
+# a view that ends first leaves the image to its own call: 193 s, the first frame (20 s), the
+# keyframe window (0.5 s) and the stop (5 s, STOP_TIMEOUT). 431.5 s in all. Not bounded by the
+# library, so cut by this cap only: candidate gathering, the account and signaling logins, the
+# wait behind another camera's open on the station, a data call placed again, and views that
+# keep ending before their keyframe.
+RTC_LIVE_IMAGE_TIMEOUT_SECONDS: Final = 435
+# The thumbnail tier (Station.async_event_thumbnail): the library's own bounds are the
+# wait for a pending live stop's receipt (20 s), a 15 s history query
+# (StationSession.async_history_record) and a 12 s still fetch (the method's timeout
+# default), 47 s in all. The cap sits above that, so it never cuts a library-bounded step
+# short and only catches a path the library leaves unbounded (e.g. a wait for the
+# command lock).
+THUMBNAIL_TIMEOUT_SECONDS: Final = 50
 FFMPEG_DECODE_TIMEOUT_SECONDS: Final = 20
-# The Refresh image job (Station.async_camera_image): the library walks the history back
-# one page per day over CAMERA_IMAGE_DAYS = 7 days, each page bounded at 15 s
-# (StationSession.async_list_history), 105 s in all, then fetches the still in at most
-# 12 s: 117 s. The thumbnail cap sits just above that. The trigger-frame cap is the same
-# 105 s walk plus TRIGGER_FRAME_TIMEOUT_SECONDS instead of the still fetch. Like the
-# caps above, these only bound the worker: a page at its own bound raises inside the
-# library first.
-REFRESH_THUMBNAIL_TIMEOUT_SECONDS: Final = 120
-REFRESH_TRIGGER_FRAME_TIMEOUT_SECONDS: Final = 150
+# The Refresh image job (Station.async_camera_image): the library waits for a pending
+# live stop's receipt (20 s), walks the history back at least one page per day over
+# CAMERA_IMAGE_DAYS = 7 days, each page bounded at 15 s
+# (StationSession.async_list_history), then fetches the still in at most 12 s: 137 s
+# with one page a day. The trigger-frame cap is the same 125 s plus
+# TRIGGER_FRAME_TIMEOUT_SECONDS instead of the still fetch. The pages hold every
+# device's rows of the day (the library picks the camera's), so a day whose other
+# devices' rows come before the camera's newest one takes more pages, and a page left
+# unanswered is asked once more; the library bounds no walk, so a slow station can still
+# reach a cap; the job then fails like a library failure and the image is kept.
+REFRESH_THUMBNAIL_TIMEOUT_SECONDS: Final = 140
+REFRESH_TRIGGER_FRAME_TIMEOUT_SECONDS: Final = 170
 # How long the copy of a matched recording (recording_match.py) waits for its trigger
 # frame job: the fetch's cap plus the decode's. A longer stills queue only delays the
 # frame; the copy goes on without the still's name.

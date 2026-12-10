@@ -7,6 +7,7 @@ such a station for commands, settings, guard mode and events, and refuses its me
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Final
 
@@ -19,6 +20,7 @@ from eufy_home_security import (
     Station,
     UnsupportedError,
     entity_unique_id,
+    redact_serial,
 )
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from eufy_home_security.testing.cloud import camera_device, station_device
@@ -234,6 +236,44 @@ async def test_with_the_option_off_the_station_is_left_out_with_its_repair(
     assert set(entry.runtime_data.coordinators) == {SYNTHETIC.station_sn}
     assert _skip_issue(hass, entry.entry_id, ISSUE_STATION_WEBRTC_OPTION) is not None
     assert _skip_issue(hass, entry.entry_id, ISSUE_STATION_WEBRTC_ONLY) is None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_the_diagnostics_carry_the_webrtc_connect_record_without_an_address(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    fake_rtc: FakeRtcStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The WebRTC station's session figures hold the library's connect record (steps, answer codes,
+    candidate types, the selected pair), dumped as it is; the P2P station's record is None and its
+    figures carry its handshake reply's shape. Nothing in the download names an address, the
+    station's serial or its license."""
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True})
+    station = entry.runtime_data.coordinators[RTC_STATION_SN].station
+    await wait_until(lambda: station.connected)
+
+    data = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+    assert isinstance(data, dict)
+    stations = data["stations"]
+    rtc = stations[redact_serial(RTC_STATION_SN)]["session"]["rtc"]
+    assert rtc["connects"] >= 1
+    assert rtc["last_steps"][-1] == "data_channel"
+    assert rtc["answer_codes"].get("200", 0) >= 1
+    assert rtc["local_candidates"]
+    assert rtc["selected_pair"] is not None
+    assert set(rtc["selected_pair"]) <= {"host", "srflx", "prflx", "relay", "other"}
+    p2p_session = stations[redact_serial(SYNTHETIC.station_sn)]["session"]
+    assert p2p_session["rtc"] is None
+    # The P2P station's handshake reply shape, for a station whose reply is not read.
+    assert p2p_session["conn_init_reply"]["length"] > 0
+
+    text = json.dumps(data)
+    for private in ("127.0.0.1", RTC_STATION_SN, RTC_CAMERA_SN, LICENSE, SYNTHETIC.station_ip):
+        assert private not in text, private
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

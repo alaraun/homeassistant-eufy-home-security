@@ -42,6 +42,7 @@ from eufy_home_security import (
     DeviceAlarmChanged,
     GarageDoorChanged,
     GuardMode,
+    ImageSource,
     LockStateChanged,
     ManagedAlarmChanged,
     MqttConnectionChanged,
@@ -51,6 +52,7 @@ from eufy_home_security import (
     SecurityEvent,
     Station,
     StationFeature,
+    UnsupportedError,
 )
 from eufy_home_security.devices import (
     Capability,
@@ -366,6 +368,22 @@ def has_live_stream(station: Station, serial: str) -> bool:
     station's kind). A pure lookup, safe on the event loop. Never a serial prefix.
     """
     return station.live_support(serial).support is not Support.UNKNOWN
+
+
+def has_live_image(station: Station, serial: str) -> bool:
+    """Whether the camera ``serial`` on ``station`` gets live keyframes (``Capture live
+    image``, the still of a camera without one).
+
+    It has a live stream (:func:`has_live_stream`) and ``Station.image_sources`` offers
+    ``ImageSource.LIVE`` (a camera streamed over a WebRTC live call too, from that call).
+    False for a device the station does not pair. A pure lookup, safe on the event loop.
+    """
+    if not has_live_stream(station, serial):
+        return False
+    try:
+        return ImageSource.LIVE in station.image_sources(serial)
+    except UnsupportedError:
+        return False
 
 
 def standalone_wake_allowed(station: Station, serial: str) -> bool:

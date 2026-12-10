@@ -117,7 +117,10 @@ _MIN_FOLLOW_UP_SECONDS: Final = 5.0
 # The camera setting that holds its recording length in seconds.
 _CLIP_LENGTH_SETTING: Final = "video_clip_length"
 # A HA-side cap on one listing or page, and on one day of the sync (the library asks one
-# history query per day and page).
+# history query per day and page, 15 s each, an unanswered one once more). The library's
+# wait for a pending live stop's receipt (20 s) and one page asked twice fit; a longer
+# listing is cut: a sync pass ends and the next one starts at that day again, and a
+# listing request fails with "The HomeBase did not answer".
 LIST_TIMEOUT_SECONDS: Final = 60.0
 
 

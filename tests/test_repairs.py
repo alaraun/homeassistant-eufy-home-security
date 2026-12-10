@@ -16,7 +16,8 @@ import re
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Final
+from types import SimpleNamespace
+from typing import Any, Final, cast
 
 import pytest
 from conftest import (
@@ -40,11 +41,13 @@ from eufy_home_security import (
     CredentialsRefreshed,
     DisconnectCause,
     EufySecurity,
+    KeyRejectedCause,
     KeyRejectedError,
     LoginLimitedError,
     SessionCache,
     SessionReplacedError,
     SkippedDevice,
+    Station,
     redact_serial,
 )
 from eufy_home_security import client as client_module
@@ -70,6 +73,8 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
+from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.eufy_home_security import detections, errors, runtime
 from custom_components.eufy_home_security.const import (
@@ -77,6 +82,7 @@ from custom_components.eufy_home_security.const import (
     CONF_WEBRTC_STATIONS,
     DETECTION_EVENT_KEY,
     DOMAIN,
+    ISSUE_KEY_REJECTED,
     POLL_INTERVAL_SECONDS,
     REFRESH_DEVICE_LIST_KEY,
     STORAGE_POLL_INTERVAL_SECONDS,
@@ -90,6 +96,8 @@ _NOTICE_KEYS = ("credentials_refreshed", "credentials_refreshed_login")
 # characters, and never the account id the library sends.
 _OTHER_ACCOUNT_ID: Final = "f" * 40
 _MISMATCH_KEY: Final = "account_id_mismatch"
+# A cipher id of the account other than the one the fake station names (synthetic).
+_OTHER_CIPHER_ID: Final = 77
 # The integration's and the library's own loggers.
 _OUR_LOGGERS: Final = ("custom_components.eufy_home_security", "eufy_home_security")
 # The library's one WARNING per connection when a station stamps another account.
@@ -372,6 +380,7 @@ async def test_a_key_rejection_seen_only_in_last_error_raises_the_issue(
 
 async def test_the_key_rejected_fix_releases_the_latch_and_reloads(
     hass: HomeAssistant,
+    fake_station: FakeStation,
     fake_cloud: FakeCloud,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
@@ -390,7 +399,12 @@ async def test_the_key_rejected_fix_releases_the_latch_and_reloads(
 
     result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "confirm"
+    # No held key opens the station's reply: the library's finding picks the text.
+    assert result["step_id"] == "confirm_no_key_opens"
+    placeholders = result["description_placeholders"]
+    assert placeholders is not None
+    assert placeholders["cipher_id"] == str(fake_station.cipher_id)
+    assert placeholders["other_keys_tried"].isdigit()
     result = await manager.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -401,6 +415,48 @@ async def test_the_key_rejected_fix_releases_the_latch_and_reloads(
     await cache.async_load()
     released = cache.key_refresh_outstanding(SYNTHETIC.station_sn)
     assert released is None or released > latched_at
+
+    await _unload(hass, entry)
+
+
+async def test_the_download_after_a_rejected_key_names_the_cipher_that_opens_the_reply(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    rejected_key: None,
+) -> None:
+    """The station's key probe (cipher ids and a count) and the account report's record
+    whose key opens the rejected reply (its id, the station's serial redacted) are in the
+    download; no key is."""
+    fake_cloud.cipher_records[_OTHER_CIPHER_ID] = {
+        "ecc_private_key": fake_station.ecc_private_key_hex
+    }
+    seed_warm_cache()
+    entry = add_entry(hass)
+    await _load_with_rejected_key(hass, entry)
+
+    payload = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    station = payload["stations"][redact_serial(SYNTHETIC.station_sn)]
+    probe = station["session"]["key_probe"]
+    assert set(probe) == {"cipher_id", "other_keys_tried", "matching_cipher_id"}
+    assert probe["cipher_id"] == fake_station.cipher_id
+    assert isinstance(probe["other_keys_tried"], int)
+    assert probe["matching_cipher_id"] is None
+    opens = {
+        cipher["cipher_id"]: cipher["opens_rejected_reply_of"]
+        for owner in payload["account_report"]["ciphers"]
+        for cipher in owner["ciphers"]
+        if cipher["opens_rejected_reply_of"]
+    }
+    assert opens == {_OTHER_CIPHER_ID: [redact_serial(SYNTHETIC.station_sn)]}
+    text = json.dumps(payload)
+    assert fake_station.ecc_private_key_hex not in text
+    assert fake_cloud.cipher_keys[fake_station.serial] not in text
+    assert SYNTHETIC.station_sn not in text
 
     await _unload(hass, entry)
 
@@ -482,6 +538,131 @@ async def test_a_reconnect_clears_the_station_key_issue_but_keeps_the_notice(
     assert _key_rejected_issues(hass, entry) == {}
     assert [n.translation_key for n in _notices(hass)] == ["credentials_refreshed_login"]
     assert cloud_calls(fake_cloud) == []
+
+    await _unload(hass, entry)
+
+
+def _rejected(
+    cause: KeyRejectedCause, ids: tuple[int | None, int | None, int | None]
+) -> KeyRejectedError:
+    cipher_id, matching_cipher_id, other_keys_tried = ids
+    return KeyRejectedError(
+        "x",
+        cause=cause,
+        cipher_id=cipher_id,
+        matching_cipher_id=matching_cipher_id,
+        other_keys_tried=other_keys_tried,
+    )
+
+
+def _rejection(err: KeyRejectedError) -> ConnectionChanged:
+    return ConnectionChanged(
+        station_sn=SYNTHETIC.station_sn,
+        connected=False,
+        cause=DisconnectCause.KEY_REJECTED,
+        error=err,
+    )
+
+
+@pytest.mark.parametrize(
+    ("cause", "ids", "step", "shown"),
+    [
+        (KeyRejectedCause.KEY_MISMATCH, (42, None, 0), "confirm_no_key_opens", ("42", "", "0")),
+        (
+            KeyRejectedCause.KEY_UNDER_OTHER_ID,
+            (42, 77, 3),
+            "confirm_other_key_opens",
+            ("42", "77", "3"),
+        ),
+        (
+            KeyRejectedCause.EARLIER_KEY_COPY,
+            (42, 42, 2),
+            "confirm_earlier_key_opens",
+            ("42", "42", "2"),
+        ),
+        (KeyRejectedCause.UNWRAP_FAILED, (None, None, None), "confirm", ("", "", "")),
+    ],
+    ids=["no_key_opens", "other_id", "earlier_copy", "unwrap_failed"],
+)
+async def test_the_key_rejected_fix_names_the_librarys_finding(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    cause: KeyRejectedCause,
+    ids: tuple[int | None, int | None, int | None],
+    step: str,
+    shown: tuple[str, str, str],
+) -> None:
+    """Each ``KeyRejectedError.cause`` has its own form with the cipher ids it found (no
+    key), and submitting any of them allows one more fetch."""
+    seed_warm_cache()
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    manager = await _repairs(hass)
+    entry.runtime_data.router.handle(_rejection(_rejected(cause, ids)))
+    (issue_id,) = _key_rejected_issues(hass, entry)
+
+    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == step
+    placeholders = result["description_placeholders"]
+    assert placeholders is not None
+    keys = ("cipher_id", "matching_cipher_id", "other_keys_tried")
+    assert tuple(placeholders[key] for key in keys) == shown
+    result = await manager.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize("tried", [0, 1, 2])
+def test_the_no_key_opens_text_gives_the_count_of_keys_tried(tried: int) -> None:
+    """The no-key-opens form states how many other keys were tried as a count, which
+    reads the same for none, one and several, in strings.json and en.json."""
+    component = Path(errors.__file__).parent
+    for name in ("strings.json", "translations/en.json"):
+        issue = json.loads((component / name).read_text())["issues"][ISSUE_KEY_REJECTED]
+        text = issue["fix_flow"]["step"]["confirm_no_key_opens"]["description"].format(
+            station="Station", cipher_id=42, other_keys_tried=tried, docs_url="u"
+        )
+        expected = (
+            "No other key Home Assistant tried for this account opens its answer either"
+            f" (other keys tried: {tried}):"
+        )
+        assert expected in text, name
+
+
+async def test_a_later_rejection_with_another_finding_replaces_the_fix_text(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """One issue per station; its fix names the latest finding, also when both the start
+    result and the station's last error hold a rejection (the last error wins)."""
+    seed_warm_cache()
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    manager = await _repairs(hass)
+    router = entry.runtime_data.router
+    mismatch = _rejected(KeyRejectedCause.KEY_MISMATCH, (42, None, 0))
+    other_id = _rejected(KeyRejectedCause.KEY_UNDER_OTHER_ID, (42, 77, 1))
+
+    async def shown_step() -> str:
+        (issue_id,) = _key_rejected_issues(hass, entry)
+        result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+        manager.async_abort(result["flow_id"])
+        return str(result["step_id"])
+
+    router.handle(_rejection(mismatch))
+    assert await shown_step() == "confirm_no_key_opens"
+    router.handle(_rejection(other_id))
+    assert await shown_step() == "confirm_other_key_opens"
+
+    station = SimpleNamespace(serial=SYNTHETIC.station_sn, last_error=mismatch)
+    start = {SYNTHETIC.station_sn: other_id}
+    errors.raise_key_rejected_issues(hass, entry, [cast(Station, station)], start)
+    assert await shown_step() == "confirm_no_key_opens"
 
     await _unload(hass, entry)
 

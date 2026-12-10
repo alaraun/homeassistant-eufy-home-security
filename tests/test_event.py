@@ -1791,3 +1791,227 @@ async def test_activity_requires_consuming_and_the_owning_station(
     assert len(states) == 1
     assert fallback == []
     await _unload(hass, entry)
+
+
+# A HomeBase 3 sends a doorbell press under the recording's unique_id of the detection
+# before it, with the press's own session_id.
+_RECORDING_ID: Final = "dddddddddddddddddddddddddddddddd"
+
+
+def _ring_on_the_synthetic_camera(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the synthetic camera a ringing device (``SYNTHETIC`` has no doorbell serial)."""
+    original = detections.has_doorbell_entity
+
+    def rings(serial: str, product_code: str | None) -> bool:
+        return serial == SYNTHETIC.camera_sn or original(serial, product_code)
+
+    monkeypatch.setattr(detections, "has_doorbell_entity", rings)
+
+
+def _doorbell_entity_id(hass: HomeAssistant) -> str:
+    return entity_id_for(hass, EVENT_DOMAIN, SYNTHETIC.camera_sn, DOORBELL_EVENT_KEY)
+
+
+def _written(states: list[str]) -> list[str]:
+    """The states an event entity was written with when it fired."""
+    return [state for state in states if state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)]
+
+
+def _handled(eufy: EufySecurity, entry: MockConfigEntry) -> int:
+    """Pushes the client has finished with: handed to the router, or dropped."""
+    deduplicator = eufy.deduplicator
+    assert deduplicator is not None
+    received = entry.runtime_data.router.events_received_by_cipher(SYNTHETIC.station_sn)
+    return sum(received.values()) + deduplicator.dropped_duplicates + deduplicator.dropped_repeats
+
+
+def _press_inner(t_ms: int, session_id: str, **fields: object) -> dict[str, object]:
+    """A doorbell press's inner payload in the recording ``_RECORDING_ID``."""
+    return {
+        "msg_type": 18,
+        "event_type": int(DetectionType.DOORBELL_PRESS),
+        "device_sn": SYNTHETIC.camera_sn,
+        "station_sn": SYNTHETIC.station_sn,
+        "channel": 0,
+        "trigger_time": t_ms,
+        "unique_id": _RECORDING_ID,
+        "session_id": session_id,
+        **fields,
+    }
+
+
+async def test_a_press_after_a_person_detection_of_its_recording_rings(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A person detection, then a press in a new session under the same ``unique_id``:
+    the detection fires once as ``person``, the doorbell rings once, no bus event."""
+    _ring_on_the_synthetic_camera(monkeypatch)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    eufy = built_clients[-1]
+    detection_states = record_states(hass, _detection_entity_id(hass))
+    ring_states = record_states(hass, _doorbell_entity_id(hass))
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+    t_ms = now_ms()
+
+    fake_station.push_camera_event(
+        DetectionType.PERSON, unique_id=_RECORDING_ID, session_id="s-1", trigger_time=t_ms
+    )
+    await wait_until(lambda: _handled(eufy, entry) == 1)
+    fake_station.push_camera_event(
+        DetectionType.DOORBELL_PRESS,
+        unique_id=_RECORDING_ID,
+        session_id="s-2",
+        trigger_time=t_ms + 4300,
+    )
+    await wait_until(lambda: _handled(eufy, entry) == 2)
+    await hass.async_block_till_done()
+
+    assert len(_written(ring_states)) == 1, "the press was not rung"
+    assert len(_written(detection_states)) == 1
+    detection = hass.states.get(_detection_entity_id(hass))
+    assert detection is not None and detection.attributes["event_type"] == "person"
+    ring = hass.states.get(_doorbell_entity_id(hass))
+    assert ring is not None and ring.attributes["event_type"] == "ring"
+    assert fallback == []
+
+    await _unload(hass, entry)
+
+
+async def test_a_person_detection_after_a_press_of_its_recording_still_fires(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The press first, then a person detection under the same ``unique_id``: both fire."""
+    _ring_on_the_synthetic_camera(monkeypatch)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    eufy = built_clients[-1]
+    detection_states = record_states(hass, _detection_entity_id(hass))
+    ring_states = record_states(hass, _doorbell_entity_id(hass))
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+    t_ms = now_ms()
+
+    fake_station.push_camera_event(
+        DetectionType.DOORBELL_PRESS, unique_id=_RECORDING_ID, session_id="s-2", trigger_time=t_ms
+    )
+    await wait_until(lambda: _handled(eufy, entry) == 1)
+    fake_station.push_camera_event(
+        DetectionType.PERSON, unique_id=_RECORDING_ID, session_id="s-1", trigger_time=t_ms + 900
+    )
+    await wait_until(lambda: _handled(eufy, entry) == 2)
+    await hass.async_block_till_done()
+
+    assert len(_written(ring_states)) == 1
+    assert len(_written(detection_states)) == 1, "the person detection was not fired"
+    detection = hass.states.get(_detection_entity_id(hass))
+    assert detection is not None and detection.attributes["event_type"] == "person"
+    assert fallback == []
+
+    await _unload(hass, entry)
+
+
+async def test_a_press_and_its_copies_ring_once(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a person detection of its recording, a press over P2P rings once: its
+    cloud copy, its copy with a picture (an enrichment) and a ``push_count``
+    2 repeat ring nothing more. A press in a new session of the recording rings again."""
+    _ring_on_the_synthetic_camera(monkeypatch)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    eufy = built_clients[-1]
+    deduplicator = eufy.deduplicator
+    assert deduplicator is not None
+    ring_states = record_states(hass, _doorbell_entity_id(hass))
+    detection_states = record_states(hass, _detection_entity_id(hass))
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+    t_ms = now_ms()
+    press = _press_inner(t_ms + 4300, "s-2")
+
+    fake_station.push_camera_event(
+        DetectionType.PERSON, unique_id=_RECORDING_ID, session_id="s-1", trigger_time=t_ms
+    )
+    await wait_until(lambda: _handled(eufy, entry) == 1)
+    fake_station.push_camera_event(
+        DetectionType.DOORBELL_PRESS,
+        unique_id=_RECORDING_ID,
+        session_id="s-2",
+        trigger_time=t_ms + 4300,
+    )
+    await wait_until(lambda: _handled(eufy, entry) == 2)
+    await hass.async_block_till_done()
+    assert len(_written(ring_states)) == 1, "the press was not rung"
+
+    assert not _deliver_cloud(eufy, entry, _cloud_copy(press, span="span-press-1"))
+    with_picture = _cloud_copy(
+        {**press, "pic_url": "https://example.com/press.jpg"}, span="span-press-2"
+    )
+    assert _deliver_cloud(eufy, entry, with_picture), (
+        "the copy with a picture was not admitted as an enrichment"
+    )
+    repeat = _cloud_copy({**press, "push_count": 2}, span="span-press-3")
+    assert not _deliver_cloud(eufy, entry, repeat)
+    assert deduplicator.dropped_repeats == 1
+    await hass.async_block_till_done()
+    assert len(_written(ring_states)) == 1
+
+    fake_station.push_camera_event(
+        DetectionType.DOORBELL_PRESS,
+        unique_id=_RECORDING_ID,
+        session_id="s-3",
+        trigger_time=t_ms + 9100,
+    )
+    await wait_until(lambda: len(_written(ring_states)) == 2)
+    await hass.async_block_till_done()
+
+    assert len(_written(detection_states)) == 1
+    assert fallback == []
+
+    await _unload(hass, entry)
+
+
+async def test_a_sound_then_a_press_of_one_session_rings_once(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sound push, then a press in the same session: the doorbell rings once (a copy of
+    the press rings nothing more); the sound goes to the bus event once."""
+    _ring_on_the_synthetic_camera(monkeypatch)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    eufy = built_clients[-1]
+    ring_states = record_states(hass, _doorbell_entity_id(hass))
+    detection_states = record_states(hass, _detection_entity_id(hass))
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+    t_ms = now_ms()
+
+    fake_station.push_camera_event(
+        DetectionType.SOUND, unique_id=_RECORDING_ID, session_id="s-2", trigger_time=t_ms
+    )
+    await wait_until(lambda: _handled(eufy, entry) == 1)
+    for handled in (2, 3):
+        fake_station.push_camera_event(
+            DetectionType.DOORBELL_PRESS,
+            unique_id=_RECORDING_ID,
+            session_id="s-2",
+            trigger_time=t_ms + 1200,
+        )
+        await wait_until(lambda handled=handled: _handled(eufy, entry) == handled)
+    await hass.async_block_till_done()
+
+    assert len(_written(ring_states)) == 1, "the press was not rung once"
+    assert [e.data["event_type"] for e in fallback] == [int(DetectionType.SOUND)]
+    assert detection_states == []
+
+    await _unload(hass, entry)

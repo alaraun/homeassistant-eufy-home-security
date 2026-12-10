@@ -1526,8 +1526,8 @@ def _async_forget_save_view_entities(
 def _async_forget_capture_live_entities(
     hass: HomeAssistant, entry: EufyConfigEntry, coordinators: Iterable[StationCoordinator]
 ) -> None:
-    """Forget the Capture live image row of a listed device without a live stream
-    (``detections.has_live_stream``).
+    """Forget the Capture live image row of a listed device the library takes no live
+    image of (``detections.has_live_image``).
 
     The button platform builds none for it; a row an earlier release built would stay as
     an unavailable orphan. Only this entry's rows, only devices the station lists.
@@ -1536,7 +1536,7 @@ def _async_forget_capture_live_entities(
     for coordinator in coordinators:
         station = coordinator.station
         for serial in detections.paired_device_kinds(station):
-            if detections.has_live_stream(station, serial):
+            if detections.has_live_image(station, serial):
                 continue
             entity_id = registry.async_get_entity_id(
                 Platform.BUTTON, DOMAIN, entity_unique_id(serial, CAPTURE_LIVE_IMAGE_KEY)

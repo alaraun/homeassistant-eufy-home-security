@@ -28,7 +28,14 @@ from conftest import (
     wait_until,
 )
 from eufy_home_security import EufySecurity, ImageSource, Station
-from eufy_home_security.station import FULL_RESOLUTION_TIMEOUT
+from eufy_home_security.p2p import session as session_module
+from eufy_home_security.station import (
+    FRESH_KEYFRAME_WINDOW,
+    FULL_RESOLUTION_TIMEOUT,
+    LENS_READ_TIMEOUT,
+    PTZ_BUSY_ATTEMPTS,
+    PTZ_BUSY_DELAY,
+)
 from eufy_home_security.testing import FakeStation
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.button import SERVICE_PRESS
@@ -46,6 +53,7 @@ from custom_components.eufy_home_security.const import (
     CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
     CONF_FULL_RESOLUTION_CAPTURE,
+    LIVE_IMAGE_TIMEOUT_SECONDS,
     LIVE_SNAPSHOT_TIMEOUT_SECONDS,
     OPTIONS_SECTION_CAMERA_IMAGES,
     OPTIONS_STEP_INIT,
@@ -174,7 +182,7 @@ async def test_only_a_full_resolution_capture_gets_the_librarys_hold_on_top_of_t
     """A library call slower than the live cap fails off and lands on; past the live cap
     plus the library's hold it fails on too. A failure keeps no image."""
     caplog.set_level(logging.DEBUG, logger=_LOGGER)
-    monkeypatch.setattr(snapshots, "LIVE_SNAPSHOT_TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setattr(snapshots, "LIVE_IMAGE_TIMEOUT_SECONDS", 0.3)
     monkeypatch.setattr(snapshots, "FULL_RESOLUTION_TIMEOUT", 1.5)
     entry = await set_up_warm(hass, seed_warm_cache, options={CONF_FULL_RESOLUTION_CAPTURE: full})
     manager = entry.runtime_data.snapshots
@@ -189,11 +197,58 @@ async def test_only_a_full_resolution_capture_gets_the_librarys_hold_on_top_of_t
 
 
 def test_the_capture_cap_adds_the_librarys_full_resolution_hold_only_when_asked() -> None:
-    """At the real constants: the plain live cap, plus the library's longest hold."""
-    assert snapshots.capture_timeout(False) == LIVE_SNAPSHOT_TIMEOUT_SECONDS == 30
-    assert snapshots.capture_timeout(True) == LIVE_SNAPSHOT_TIMEOUT_SECONDS + (
-        FULL_RESOLUTION_TIMEOUT
+    """At the real constants: the plain live image cap, plus the library's longest hold."""
+    assert snapshots.capture_timeout(False) == LIVE_IMAGE_TIMEOUT_SECONDS == 92
+    assert snapshots.capture_timeout(True) == LIVE_IMAGE_TIMEOUT_SECONDS + FULL_RESOLUTION_TIMEOUT
+
+
+# A media cap sits above the library's worst case by at most this much.
+CAP_MARGIN = 5.0
+
+
+def _live_open() -> float:
+    """The library's worst case up to a live stream's first frame: the wait for a pending
+    live stop's receipt, then on a multi-camera open behind a HomeBase 3 the lens read
+    (its timeout and the parameter settle) and the drain after it, then the first frame."""
+    return (
+        session_module.MEDIA_STOP_RECEIPT_WAIT
+        + LENS_READ_TIMEOUT
+        + session_module.PARAM_SETTLE
+        + session_module.MEDIA_DRAIN_MAX
+        + session_module.MEDIA_LIVE_FIRST_FRAME_TIMEOUT
     )
+
+
+def _preset_reread() -> float:
+    """The library's preset re-read of a pan/tilt camera's live image, on that stream
+    before its stop (no stop pending): every attempt's busy answer at the command bound,
+    with the pauses between them."""
+    return (
+        PTZ_BUSY_ATTEMPTS * session_module.COMMAND_TIMEOUT
+        + (PTZ_BUSY_ATTEMPTS - 1) * PTZ_BUSY_DELAY
+    )
+
+
+def test_the_live_cap_covers_the_librarys_stop_receipt_and_first_frame_waits() -> None:
+    """The automatic live keyframe (no preset re-read): the library's worst-case open and
+    its keyframe window fit under the cap, a few seconds below it, so the library's own
+    failure comes first."""
+    assert LIVE_SNAPSHOT_TIMEOUT_SECONDS == 59
+    bound = _live_open() + FRESH_KEYFRAME_WINDOW
+    assert 0 < LIVE_SNAPSHOT_TIMEOUT_SECONDS - bound <= CAP_MARGIN
+
+
+@pytest.mark.parametrize(
+    ("full", "hold"), [(False, FRESH_KEYFRAME_WINDOW), (True, FULL_RESOLUTION_TIMEOUT)]
+)
+def test_the_live_image_cap_covers_the_preset_reread_after_the_stream(
+    full: bool, hold: float
+) -> None:
+    """A live image of a pan/tilt camera: the library's worst-case open, the keyframe
+    window or the full-resolution hold, then the preset re-read on that stream before its
+    stop, fit under the capture's cap, a few seconds below it."""
+    bound = _live_open() + hold + _preset_reread()
+    assert 0 < snapshots.capture_timeout(full) - bound <= CAP_MARGIN
 
 
 def test_the_option_text_names_the_librarys_longest_hold() -> None:

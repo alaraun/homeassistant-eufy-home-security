@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations reached only over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings, storage and events, no video. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings, storage and events, no video. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -177,6 +177,10 @@ reloads the integration.
     connection to it (the library's MQTT client is missing from the install; the log says
     so);
   - a second lock or unlock while a command of the same lock still waits.
+- A lock whose station answers Home Assistant's connection in a form the integration
+  does not read yet fails each command at once with a message that says so, and the
+  station gets a [repair](troubleshooting.md#repair-connection-unsupported) naming the
+  reply; trying again does not help.
 - Unloading or reloading the account entry stops a waiting command; the call then ends
   with an error, and whether the lock moved shows with its next report.
 - Locked, unlocked, locking, unlocking and jammed as the lock reports them; passage mode
@@ -408,7 +412,7 @@ wake costs battery), and the choice works like this:
 | Button | Shows | Wakes the camera |
 |---|---|---|
 | **Refresh event image** | HomeBase camera: the newest event the HomeBase recorded for that camera in the last 7 days (the HomeBase is not searched further back), per the Event image choice; with no event in that window the image stays. Standalone camera: its newest event thumbnail | HomeBase camera: no. Standalone camera: yes |
-| **Capture live image** | what the camera sees now; only a camera with live video ([devices.md](devices.md#other-models)) | yes |
+| **Capture live image** | what the camera sees now; only a camera whose live image the library takes (live video, over a WebRTC live call too; [devices.md](devices.md#other-models)) | yes |
 
 The **Refresh event image keyframe** option selects which keyframe of the stored
 recording **Refresh event image** shows (unless Event image is Thumbnail only): 1, the
@@ -615,7 +619,16 @@ the event history:
 - Viewers of one camera share one stream. Each further camera of one HomeBase needs
   one session (**Sessions per HomeBase**, see
   [network.md](network.md#homebase-sessions)). A view past the limit waits about
-  20 s, then fails with HTTP 503.
+  25 s, then fails with HTTP 503.
+- A view whose camera sends no picture within 25 s of the open fails. A camera that
+  stops sending for a while (some doorbells pause for seconds) keeps its view: the
+  picture holds, and the view ends only after 28 s without one.
+- After a view ends, the next command over the same connection waits up to 20 s for
+  the camera to confirm the stop, as the eufy app does: behind a HomeBase, a command
+  to any of its devices, arming included. A view on an extra session has no such wait
+  (that session closes with the view). A camera that never confirms the stop delays
+  that command (a setting, a still, the next view); a log line ending `no receipt for
+  the live stop within 20.0s; going on` says so.
 - A standalone battery camera streams one view at a time; a live still or preset
   capture ends its view.
 - Changing **Streaming quality** (`live_streaming_resolution`) ends a running view.
@@ -717,7 +730,7 @@ Experimental: declared from the eufy app, not tested on hardware.
 
 - The eufy app reaches some stations only over WebRTC: the HomeBase Professional S1
   (T9000), the Network Video Recorder S4 (T8N00) and E5 (T7000) and the MindBase
-  (T8040). With the option **Stations reached only over WebRTC** off (the default), such
+  (T8040). With the option **Stations and live view over WebRTC** off (the default), such
   a station and its devices are left out, and the repair **eufy station needs an
   experimental option** names them.
 - With it on, they get the entities of any station and its devices: the alarm panel (arm
@@ -740,6 +753,32 @@ Experimental: declared from the eufy app, not tested on hardware.
   [troubleshooting.md](troubleshooting.md#repair-issues).
 - Turn the option off if such a station misbehaves; the reload leaves it out again.
   Its debug log is under `eufy_home_security.rtc`.
+
+### Live view over WebRTC behind a HomeBase
+
+- The eufy app streams some cameras behind a HomeBase 3 or HomeBase Mini over WebRTC,
+  decided per model, station and firmware (for example a Video Doorbell S4, T8215).
+  With the option off they offer no stream, and the card shows `No live view for this
+  model`.
+- With it on, such a camera gets live view where the library opens it on the WebRTC live
+  call: through the station's eufy signaling server, as the eufy app does. A T8223 or
+  T8224 also gets the station's data call, which carries some of its live commands, as
+  in the eufy app. The HomeBase itself stays on its local connection.
+- Such a view fails after 20 s without a first picture and ends after 10 s without one.
+- **Capture live image** and the live still (the live snapshot option) take the picture
+  from the live call: the next keyframe of a live view open on that camera, else a call
+  placed for the picture and ended after it, which wakes a battery camera. Such a
+  picture has no size, and full resolution does not apply. A capture may take several
+  minutes before it gives up (each call step has its own wait). Such pictures are taken
+  one at a time per HomeBase, beside its other image fetches (detection images, Refresh
+  image), which do not wait for them. Event images come from the HomeBase as for its
+  other cameras.
+- A live view opened while a call placed for such a picture runs waits for that call to
+  end, up to 180 s; the call of a T8223 or T8224 can take longer, and the view then
+  fails (open it again). A call refused with 480 ends the HomeBase's other live views
+  over WebRTC, as the library signs in again.
+- The diagnostics download names each camera's live grade and its reason under
+  `live_support`.
 
 ## Cloud push
 
