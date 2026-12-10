@@ -290,6 +290,7 @@ class TsRemuxer:
         self._buffer: io.BytesIO | None = None
         self._segment_start = 0
         self._last_dts: int | None = None
+        self._last_audio_dts: int | None = None
         self._frame_ticks = 0
         self._frame_guess = 1
         self._early_audio: list[Packet[Any]] = []
@@ -467,6 +468,11 @@ class TsRemuxer:
             return
         packet.dts -= shift
         packet.pts -= shift
+        # A camera's AAC track can repeat a DTS: a packet whose timestamp does not
+        # increase is left out (the muxer refuses it and the play would abort).
+        if self._last_audio_dts is not None and packet.dts <= self._last_audio_dts:
+            return
+        self._last_audio_dts = packet.dts
         assert self._adts is not None
         for raw in self._adts.filter(packet):
             raw.stream = self._out_audio

@@ -48,7 +48,7 @@ live_buttons:                    # optional: buttons on the live view bar (lock,
   - lock.front_door
 live_seconds: 120                # optional: length of a started live view (default 120 s)
 auto_live: timed                 # optional: start live view when the dashboard opens: timed | continuous (true = timed)
-live_on_detection: true         # optional: timed live view when the camera detects something (default off)
+live_on_detection: true         # optional: timed live view on a detection or a doorbell ring (default off)
 history_folder: Front_door       # optional: the camera's history folder, when it differs from the device name
 layout: auto                     # optional: auto | compact | regular
 settings_include:                # optional: more of the camera's entities in Settings (entity ids)
@@ -63,7 +63,7 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
 
 - `auto_live` wakes the camera every time the card is shown (dashboard opened, view entered, tab shown again),
   so it costs battery. Stop holds until the next showing.
-- `live_on_detection` starts a timed live view (`live_seconds`) when one of the shown camera's detection sensors (person, vehicle, pet, motion) turns on while the card is shown: its view open, the browser tab or app in front, the card not hidden. A detection that began while the card was not shown does not start it, and Stop holds until every detection sensor is off. Every start wakes the camera, so it costs battery. A card scrolled out of sight on the open view counts as shown.
+- `live_on_detection` starts a timed live view (`live_seconds`) when one of the shown camera's detection sensors (person, vehicle, pet, motion) turns on or the doorbell rings while the card is shown: its view open, the browser tab or app in front, the card not hidden. A doorbell without detection sensors starts on a ring alone. A detection or ring that came while the card was not shown does not start it, and a ring starts it only within a minute of the press (while the card reads `Ringing`): a ring the dashboard receives later, after the browser or app reconnects, does not. Stop holds until every detection sensor is off; a Stop during a ring-started view also holds against a detection that turns on within a minute of that ring, and the next ring starts it again. Every start wakes the camera, so it costs battery. A card scrolled out of sight on the open view counts as shown.
 - `show_controls: false` leaves every button off the picture in the card: play and ∞, the live view bar (Stop, ∞,
   Record, sound, presets and the `live_buttons`), the preset row, the pan/tilt pad, the zoom pill and the full-screen
   button. The chips (status, `● LIVE`, name, battery, `● REC`) and messages stay; the header menu (when shown) still

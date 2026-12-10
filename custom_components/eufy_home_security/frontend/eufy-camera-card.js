@@ -410,6 +410,8 @@ class EufyCameraCard extends HTMLElement {
     this._gen = 0;          // camera generation: _useCam bumps it, so an answer for the previous camera is told apart
     this._detActive = null;  // a camera detection sensor is on (null: not looked since attached or the camera chosen)
     this._detStopped = false; // manual Stop clicked during detection; suppresses auto-start until all sensors turn off
+    this._ringSeen = undefined; // the doorbell's last ring time looked at (null: none yet; undefined: not looked)
+    this._ringStop = null;  // ring time (ms) of a ring-started view the user stopped: holds detections for RING_MS
     this._dz = { s: 1, x: 0, y: 0 }; // digital zoom: scale, and the zoomed picture's top left in frame fractions (<= 0)
     this._dzP = new Map();  // pointers of a zoom gesture: id -> [x, y] now
     this._dzG = null;       // the gesture from where its pointers began: { r, d, s, u } a pinch, { r, p, x, y } a drag
@@ -479,6 +481,8 @@ class EufyCameraCard extends HTMLElement {
     this._autoDone = false;
     this._detActive = null;
     this._detStopped = false;
+    this._ringSeen = undefined;
+    this._ringStop = null;
     this._types = null;
     this._hist = null;
     this._view = null;
@@ -660,6 +664,8 @@ class EufyCameraCard extends HTMLElement {
     if (this._rplay) { this._view = null; this._endPlay(); }
     this._detActive = null;
     this._detStopped = false;
+    this._ringSeen = undefined;
+    this._ringStop = null;
     clearTimeout(this._timer);
     this._timer = null;
     clearTimeout(this._toastT);
@@ -1428,11 +1434,19 @@ class EufyCameraCard extends HTMLElement {
     this._start(mode === 'continuous');
   }
 
-  // `live_on_detection`: starts timed live view when a camera detection sensor turns on while the card is visible.
-  // A manual Stop wins for the rest of that detection (until all detection sensors turn off).
+  // `live_on_detection`: starts timed live view when a camera detection sensor turns on or the doorbell rings while
+  // the card is visible. A manual Stop wins for the rest of that detection (until all detection sensors turn off);
+  // a ring starts once, so a Stop holds until the next ring, and against a detection turning on within RING_MS of it.
   _checkDetection(prev) {
     if (!this._config || !this._config.live_on_detection) return;
     const E = this._entities();
+    if (this._newRing(E.ring)) {
+      this._ringStop = null;  // a Stop's hold ends at the next ring
+      if (!this._live && this._isCardVisible()) {
+        this._start(false);
+        if (this._live) this._live.ring = Date.parse(this._ringSeen);
+      }
+    }
     const detIds = DETECT.map(([k]) => E[k]).filter(Boolean);
     if (!detIds.length) return;
 
@@ -1457,7 +1471,21 @@ class EufyCameraCard extends HTMLElement {
     const was = this._detActive;
     this._detActive = true;
     if (was === null || (was && !turnedOn)) return;
+    if (this._ringStop !== null && Date.now() - this._ringStop < RING_MS) this._detStopped = true;
     if (!this._detStopped && !this._live && this._isCardVisible()) this._start(false);
+  }
+
+  // True when the ring event's state (the last ring's time) differs from the one looked at before and is recent (the
+  // Ringing chip's window): a ring delivered late, after a reconnect, is no new press. The first look after the card
+  // was attached or the camera chosen only records; an unavailable entity keeps the last look.
+  _newRing(id) {
+    const s = id && this._st(id);
+    if (!s || s.state === 'unavailable') return false;
+    const r = ok(s) && !isNaN(Date.parse(s.state)) ? s.state : null;
+    const was = this._ringSeen;
+    this._ringSeen = r;
+    const age = Date.now() - Date.parse(r);
+    return was !== undefined && r !== null && r !== was && age > -5000 && age < RING_MS;
   }
 
   _start(continuous) {
@@ -1823,9 +1851,11 @@ class EufyCameraCard extends HTMLElement {
     if (this._pic && this._live && this._live.video && !this._preOpen && this._dd !== CAM_DD) this._pic.classList.add('quiet');
   }
 
-  // Stop pressed (bar, menu, a tap on the picture): it holds for the rest of a running detection
+  // Stop pressed (bar, menu, a tap on the picture): it holds for the rest of a running detection, and after a
+  // ring-started view also against the detection the same press sets off
   _userStop() {
     if (this._detActive) this._detStopped = true;
+    if (this._live && this._live.ring) this._ringStop = this._live.ring;
     this._stop('');
   }
 
@@ -4428,7 +4458,7 @@ const EDITOR_LABELS = { entity: 'Camera', entities: 'More cameras', picture: 'Pi
   show_history: 'History', show_settings: 'Settings', show_event: 'Still chip on the picture',
   show_controls: 'Controls on the picture',
   tap_to_live: 'Tap the picture: live view on or off', double_tap_fullscreen: 'Double tap the picture: full screen',
-  digital_zoom: 'Zoom the picture', live_buttons: 'Live view buttons', name: 'Name', history_folder: 'History folder', auto_live: 'Start live view when the dashboard opens', live_on_detection: 'Start live view on detection', live_seconds: 'Live view length', layout: 'Layout',
+  digital_zoom: 'Zoom the picture', live_buttons: 'Live view buttons', name: 'Name', history_folder: 'History folder', auto_live: 'Start live view when the dashboard opens', live_on_detection: 'Start live view on detection or ring', live_seconds: 'Live view length', layout: 'Layout',
   settings_include: 'Settings to add', settings_exclude: 'Hidden settings', settings_groups: 'Settings tabs' };
 // Settings tabs as HA's reorderable multi-select: a chip per shown tab (drag to reorder, ✕ to hide), the rest to add.
 // Options: the camera's layout sections, More, and any listed id the layout lacks (kept, never dropped from the list).
@@ -4451,7 +4481,7 @@ const EDITOR_HELPERS = {
   live_buttons: 'Buttons on the live view bar, e.g. a door lock (Open or Unlock) for a doorbell, a gate, a light, a script; each needs a second press within 4 s',
   history_folder: 'The camera\'s folder under Media › eufy_home_security; only when the camera was renamed after its stills were saved',
   auto_live: 'Wakes the camera on every opening: costs battery',
-  live_on_detection: 'Starts timed live view when the camera detects motion, a person, a vehicle or a pet while the card is shown. Wakes the camera on every detection: costs battery',
+  live_on_detection: 'Starts timed live view when the camera detects motion, a person, a vehicle or a pet, or the doorbell rings, while the card is shown. Wakes the camera on every detection and ring: costs battery',
   settings_include: 'Settings shows the camera\'s settings by section; entities named here join them (a guard-mode action or delay under Modes, an entity in no section under More)',
   settings_exclude: 'Controls of the camera to leave out of Settings',
   settings_groups: 'Tabs in Settings, in this order: drag to reorder, remove a tab to hide it with its settings. While this list differs from the default, a section the integration adds later stays hidden; removing every tab shows them all again',
