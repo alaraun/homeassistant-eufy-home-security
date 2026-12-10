@@ -658,7 +658,7 @@ Which cameras get these: [devices.md](devices.md#pan-tilt-presets-and-zoom).
 | **Save current view** button | Store the current view in the lowest free slot (5 slots) |
 | **Default preset** select | The preset the camera returns to when idle |
 | **Live view preset** select | The preset every live view opens at |
-| **Live view zoom** number | 1×–12×, applied whenever a view opens |
+| **Live view zoom** number | 1× to the model's largest zoom: 12× on the T8170, the eufy app's 3× on the others (a T8170E too), applied whenever a view opens |
 | `eufy_home_security.capture_preset` | `preset` (0-based) |
 | `eufy_home_security.goto_preset` | one-off turn to `preset` |
 | `eufy_home_security.pan_tilt` | `direction`: `left`, `right`, `up`, `down` |
@@ -684,6 +684,25 @@ Which cameras get these: [devices.md](devices.md#pan-tilt-presets-and-zoom).
   the card's Save view tile) and refuses `save_preset`. One that cannot change its
   default preset (T8419, T8423, T8W11) shows its **Default preset** but refuses a
   change and `make_default`. Nothing is sent.
+- Zoom follows the eufy app's view rules: a T8170, T8170E, T8180 or T8425 zooms only in
+  single view and refuses zoom in dual view, while a T7100, T8172, T8172E, T8174, T8E00
+  or T8E00E zooms in dual view too (declared (eufy app); not tested on an S4), and a
+  T8416 zooms in every view (it does not report its view mode). A view mode the library
+  cannot read is refused as dual view is, and the error asks for single view. The T8174
+  and T8180 zoom only behind a HomeBase where the eufy app reaches them over P2P
+  ([devices.md](devices.md#pan-tilt-presets-and-zoom)).
+- **Live view zoom** is unavailable while the camera takes no zoom (dual view where it
+  zooms only in single view, a view mode the library cannot read, a live view of its
+  fixed lens alone), checked again at every station update and every live view start and
+  stop; it comes back with its value. Meanwhile the `zoom` action is refused with the
+  reason, the card's zoom buttons are disabled, and Home Assistant skips a
+  `number.set_value` from an automation (it logs that the entity is unavailable).
+  Nothing is sent.
+- A camera that lists lenses (T7100, T8E00, T8E00E) does not zoom in a live view of its
+  fixed lens alone. Home Assistant never chooses the lens view, and its live views open
+  with the lenses stacked, where zoom works, so this refusal is not expected here;
+  should it happen, the `zoom` action's error names it, and Home Assistant cannot change
+  the view. Not verified on hardware.
 
 ## Doorbell quick responses
 

@@ -161,7 +161,9 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     instead. In full screen the same button exits; it stays after live view ends and while the other controls
     fade. Esc goes back too.
   - Pan/tilt cameras: a pan/tilt pad with a home button (the default preset); zoom cameras: a zoom pill (−, the
-    value, +, and a reset to 1×). Both show only while the live picture plays.
+    value, + up to the camera's largest zoom, and a reset to 1×). Both show only while the live picture plays. The
+    pill's buttons are disabled while the camera takes no zoom (its **Live view zoom** is unavailable, in dual
+    view for one: [usage.md](usage.md#pantilt-cameras)).
   - Presets: the bar's preset button opens a row of the preset slots' pictures; a tap turns the camera there.
     - `Save view`, the row's last tile, stores the current view in the lowest free slot and makes the live
       picture at the press its picture (taken in the browser, at most 1920 px wide). The new tile joins the row
