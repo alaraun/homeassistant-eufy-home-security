@@ -725,6 +725,9 @@
       "battery_temperature": {
         "name": "Battery temperature"
       },
+      "battery_voltage": {
+        "name": "Battery voltage"
+      },
       "working_days": {
         "name": "Working days"
       },

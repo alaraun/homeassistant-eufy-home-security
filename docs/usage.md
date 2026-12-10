@@ -841,8 +841,9 @@ doorbells (the HomeBase still reports a charging field for them), the Siren (T89
 E20 sirens keep theirs), the Keypad (T8960), the Entry Sensor (T8900; the E20 keeps its),
 the Water and Freeze Sensor (T8920), the Smoke Alarm Listener (T8931) and the Doorbell
 Chime mini (T8028). A **Battery low** binary sensor, where the device reports one, stays.
-Rows an earlier release created for such a device are removed at setup; their history
-stays in the recorder, and automations on those entity ids stop working.
+The Siren (T8970) gets a **Battery voltage** sensor instead (below). Rows an earlier
+release created for such a device are removed at setup; their history stays in the
+recorder, and automations on those entity ids stop working.
 
 | Device | Entity | Type | Shows |
 |---|---|---|---|
@@ -853,6 +854,7 @@ stays in the recorder, and automations on those entity ids stop working.
 | Camera | **Working days** | diagnostic sensor, days | Days since the last USB charge |
 | Camera | **Detected events**, **Recorded events** | diagnostic sensors, total increasing | Counted since the last USB charge; as automation triggers see [Automation triggers](#automation-triggers) |
 | Motion or entry sensor | **Battery low** | diagnostic binary sensor (battery) | The sensor's own low-battery flag |
+| Siren (T8970) | **Battery voltage** | diagnostic sensor, V | The battery's voltage, read from the raw battery value the siren reports (measured by one user on two T8970 sirens, not confirmed by eufy); exists from setup on, unknown until reported, and while outside 2.6-3.4 V (a cell below 2.6 V, or a rechargeable cell above 3.4 V). Attribute `battery_voltage_raw` (the raw value, also outside that range) |
 | HomeBase, or a camera that is its own station | **Storage problem** | diagnostic binary sensor (problem) | On when the storage status is not one the app shows as normal for that model. Attribute `storage_status` (raw code) |
 
 **Disk and eMMC** entities (used, free, size, used percentage, temperature, wear,
