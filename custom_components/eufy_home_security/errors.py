@@ -43,6 +43,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from eufy_home_security import (
+    MIN_ZOOM,
     AccountRejectedError,
     AuthenticationError,
     CameraWakeError,
@@ -87,6 +88,7 @@ from eufy_home_security import (
     StationConfig,
     UnsupportedConnInitError,
     UnsupportedError,
+    ZoomRefusal,
     redact,
     redact_serial,
 )
@@ -183,7 +185,9 @@ from .const import (
     EXC_STATION_KEY_REJECTED,
     EXC_STATION_KEY_UNUSABLE,
     EXC_STATION_UNREACHABLE,
+    EXC_ZOOM_FIXED_LENS_VIEW,
     EXC_ZOOM_NEEDS_SINGLE_VIEW,
+    EXC_ZOOM_OUT_OF_RANGE,
     EXC_ZOOM_UNSUPPORTED,
     FIREWALL_DOCS_URL,
     ISSUE_ACCOUNT_ID_MISMATCH,
@@ -1213,7 +1217,7 @@ def pan_tilt_unsupported() -> ServiceValidationError:
 
 
 def zoom_unsupported() -> ServiceValidationError:
-    """The zoom action on a pan/tilt camera without zoom or a live stream; nothing sent."""
+    """A zoom of a camera without zoom, or the zoom action without a live stream; nothing sent."""
     return ServiceValidationError(translation_domain=DOMAIN, translation_key=EXC_ZOOM_UNSUPPORTED)
 
 
@@ -1229,8 +1233,35 @@ def ptz_command_not_handled() -> HomeAssistantError:
 
 
 def zoom_needs_single_view() -> HomeAssistantError:
-    """A zoom the library refused because the camera is in dual view; nothing sent."""
+    """A zoom the library refused because the camera is in dual view, or reports a view mode
+    the library cannot read; nothing sent."""
     return HomeAssistantError(translation_domain=DOMAIN, translation_key=EXC_ZOOM_NEEDS_SINGLE_VIEW)
+
+
+def zoom_fixed_lens_view() -> HomeAssistantError:
+    """A zoom the library refused while the camera's live view shows its fixed lens alone;
+    nothing sent."""
+    return HomeAssistantError(translation_domain=DOMAIN, translation_key=EXC_ZOOM_FIXED_LENS_VIEW)
+
+
+def zoom_refused(reason: ZoomRefusal) -> HomeAssistantError:
+    """The error for a zoom the library refuses with ``reason`` (``Station.zoom_refusal``,
+    ``ZoomRefusedError.reason``); nothing sent."""
+    if reason is ZoomRefusal.NO_ZOOM:
+        return zoom_unsupported()
+    if reason is ZoomRefusal.FIXED_LENS_VIEW:
+        return zoom_fixed_lens_view()
+    # Dual view, and a view mode the library cannot read (refused as in dual view).
+    return zoom_needs_single_view()
+
+
+def zoom_out_of_range(maximum: float) -> ServiceValidationError:
+    """A zoom outside 1x to ``maximum`` (the model's ``Station.max_zoom``); nothing sent."""
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key=EXC_ZOOM_OUT_OF_RANGE,
+        translation_placeholders={"min": f"{MIN_ZOOM:g}", "max": f"{maximum:g}"},
+    )
 
 
 def presets_full(slots: int) -> HomeAssistantError:

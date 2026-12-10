@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.10-1';
+const CARD_VERSION = '2026.12.10-2';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -1985,7 +1985,7 @@ class EufyCameraCard extends HTMLElement {
   // dir: 'in' | 'out' one step (the integration's zoom action), 'reset' to the minimum (the zoom number)
   _zoom(dir) {
     const E = this._entities(), h = this._hass, st = this._st(E.zoom);
-    if (!h || !st || Object.keys(this._busy).some(k => k.startsWith('zoom'))) return;
+    if (!h || !st || st.state === 'unavailable' || Object.keys(this._busy).some(k => k.startsWith('zoom'))) return;
     const min = parseFloat(st.attributes.min) || 1, max = parseFloat(st.attributes.max) || 12;
     const cur = num(st);
     if (dir === 'reset') {
@@ -3248,12 +3248,14 @@ class EufyCameraCard extends HTMLElement {
           </div>` : '';
     // Zoom: magnifier + / − in whole steps, the value between them, and "↺ 1×" under them while zoomed. The value
     // shows the target at once; the camera follows within ~1 s. Drawn with the pad, while the live picture shows.
+    // Both buttons disabled while the zoom number is unavailable: the camera takes no zoom now (dual view, for one).
+    const zOff = !zoomSt || zoomSt.state === 'unavailable';
     const zShown = this._zoomTarget !== undefined ? this._zoomTarget : zoom;
     const zBusy = Object.keys(this._busy).some(k => k.startsWith('zoom'));
-    const zpill = E.zoom ? `<div class="zp${zShown > zMin ? ' zoomed' : ''}" role="group" aria-label="Zoom ${fmtZoom(zShown)}">
-            <button type="button" class="zb${this._busy['zoom-in'] ? ' busy' : ''}" data-zoom="in" data-focus="zoom-in" aria-label="Zoom in"${zShown >= zMax ? ' disabled' : ''}><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button>
+    const zpill = E.zoom ? `<div class="zp${zShown > zMin ? ' zoomed' : ''}" role="group" aria-label="${zOff ? 'Zoom unavailable' : `Zoom ${fmtZoom(zShown)}`}">
+            <button type="button" class="zb${this._busy['zoom-in'] ? ' busy' : ''}" data-zoom="in" data-focus="zoom-in" aria-label="Zoom in"${zOff || zShown >= zMax ? ' disabled' : ''}><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button>
             <span class="zv${zBusy ? ' pend' : ''}" aria-live="polite">${escapeHtml(fmtZoom(zShown))}</span>
-            <button type="button" class="zb${this._busy['zoom-out'] ? ' busy' : ''}" data-zoom="out" data-focus="zoom-out" aria-label="Zoom out"${zShown <= zMin ? ' disabled' : ''}><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button>
+            <button type="button" class="zb${this._busy['zoom-out'] ? ' busy' : ''}" data-zoom="out" data-focus="zoom-out" aria-label="Zoom out"${zOff || zShown <= zMin ? ' disabled' : ''}><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button>
             ${zShown > zMin ? `<button type="button" class="zr${this._busy['zoom-reset'] ? ' busy' : ''}" data-zoom="reset" data-focus="zoom-reset" aria-label="Reset zoom to ${fmtZoom(zMin)}"><ha-icon icon="mdi:restore"></ha-icon><span>${escapeHtml(fmtZoom(zMin))}</span></button>` : ''}
           </div>` : '';
     // The message takes the chip line for TOAST_MS: one line, the chips step aside

@@ -55,7 +55,6 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from eufy_home_security import (
-    MAX_ZOOM,
     MIN_ZOOM,
     CaptureStoppedError,
     ClipWriter,
@@ -330,7 +329,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
             raise errors.presets_unsupported()
 
     async def async_zoom(self, direction: str) -> None:
-        """The ``zoom`` action: the live-view zoom one step in or out, within 1x-12x."""
+        """The ``zoom`` action: the live-view zoom one step in or out, within 1x and the
+        model's largest zoom (``Station.max_zoom``)."""
         streams = runtime.streaming(self.coordinator.config_entry)
         if not detections.has_pan_tilt_control(self.coordinator.station, self._serial):
             raise errors.pan_tilt_unsupported()
@@ -341,7 +341,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         ):
             raise errors.zoom_unsupported()
         step = ZOOM_ACTION_STEP if direction == ZOOM_IN else -ZOOM_ACTION_STEP
-        zoom = min(MAX_ZOOM, max(MIN_ZOOM, streams.live_zoom(self._serial) + step))
+        top = self.coordinator.station.max_zoom(self._serial)
+        zoom = min(top, max(MIN_ZOOM, streams.live_zoom(self._serial) + step))
         await ptz.async_set_live_zoom(self.coordinator, self._serial, zoom, SERVICE_ZOOM)
 
     async def async_record(self, duration: int | None = None) -> ServiceResponse:
