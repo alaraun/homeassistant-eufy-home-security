@@ -5,16 +5,21 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
+from types import SimpleNamespace
 
 import pytest
 from conftest import SYNTHETIC, entity_id_for, set_up_warm
 from eufy_home_security import EufySecurity
+from eufy_home_security.p2p.media import parse_audio_frame
+from eufy_home_security.p2p.xzyh import FrameType
+from eufy_home_security.testing import FakeCloud, FakeStation
+from eufy_home_security.testing.cloud import camera_device
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.eufy_home_security import talkback
+from custom_components.eufy_home_security import runtime, talkback
 from custom_components.eufy_home_security.const import CAMERA_KEY
 
 _API = "eufy_home_security/talkback"
@@ -28,11 +33,12 @@ class _SessionProbe:
 
     def __init__(self) -> None:
         self.active = False
+        self.format = SimpleNamespace(sample_rate=16_000, samples_per_frame=1024, bitrate=32_000)
         self.audio = asyncio.Event()
         self.exited = asyncio.Event()
 
     @asynccontextmanager
-    async def async_talkback(self) -> AsyncIterator[_SessionProbe]:
+    async def async_talkback(self, _descriptor: object) -> AsyncIterator[_SessionProbe]:
         self.active = True
         try:
             yield self
@@ -40,7 +46,7 @@ class _SessionProbe:
             self.active = False
             self.exited.set()
 
-    def send(self, aac: bytes) -> None:
+    async def send(self, aac: bytes) -> None:
         assert aac
         self.audio.set()
 
@@ -64,20 +70,27 @@ async def test_only_the_owner_can_send_audio_and_disconnect_releases_talkback(
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
     probe = _SessionProbe()
-    monkeypatch.setattr(talkback, "_target", lambda _hass, _entity: ("test-account", probe))
+    monkeypatch.setattr(
+        talkback,
+        "_target",
+        lambda _hass, _entity: SimpleNamespace(
+            entry_id="test-account", broadcast=probe, descriptor=None
+        ),
+    )
     talkback.async_setup(hass)
     owner = await hass_ws_client(hass)
     other = await hass_ws_client(hass)
-    start = {"id": 1, "type": f"{_API}/start", "entity_id": _ENTITY, "sample_rate": 16000}
+    start = {"id": 1, "type": f"{_API}/start", "entity_id": _ENTITY, "sample_rate": 44100}
     await owner.send_json(start)
     assert (await owner.receive_json())["success"]
     event = (await owner.receive_json())["event"]
     assert event["state"] == "ready"
+    assert event["frame_samples"] == 2822
 
     await other.send_json(start)
     assert (await other.receive_json())["error"]["code"] == "talkback_busy"
     audio = {"type": f"{_API}/audio", "entity_id": _ENTITY, "token": event["token"]}
-    silent = base64.b64encode(bytes(2048)).decode()
+    silent = base64.b64encode(bytes(2 * event["frame_samples"])).decode()
     await other.send_json({"id": 2, **audio, "pcm": silent})
     assert (await other.receive_json())["error"]["code"] == "talkback_inactive"
     await owner.send_json({"id": 2, **audio, "pcm": "bad"})
@@ -104,7 +117,13 @@ async def test_unloading_the_account_ends_talkback_on_an_open_connection(
     entry = await set_up_warm(hass, seed_warm_cache)
     entity = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, CAMERA_KEY)
     probe = _SessionProbe()
-    monkeypatch.setattr(talkback, "_target", lambda _hass, _entity: (entry.entry_id, probe))
+    monkeypatch.setattr(
+        talkback,
+        "_target",
+        lambda _hass, _entity: SimpleNamespace(
+            entry_id=entry.entry_id, broadcast=probe, descriptor=None
+        ),
+    )
     owner = await hass_ws_client(hass)
     await owner.send_json(
         {"id": 1, "type": f"{_API}/start", "entity_id": entity, "sample_rate": 16000}
@@ -117,3 +136,92 @@ async def test_unloading_the_account_ends_talkback_on_an_open_connection(
 
     assert probe.exited.is_set()
     assert (await owner.receive_json())["event"] == {"state": "stopped", "error": None}
+
+
+async def test_supported_doorbell_receives_browser_audio_on_the_shared_live_view(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    fake_cloud: FakeCloud,
+    fake_station: FakeStation,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The registered camera uses the SDK's capability data, encoder format and lease."""
+    serial = "T8210P2000054321"
+    fake_cloud.client_country = "DE"
+    fake_cloud.country_regions = {"DE": "eu"}
+    fake_cloud.devices.append(camera_device(serial, channel=1, name="Doorbell"))
+    entry = await set_up_warm(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    entity = entity_id_for(hass, "camera", serial, CAMERA_KEY)
+    await client.send_json({"id": 1, "type": f"{_API}/status", "entity_id": entity})
+    result = (await client.receive_json())["result"]
+    if not hasattr(FrameType, "START_TALKBACK"):
+        # The published manifest pin predates the speaker. The same registered
+        # device must keep working as a camera while Talk is unavailable.
+        assert result == {"available": False}
+        return
+
+    assert result == {"available": True}
+    ordinary_camera = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, CAMERA_KEY)
+    await client.send_json({"id": 2, "type": f"{_API}/status", "entity_id": ordinary_camera})
+    assert (await client.receive_json())["result"] == {"available": False}
+
+    commands: list[tuple[int, int]] = []
+    audio: list[tuple[int, bytes]] = []
+    received = asyncio.Event()
+    receive_command = fake_station._on_session_frame
+    receive_frame = fake_station._on_frame
+
+    def on_command(kind: int, subheader: bytes, payload: bytes) -> None:
+        if kind in (1005, 1006):
+            commands.append((kind, subheader[2]))
+            fake_station.send_receipt(kind, 0, dev_type=subheader[2])
+        else:
+            receive_command(kind, subheader, payload)
+
+    def on_frame(kind: int, subheader: bytes, payload: bytes) -> None:
+        if kind == FrameType.AUDIO_FRAME:
+            audio.append((subheader[2], parse_audio_frame(payload).data))
+            received.set()
+        else:
+            receive_frame(kind, subheader, payload)
+
+    monkeypatch.setattr(fake_station, "_on_session_frame", on_command)
+    monkeypatch.setattr(fake_station, "_on_frame", on_frame)
+    manager = runtime.streaming(entry)
+    assert manager is not None
+    broadcast = manager.broadcast(serial)
+    assert broadcast is not None
+    async with aclosing(broadcast.subscribe()) as live:
+        assert await anext(live)
+        await client.send_json(
+            {"id": 3, "type": f"{_API}/start", "entity_id": entity, "sample_rate": 16000}
+        )
+        assert (await client.receive_json())["success"]
+        ready = (await client.receive_json())["event"]
+        assert (ready["state"], ready["frame_samples"]) == ("ready", 1024)
+
+        pcm = base64.b64encode(bytes(2 * ready["frame_samples"])).decode()
+        for message_id in range(4, 10):
+            await client.send_json(
+                {
+                    "id": message_id,
+                    "type": f"{_API}/audio",
+                    "entity_id": entity,
+                    "token": ready["token"],
+                    "pcm": pcm,
+                }
+            )
+            assert (await client.receive_json())["success"]
+        await asyncio.wait_for(received.wait(), 3)
+        assert all(channel == 1 and frame.startswith(b"\xff\xf9\x60") for channel, frame in audio)
+
+        await client.close()
+        async with asyncio.timeout(3):
+            while (1006, 1) not in commands:
+                await asyncio.sleep(0.01)
+        assert commands == [(1005, 1), (1006, 1)]
+        assert fake_station.live_opens == [1]
+        assert await anext(live)

@@ -82,6 +82,7 @@ export class Talkback {
       session.source = session.context.createMediaStreamSource(session.mic);
       session.worklet = new AudioWorkletNode(session.context, 'eufy-talkback', {
         channelCount: 1, channelCountMode: 'explicit',
+        processorOptions: { frameSamples: event.frame_samples },
       });
       session.worklet.port.onmessage = ({ data }) => this.send(session, event.token, data);
       session.source.connect(session.worklet);

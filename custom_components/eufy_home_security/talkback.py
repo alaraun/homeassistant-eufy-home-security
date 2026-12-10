@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from importlib.util import find_spec
 from secrets import token_hex
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any
 
 import probatio as vol
 from homeassistant.auth.permissions.const import POLICY_CONTROL
@@ -16,50 +17,54 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util.hass_dict import HassKey
 
+from eufy_home_security.devices.support import Support
 from eufy_home_security.exceptions import EufySecurityError
 
 from . import runtime
 from .camera_target import CameraTargetError, get_camera_target
 from .const import DOMAIN
 
+if TYPE_CHECKING:
+    from eufy_home_security import (  # type: ignore[attr-defined, unused-ignore]
+        StreamBroadcast,
+        Talkback,
+        TalkbackFormat,
+    )
+
 _LOGGER = logging.getLogger(__name__)
 _API = f"{DOMAIN}/talkback"
 _SESSIONS: HassKey[dict[str, _Session]] = HassKey(_API)
-_RATE = 16_000
-_SAMPLES = 1024
-_FRAME_MS = 64
+# Remove this release gate and the attr-defined ignores when the manifest pins the SDK
+# release containing the speaker. With that SDK mypy checks the actual call signatures.
+_SDK_HAS_TALKBACK = find_spec("eufy_home_security.p2p.talkback") is not None
 
 
-class _Speaker(Protocol):
-    @property
-    def active(self) -> bool: ...
-
-    def send(self, aac: bytes) -> None: ...
-
-
-class _LiveTalkback(Protocol):
-    @property
-    def talkback_ready(self) -> bool: ...
-
-    def async_talkback(self) -> AbstractAsyncContextManager[_Speaker]: ...
+@dataclass(frozen=True, slots=True)
+class _Target:
+    entry_id: str
+    broadcast: StreamBroadcast
+    descriptor: Talkback
 
 
 class _Encoder:
     """Use the existing Home Assistant stream dependency to encode mono AAC-LC."""
 
-    def __init__(self, rate: int) -> None:
+    def __init__(self, rate: int, speaker_format: TalkbackFormat) -> None:
         from av import AudioFrame, AudioResampler, CodecContext
 
         self._frame = AudioFrame
         self._rate = rate
         self._resampler = AudioResampler(
-            format="fltp", layout="mono", rate=_RATE, frame_size=_SAMPLES
+            format="fltp",
+            layout="mono",
+            rate=speaker_format.sample_rate,
+            frame_size=speaker_format.samples_per_frame,
         )
         self._codec = CodecContext.create("aac", "w")
         self._codec.format = "fltp"
         self._codec.layout = "mono"
-        self._codec.sample_rate = _RATE
-        self._codec.bit_rate = 16_000
+        self._codec.sample_rate = speaker_format.sample_rate
+        self._codec.bit_rate = speaker_format.bitrate
         self._codec.open()
 
     def encode(self, pcm: bytes) -> list[bytes]:
@@ -73,20 +78,22 @@ class _Encoder:
         ]
 
 
-def _target(hass: HomeAssistant, entity_id: str) -> tuple[str, _LiveTalkback] | None:
+def _target(hass: HomeAssistant, entity_id: str) -> _Target | None:
+    if not _SDK_HAS_TALKBACK:
+        return None
     try:
         entry, station, serial = get_camera_target(hass, entity_id)
     except CameraTargetError:
         return None
-    # The published SDK predates talkback. Keep it usable while the SDK change is reviewed.
-    supports_talkback = getattr(station, "supports_talkback", None)
-    if not callable(supports_talkback) or not supports_talkback(serial):
+    evidence = station.talkback_support(serial)  # type: ignore[attr-defined, unused-ignore]
+    if evidence.support is Support.UNKNOWN:
         return None
+    descriptor = station.talkback(serial)  # type: ignore[attr-defined, unused-ignore]
     manager = runtime.streaming(entry)
     broadcast = manager.broadcast(serial) if manager else None
-    if not callable(getattr(broadcast, "async_talkback", None)):
+    if descriptor is None or broadcast is None:
         return None
-    return entry.entry_id, cast(_LiveTalkback, broadcast)
+    return _Target(entry.entry_id, broadcast, descriptor)
 
 
 class _Session:
@@ -98,19 +105,17 @@ class _Session:
         connection: websocket_api.ActiveConnection,
         request_id: int,
         entity_id: str,
-        entry_id: str,
-        broadcast: _LiveTalkback,
+        target: _Target,
         rate: int,
     ) -> None:
         self.hass = hass
         self.connection = connection
         self.request_id = request_id
         self.entity_id = entity_id
-        self.entry_id = entry_id
-        self.broadcast = broadcast
+        self.target = target
         self.rate = rate
         self.token = token_hex(12)
-        self.byte_count = 2 * round(rate * _FRAME_MS / 1000)
+        self.byte_count = 0
         self.queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=3)
         self.task: asyncio.Task[None] | None = None
         self.ready = False
@@ -140,20 +145,30 @@ class _Session:
         self.queue.put_nowait(pcm)
 
     async def run(self) -> None:
+        broadcast = self.target.broadcast
         try:
             async with asyncio.timeout(6):
-                while not self.broadcast.talkback_ready:
+                while not broadcast.talkback_ready:  # type: ignore[attr-defined, unused-ignore]
                     await asyncio.sleep(0.1)
-            encoder = await self.hass.async_add_executor_job(_Encoder, self.rate)
-            async with self.broadcast.async_talkback() as speaker:
+            async with broadcast.async_talkback(  # type: ignore[attr-defined, unused-ignore]
+                self.target.descriptor
+            ) as speaker:
+                speaker_format = speaker.format
+                frame_samples = round(
+                    self.rate * speaker_format.samples_per_frame / speaker_format.sample_rate
+                )
+                self.byte_count = 2 * frame_samples
+                encoder = await self.hass.async_add_executor_job(
+                    _Encoder, self.rate, speaker_format
+                )
                 self.ready = True
-                self.event(state="ready", token=self.token)
+                self.event(state="ready", token=self.token, frame_samples=frame_samples)
                 while speaker.active:
                     pcm = await asyncio.wait_for(self.queue.get(), timeout=4)
                     for frame in await self.hass.async_add_executor_job(encoder.encode, pcm):
                         if not self.ready or not speaker.active:
                             return
-                        speaker.send(frame)
+                        await speaker.send(frame)
         except TimeoutError:
             self.error = "Talkback timed out. Wait for live video and try again."
         except EufySecurityError:
@@ -209,10 +224,7 @@ def _start(
             msg["id"], "talkback_busy", "Someone is already using this camera's microphone control."
         )
         return
-    entry_id, broadcast = target
-    session = _Session(
-        hass, connection, msg["id"], entity_id, entry_id, broadcast, msg["sample_rate"]
-    )
+    session = _Session(hass, connection, msg["id"], entity_id, target, msg["sample_rate"])
     sessions[entity_id] = session
     connection.subscriptions[msg["id"]] = session.stop
     connection.send_result(msg["id"])
@@ -241,7 +253,7 @@ def _audio(
     ):
         connection.send_error(msg["id"], "talkback_inactive", "The talkback session ended.")
         return
-    if len(msg["pcm"]) > 17_000:
+    if len(msg["pcm"]) > 4 * ((session.byte_count + 2) // 3):
         connection.send_error(msg["id"], "talkback_invalid_audio", "Invalid microphone frame.")
         return
     try:
@@ -267,7 +279,7 @@ async def async_stop_entry(hass: HomeAssistant, entry_id: str) -> None:
     """End this account's microphone sessions before closing its station sessions."""
     tasks = []
     for session in hass.data.get(_SESSIONS, {}).values():
-        if session.entry_id == entry_id:
+        if session.target.entry_id == entry_id:
             session.stop()
             if session.task is not None:
                 tasks.append(session.task)

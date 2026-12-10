@@ -1,7 +1,7 @@
 class TalkbackMicrophone extends AudioWorkletProcessor {
-  constructor() {
+  constructor({ processorOptions }) {
     super();
-    this.samples = Math.round(sampleRate * 0.064);
+    this.samples = processorOptions.frameSamples;
     this.frame = new DataView(new ArrayBuffer(this.samples * 2));
     this.offset = 0;
   }
