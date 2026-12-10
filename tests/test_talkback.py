@@ -206,12 +206,6 @@ async def test_supported_doorbell_receives_browser_audio_on_the_shared_live_view
     entity = entity_id_for(hass, "camera", serial, CAMERA_KEY)
     await client.send_json({"id": 1, "type": f"{_API}/status", "entity_id": entity})
     result = (await client.receive_json())["result"]
-    if not hasattr(FrameType, "START_TALKBACK"):
-        # The published manifest pin predates the speaker. The same registered
-        # device must keep working as a camera while Talk is unavailable.
-        assert result == {"available": False}
-        return
-
     assert result == {"available": True}
     ordinary_camera = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, CAMERA_KEY)
     await client.send_json({"id": 2, "type": f"{_API}/status", "entity_id": ordinary_camera})

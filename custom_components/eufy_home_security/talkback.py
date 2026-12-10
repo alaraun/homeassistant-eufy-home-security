@@ -6,7 +6,6 @@ import asyncio
 import base64
 import logging
 from dataclasses import dataclass
-from importlib.util import find_spec
 from secrets import token_hex
 from typing import TYPE_CHECKING, Any
 
@@ -25,19 +24,12 @@ from .camera_target import CameraTargetError, get_camera_target
 from .const import DOMAIN
 
 if TYPE_CHECKING:
-    from eufy_home_security import (  # type: ignore[attr-defined, unused-ignore]
-        StreamBroadcast,
-        Talkback,
-        TalkbackFormat,
-    )
+    from eufy_home_security import StreamBroadcast, Talkback, TalkbackFormat
 
 _LOGGER = logging.getLogger(__name__)
 _API = f"{DOMAIN}/talkback"
 _SESSIONS: HassKey[dict[str, _Session]] = HassKey(_API)
 _MICROPHONE_IDLE_TIMEOUT = 4.0
-# Remove this release gate and the attr-defined ignores when the manifest pins the SDK
-# release containing the speaker. With that SDK mypy checks the actual call signatures.
-_SDK_HAS_TALKBACK = find_spec("eufy_home_security.p2p.talkback") is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,16 +76,14 @@ class _Encoder:
 
 
 def _target(hass: HomeAssistant, entity_id: str) -> _Target | None:
-    if not _SDK_HAS_TALKBACK:
-        return None
     try:
         entry, station, serial = get_camera_target(hass, entity_id)
     except CameraTargetError:
         return None
-    evidence = station.talkback_support(serial)  # type: ignore[attr-defined, unused-ignore]
+    evidence = station.talkback_support(serial)
     if evidence.support is Support.UNKNOWN:
         return None
-    descriptor = station.talkback(serial)  # type: ignore[attr-defined, unused-ignore]
+    descriptor = station.talkback(serial)
     manager = runtime.streaming(entry)
     broadcast = manager.broadcast(serial) if manager else None
     if descriptor is None or broadcast is None:
@@ -153,11 +143,9 @@ class _Session:
         broadcast = self.target.broadcast
         try:
             async with asyncio.timeout(6):
-                while not broadcast.talkback_ready:  # type: ignore[attr-defined, unused-ignore]
+                while not broadcast.talkback_ready:
                     await asyncio.sleep(0.1)
-            async with broadcast.async_talkback(  # type: ignore[attr-defined, unused-ignore]
-                self.target.descriptor
-            ) as speaker:
+            async with broadcast.async_talkback(self.target.descriptor) as speaker:
                 speaker_format = speaker.format
                 frame_samples = round(
                     self.rate * speaker_format.samples_per_frame / speaker_format.sample_rate

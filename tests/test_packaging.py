@@ -63,7 +63,7 @@ _REQUIRED_MANIFEST_KEYS = (
 # The `mqtt` extra brings the MQTT client the locks served over eufy's broker need, the
 # `rtc` extra the WebRTC link of the experimental WebRTC stations option (aioice).
 # Extras sorted, as `packaging` writes them.
-_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt,rtc]==0.4.24"
+_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt,rtc]==0.4.25"
 # aioice again, on its own: Home Assistant's is_installed ignores extras, so an install
 # that already has the pinned library never gets the `rtc` extra's packages. Its own entry
 # is checked by name and installed at the next start where it is missing. The library's
