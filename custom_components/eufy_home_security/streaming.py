@@ -45,7 +45,7 @@ import hmac
 import ipaddress
 import logging
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -80,6 +80,8 @@ from .const import (
 )
 
 if TYPE_CHECKING:
+    from eufy_home_security.p2p.media import MediaFrame
+
     from .runtime import EufyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -140,6 +142,25 @@ class StreamRegistry:
             self.watching.pop(device_sn, None)
         if self.watched(device_sn) != before and self.on_watch_change is not None:
             self.on_watch_change(device_sn)
+
+
+class _ClosingStream:
+    """A camera's live stream that calls ``on_close`` once the library has closed it."""
+
+    __slots__ = ("_on_close", "_stream")
+
+    def __init__(self, stream: FrameStream, on_close: Callable[[], None]) -> None:
+        self._stream = stream
+        self._on_close = on_close
+
+    def __aiter__(self) -> AsyncIterator[MediaFrame]:
+        return self._stream.__aiter__()
+
+    async def aclose(self) -> None:
+        try:
+            await self._stream.aclose()
+        finally:
+            self._on_close()
 
 
 def streaming_signal(device_sn: str) -> str:
@@ -506,6 +527,11 @@ class StreamManager:
     @callback
     def _async_zoom_to(self, device_sn: str, zoom: float) -> None:
         self._live_zooms[device_sn] = zoom
+        self._async_tell_zoom(device_sn)
+
+    @callback
+    def _async_tell_zoom(self, device_sn: str) -> None:
+        """Tell ``device_sn``'s zoom entity its zoom or the library's zoom refusal changed."""
         async_dispatcher_send(self._hass, detections.zoom_signal(self._entry.entry_id, device_sn))
 
     async def _async_open(self, station: Station, device_sn: str) -> FrameStream:
@@ -517,13 +543,17 @@ class StreamManager:
         reports during the open are ignored (:meth:`async_apply_zoom_report`), so the
         camera's reset cannot replace the stored zoom before it is sent. ``wait=True``
         lets a view past the session budget wait for a session (up to the library's
-        first-frame timeout) rather than fail at once.
+        first-frame timeout) rather than fail at once. The zoom entity is told after the
+        open and after the stream's close, a close of an open cancelled while zooming
+        included: ``Station.zoom_refusal`` follows the live views open.
         """
         self._opening.add(device_sn)
         try:
-            return await self._async_open_zoomed(station, device_sn)
+            stream = await self._async_open_zoomed(station, device_sn)
         finally:
             self._opening.discard(device_sn)
+        self._async_tell_zoom(device_sn)
+        return _ClosingStream(stream, lambda: self._async_tell_zoom(device_sn))
 
     async def _async_open_zoomed(self, station: Station, device_sn: str) -> FrameStream:
         preset = self.live_preset(device_sn)
@@ -540,7 +570,7 @@ class StreamManager:
                 errors.failure_reason(err),
             )
         except asyncio.CancelledError:
-            await stream.aclose()
+            await _ClosingStream(stream, lambda: self._async_tell_zoom(device_sn)).aclose()
             raise
         else:
             _LOGGER.debug("Live stream of %s opened at zoom %g", redact_serial(device_sn), zoom)

@@ -1,16 +1,18 @@
 """Pan/tilt, go-to, zoom and preset-edit calls shared by the entities and the camera actions.
 
-Each call maps the library's errors to the integration's translated ones. The
-pan/tilt buttons, the "Save current view" button, the live-view zoom number and the
-camera entity's ``pan_tilt``, ``goto_preset``, ``zoom``, ``save_preset`` and
-``delete_preset`` actions all go through here, so a card and an entity say the same
-thing about a failure. Nothing is sent for a refusal the library raises before
-sending (a capture holding the camera, an unset slot, dual view, a full camera).
-A ``CommandUnsupportedError`` is the station's own refusal of a command it sent on
-(receipt -108): it is caught before ``UnsupportedError`` and ``CommandError``, both of
-which it also is, so it is never reported as a refusal before sending. An
-``UnsupportedConnInitError`` (the station's handshake reply has a form the library does
-not read) is caught before ``UnsupportedError`` too: it names the station
+Each call maps the library's errors to the integration's translated ones. The pan/tilt
+buttons, the "Save current view" button, the live-view zoom number and the camera
+entity's ``pan_tilt``, ``goto_preset``, ``zoom``, ``save_preset`` and ``delete_preset``
+actions all go through here, so a card and an entity say the same thing about a failure.
+Nothing is sent for a refusal the library raises before sending (a capture holding the
+camera, an unset slot, dual view, a live view of a camera's fixed lens alone, a full
+camera). A zoom is checked here first, in the library's order: its refusal
+(``Station.zoom_refusal``), then the model's range. A ``CommandUnsupportedError`` is the
+station's own refusal of a command it sent on (receipt -108): it is caught before
+``UnsupportedError`` and ``CommandError``, both of which it also is, so it is never
+reported as a refusal before sending. An ``UnsupportedConnInitError`` (the station's
+handshake reply has a form the library does not read) is caught before
+``UnsupportedError`` too: it names the station
 (:func:`errors.station_connection_unsupported`), never a slot or model refusal. An
 ``AccountRejectedError`` (-104) is caught before ``CommandError``: the account hint of a
 setting write, not the camera's own refusal.
@@ -22,6 +24,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from eufy_home_security import (
+    MIN_ZOOM,
     AccountRejectedError,
     CommandError,
     CommandNotAppliedError,
@@ -34,6 +37,7 @@ from eufy_home_security import (
     PtzActionUnsupportedError,
     UnsupportedConnInitError,
     UnsupportedError,
+    ZoomRefusedError,
     redact_serial,
 )
 
@@ -163,6 +167,19 @@ async def async_set_live_zoom(
         return
     serial = redact_serial(device_sn)
     try:
+        refusal = coordinator.station.zoom_refusal(device_sn)
+    except UnsupportedError as err:
+        # A camera the library cannot address (no channel): no zoom for it.
+        _LOGGER.debug("Zoom of %s refused: %s, nothing sent", serial, errors.failure_reason(err))
+        raise errors.zoom_unsupported() from err
+    if refusal is not None:
+        _LOGGER.debug("Zoom of %s refused: %s, nothing sent", serial, refusal)
+        raise errors.zoom_refused(refusal)
+    top = coordinator.station.max_zoom(device_sn)
+    if not MIN_ZOOM <= zoom <= top:
+        _LOGGER.debug("Zoom %g of %s refused: out of the model's range", zoom, serial)
+        raise errors.zoom_out_of_range(top)
+    try:
         zoomed = await streams.async_set_live_zoom(device_sn, zoom)
     except DeviceBusyError as err:
         _LOGGER.debug("Zoom of %s refused: camera busy, nothing sent", serial)
@@ -171,6 +188,9 @@ async def async_set_live_zoom(
         raise _not_handled("Zoom", serial, err) from err
     except UnsupportedConnInitError as err:
         raise _connection_unsupported(coordinator, "Zoom", serial) from err
+    except ZoomRefusedError as err:
+        _LOGGER.debug("Zoom of %s refused: %s", serial, errors.failure_reason(err))
+        raise errors.zoom_refused(err.reason) from err
     except UnsupportedError as err:
         _LOGGER.debug("Zoom of %s refused: %s", serial, errors.failure_reason(err))
         raise errors.zoom_needs_single_view() from err

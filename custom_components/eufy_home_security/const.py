@@ -343,6 +343,10 @@ EXC_PAN_TILT_UNSUPPORTED: Final = "pan_tilt_unsupported"
 # The zoom action on a pan/tilt camera whose model has no zoom.
 EXC_ZOOM_UNSUPPORTED: Final = "zoom_unsupported"
 EXC_ZOOM_NEEDS_SINGLE_VIEW: Final = "zoom_needs_single_view"
+# A zoom the library refused while the camera's live view shows its fixed lens alone.
+EXC_ZOOM_FIXED_LENS_VIEW: Final = "zoom_fixed_lens_view"
+# A zoom outside 1x to the model's largest zoom (``Station.max_zoom``).
+EXC_ZOOM_OUT_OF_RANGE: Final = "zoom_out_of_range"
 # A camera command the station refused with receipt -108: it does not handle it.
 EXC_PTZ_COMMAND_NOT_HANDLED: Final = "ptz_command_not_handled"
 # A save into a camera that already stores its most slots; nothing was sent when the
