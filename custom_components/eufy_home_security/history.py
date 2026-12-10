@@ -14,14 +14,19 @@ event, ``live`` or ``preset_<n>``. A detection's trigger frame overwrites its th
 
 Videos sit beside the stills under the same name with ``.mp4``: a HomeBase recording
 (``recordings.py``) takes the stamp and kind of its detection's still, so a browser
-pairs the two by name; a live clip of the ``record`` action is ``live``.
+pairs the two by name; a live clip of the ``record`` action is ``live``. A recording
+whose video codec changes midway is stored as one MP4 per section (the library's
+``ClipSection``, one codec each): the first under that name, each later one under that
+name's moment plus the section's offset into the recording.
 
 - **Writes never block the loop.** One executor write at a time per file; stills that
   arrive during a write coalesce to the newest. Files are written by temp file and
   rename, mode 0644, so a failed write never leaves a torn JPEG.
-- **Videos are never encoded.** A clip's MPEG-TS goes to a hidden ``.part`` file in the
-  camera folder, Home Assistant's ffmpeg copies its streams into an MP4 (``-c copy``,
-  bounded), and the MP4 is renamed into place. Any failure removes both temp files.
+- **Videos are never encoded.** A clip's MPEG-TS goes to a hidden ``.part`` file per
+  section in the camera folder, Home Assistant's ffmpeg copies its streams into an MP4
+  (``-c copy``, bounded), and the MP4 is renamed into place. Any failure removes every
+  temp file. An MP4 is never overwritten: a name a file already holds moves on by a
+  second.
 - **Retention.** History files dated before the kept days are deleted at setup and
   once a day, by the date in their name, and ``.part`` files left over a day; a camera
   folder left empty is removed. Other files are never touched.
@@ -50,7 +55,14 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 from homeassistant.util.package import is_docker_env
 
-from eufy_home_security import ClipWriter, MediaClip, VideoCodec, redact_serial
+from eufy_home_security import (
+    ClipSection,
+    ClipWriter,
+    MediaClip,
+    SectionCallback,
+    VideoCodec,
+    redact_serial,
+)
 
 from . import snapshots
 from .const import CLIP_REMUX_TIMEOUT_SECONDS, DOMAIN
@@ -96,10 +108,17 @@ class IncompleteClipError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class SavedClip:
-    """A clip stored in the history: its MP4 and what the library wrote."""
+    """A clip stored in the history: its MP4, the MP4s of its later sections, and what
+    the library wrote."""
 
     path: Path
     clip: MediaClip
+    sections: tuple[Path, ...] = ()
+
+
+type ClipProducer = Callable[[ClipWriter, SectionCallback], Awaitable[MediaClip]]
+"""A library call that writes a clip's MPEG-TS through ``write`` and passes
+``on_section`` on (a recording download); a live capture leaves it unused."""
 
 
 def media_dir(hass: HomeAssistant) -> Path:
@@ -291,19 +310,24 @@ class EventHistory:
     async def async_save_clip(
         self,
         device_sn: str,
-        produce: Callable[[ClipWriter], Awaitable[MediaClip]],
+        produce: ClipProducer,
         *,
         kind: str,
         moment: datetime | None = None,
         require_complete: bool = False,
     ) -> SavedClip:
-        """Store the clip ``produce(write)`` writes as the camera's MP4 of ``kind``.
+        """Store the clip ``produce(write, on_section)`` writes as the camera's MP4 of
+        ``kind``.
 
         ``produce`` is a library call (a recording download or a live capture) that
         writes MPEG-TS through ``write``. The TS lands in a hidden ``.part`` file in
         the camera folder, ffmpeg copies it into an MP4 (no encode), and the MP4 is
         renamed to ``<stamp>_<camera>_<kind>.mp4``, mode 0644. ``moment`` names it;
-        None takes the clip's own ``started_at``, else now.
+        None takes the clip's own ``started_at``, else now. Each later section of the
+        clip (a video-codec change, announced through ``on_section``) gets a part file
+        and an MP4 of its own, tagged by its own codec and named by
+        :func:`section_moments`. A name an existing file holds moves on by a second
+        (every name is chosen before the first MP4 is renamed into place).
 
         Raises what ``produce`` raises, :class:`IncompleteClipError` for a clip that
         ``require_complete`` and is not, :class:`ClipStoreError` for a failed remux,
@@ -313,40 +337,75 @@ class EventHistory:
             raise ClipStoreError("the event history is off")
         name = self.camera_folder(device_sn)
         folder = self._root / name
-        ts_path, handle = await self._hass.async_add_executor_job(_open_part, folder, ".ts")
-        mp4_tmp = ts_path.with_name(
-            ts_path.name.removesuffix(f".ts{_PART_SUFFIX}") + f"{CLIP_SUFFIX}{_PART_SUFFIX}"
-        )
+        parts: list[tuple[Path, IO[bytes]]] = []
+        mp4_tmps: list[Path] = []
+        published: list[Path] = []
         try:
             try:
+                await self._async_open_part(folder, parts)
 
                 async def write(chunk: bytes) -> None:
-                    await self._hass.async_add_executor_job(handle.write, chunk)
+                    await self._hass.async_add_executor_job(parts[-1][1].write, chunk)
 
-                clip = await produce(write)
+                async def on_section(section: ClipSection) -> None:
+                    # The first section goes to the part file already open.
+                    if section.index:
+                        await self._async_open_part(folder, parts)
+
+                clip = await produce(write, on_section)
             finally:
-                await self._hass.async_add_executor_job(handle.close)
+                for _part, handle in parts:
+                    await self._hass.async_add_executor_job(handle.close)
             if require_complete and not clip.complete:
                 raise IncompleteClipError(clip)
             when = moment or clip.started_at or dt_util.utcnow()
-            path = history_path(self._root, name, dt_util.as_local(when), kind, CLIP_SUFFIX)
-            await _async_remux(
-                snapshots.ffmpeg_command(self._hass), ts_path, mp4_tmp, codec=clip.codec
+            moments = section_moments(when, clip.sections)
+            for index, (part, _handle) in enumerate(parts):
+                mp4_tmps.append(
+                    part.with_name(
+                        part.name.removesuffix(f".ts{_PART_SUFFIX}")
+                        + f"{CLIP_SUFFIX}{_PART_SUFFIX}"
+                    )
+                )
+                codec = clip.sections[index].codec if clip.sections else clip.codec
+                await _async_remux(
+                    snapshots.ffmpeg_command(self._hass), part, mp4_tmps[-1], codec=codec
+                )
+            targets = await self._hass.async_add_executor_job(
+                _free_paths, self._root, name, kind, moments
             )
-            await self._hass.async_add_executor_job(_publish, mp4_tmp, path)
+            for tmp, path in zip(mp4_tmps, targets, strict=True):
+                # Noted before the rename: a cancel lets a running rename finish, and the
+                # cleanup removes the temp file before the MP4, so neither is left.
+                published.append(path)
+                await self._hass.async_add_executor_job(_publish, tmp, path)
         except BaseException:
-            await asyncio.shield(self._hass.async_add_executor_job(_remove, ts_path, mp4_tmp))
+            leftovers = [part for part, _h in parts] + mp4_tmps + published
+            await asyncio.shield(self._hass.async_add_executor_job(_remove, *leftovers))
             raise
-        await self._hass.async_add_executor_job(_remove, ts_path)
+        await self._hass.async_add_executor_job(_remove, *(part for part, _h in parts))
         _LOGGER.debug(
-            "Event history: %s clip of %s stored, %d frames, %.1f s, complete %s",
+            "Event history: %s clip of %s stored, %d frames, %.1f s, %d file(s), complete %s",
             kind,
             redact_serial(device_sn),
             clip.video_frames,
             clip.duration_s,
+            len(published),
             clip.complete,
         )
-        return SavedClip(path, clip)
+        return SavedClip(published[0], clip, tuple(published[1:]))
+
+    async def _async_open_part(self, folder: Path, parts: list[tuple[Path, IO[bytes]]]) -> None:
+        """Open a new part file in ``folder`` and add it to ``parts``; one opened while
+        the caller is cancelled is added too, so the cleanup closes and removes it."""
+        opening = self._hass.async_add_executor_job(_open_part, folder, ".ts")
+        try:
+            part = await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            with contextlib.suppress(OSError):
+                parts.append(await opening)
+            raise
+        parts.append(part)
 
     async def _async_write(self, path: Path, device_sn: str) -> None:
         try:
@@ -381,6 +440,18 @@ class EventHistory:
             _LOGGER.warning("Could not prune the event history under %s: %s", self._root, err)
 
 
+def section_moments(first: datetime, sections: Sequence[ClipSection]) -> list[datetime]:
+    """The moment each section's MP4 is named by: ``first`` for the first section, and
+    ``first`` plus its whole seconds into the clip for each later one, at least one
+    second after the one before, so no two names collide."""
+    moments = [first]
+    for section in sections[1:]:
+        moments.append(
+            max(moments[-1] + timedelta(seconds=1), first + timedelta(seconds=int(section.start_s)))
+        )
+    return moments
+
+
 def _expired(item: Path, oldest: date) -> bool:
     """Whether ``item`` is a history file dated before ``oldest``, or a stale temp file."""
     if match := _FILE.fullmatch(item.name):
@@ -412,6 +483,24 @@ def _publish(tmp: Path, path: Path) -> None:
     """Make ``tmp`` readable (0644) and rename it to ``path``."""
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
+
+
+def _free_paths(root: Path, camera_name: str, kind: str, moments: Sequence[datetime]) -> list[Path]:
+    """The MP4 path of each of ``moments``, in order and each at least a second after the
+    one before: a name an existing file holds moves on by a second, so no MP4 is
+    overwritten. The names are not reserved: two saves of one camera and kind at once
+    can pick the same name when their moments fall in the same second. Blocking."""
+    paths: list[Path] = []
+    previous: datetime | None = None
+    for moment in moments:
+        at = moment if previous is None else max(moment, previous + timedelta(seconds=1))
+        while os.path.lexists(
+            path := history_path(root, camera_name, dt_util.as_local(at), kind, CLIP_SUFFIX)
+        ):
+            at += timedelta(seconds=1)
+        paths.append(path)
+        previous = at
+    return paths
 
 
 def _remove(*paths: Path | None) -> None:

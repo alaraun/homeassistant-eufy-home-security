@@ -36,10 +36,14 @@ on Home Assistant's network needed eufy's servers because its LAN reply did not 
 for a station reached over WebRTC, `rtc` how far its connects got: steps, answer codes and
 candidate types, no addresses), LAN warnings, storage figures, event-video copy counters
 (`recording_sync`; each camera's recordings given up for Local Advanced Encryption in
-`pin_protected_by_camera`), cloud push state (`push`), whether the security mode in force
-sends each device's detections (`detection_delivery`), whether each camera gets a live
-stream and why (`live_support`: its grade, `verified`, `declared` or `unknown`, and the
-library's reason), options, `models` (how the library knows each product code; see
+`pin_protected_by_camera`; `codec_changes` counts the MP4s the sync stored after a
+recording's first because its video codec changed,
+`station_recordings.fetch_codec_changes` those a Save stored, and
+`station_recordings.plays.codec_changes` the changes plays went on past), cloud push state
+(`push`), whether the security mode in force sends each device's detections
+(`detection_delivery`), whether each camera gets a live stream and why (`live_support`:
+its grade, `verified`, `declared` or `unknown`, and the library's reason), options,
+`models` (how the library knows each product code; see
 [devices.md](devices.md#other-models)), `skipped_devices` (each device the integration
 builds nothing for, by shortened serial, and the library's reason: `webrtc_only` and
 `rtc_unavailable` are the stations of the three WebRTC repairs below and their devices)

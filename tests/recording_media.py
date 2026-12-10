@@ -2,7 +2,8 @@
 
 ``make_ts`` encodes each part at its own picture size and joins them into one TS on one
 timeline, the way a camera that changes resolution mid-recording streams: every
-keyframe carries its parameter sets in-band.
+keyframe carries its parameter sets in-band. ``make_sections`` joins TS sections of
+different codecs, as the library writes a recording whose video codec changes midway.
 """
 
 from __future__ import annotations
@@ -101,11 +102,18 @@ def make_ts(
     audio: bool = True,
     start: int = 900_000,
     bframes: int = 0,
+    tables_version: int = 0,
 ) -> bytes:
     """The parts joined into one TS whose first video DTS is ``start`` ticks (90 kHz);
-    ``bframes`` B-frames between references (H.264)."""
+    ``bframes`` B-frames between references (H.264); ``tables_version`` the PAT/PMT
+    version."""
     out_buffer = io.BytesIO()
-    out = av.open(out_buffer, mode="w", format="mpegts")
+    out = av.open(
+        out_buffer,
+        mode="w",
+        format="mpegts",
+        options={"tables_version": str(tables_version)},
+    )
     template_video = template_audio = None
     out_video = out_audio = None
     offset = start
@@ -145,6 +153,28 @@ def make_ts(
         source.close()
     out.close()
     return out_buffer.getvalue()
+
+
+@functools.cache
+def make_sections(
+    sections: Sequence[tuple[str, Part | tuple[Part, ...]]],
+    *,
+    fps: int = 15,
+    gop: int = 15,
+    start: int = 900_000,
+) -> tuple[bytes, tuple[int, ...]]:
+    """One TS section per ``(codec, parts)`` on one clock, each with its own tables (the
+    PMT version raised by one per section) and continuity counters, joined; with each
+    section's byte offset."""
+    data = b""
+    offsets: list[int] = []
+    at = start
+    for index, (codec, parts) in enumerate(sections):
+        group = parts if isinstance(parts, tuple) else (parts,)
+        offsets.append(len(data))
+        data += make_ts(group, codec=codec, fps=fps, gop=gop, start=at, tables_version=index)
+        at += sum(round(part.seconds * fps) for part in group) * 90_000 // fps
+    return data, tuple(offsets)
 
 
 def split_at(data: bytes, seconds: float) -> int:

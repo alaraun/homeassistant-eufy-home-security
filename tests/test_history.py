@@ -7,14 +7,16 @@ its own media folder (conftest's ``_media_dir_per_test``).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import stat
+import threading
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import IO, Any, Final
 
 import pytest
 from conftest import (
@@ -26,11 +28,13 @@ from conftest import (
     wait_until,
 )
 from eufy_home_security import (
+    ClipSection,
     ClipWriter,
     DetectionType,
     DeviceTimeoutError,
     EufySecurity,
     MediaClip,
+    SectionCallback,
     VideoCodec,
 )
 from eufy_home_security.testing import FakeCloud, FakeStation, camera_device
@@ -395,8 +399,8 @@ def _clip(**fields: Any) -> MediaClip:
     return MediaClip(**values)
 
 
-def _producer(clip: MediaClip, chunks: int = 2) -> Callable[[ClipWriter], Awaitable[MediaClip]]:
-    async def produce(write: ClipWriter) -> MediaClip:
+def _producer(clip: MediaClip, chunks: int = 2) -> history.ClipProducer:
+    async def produce(write: ClipWriter, _on_section: SectionCallback) -> MediaClip:
         for _ in range(chunks):
             await write(TS_BYTES)
         return clip
@@ -404,7 +408,28 @@ def _producer(clip: MediaClip, chunks: int = 2) -> Callable[[ClipWriter], Awaita
     return produce
 
 
-async def _failing_producer(write: ClipWriter) -> MediaClip:
+def _section(index: int, codec: VideoCodec, start_s: float) -> ClipSection:
+    return ClipSection(
+        index=index, codec=codec, width=960, height=1080, byte_offset=0, start_s=start_s
+    )
+
+
+def _sectioned_producer(
+    clip: MediaClip, chunks: list[list[bytes]]
+) -> Callable[[ClipWriter, SectionCallback], Awaitable[MediaClip]]:
+    """Announces each of ``clip.sections`` and writes its chunks, as a download does."""
+
+    async def produce(write: ClipWriter, on_section: SectionCallback) -> MediaClip:
+        for section, data in zip(clip.sections, chunks, strict=True):
+            await on_section(section)
+            for chunk in data:
+                await write(chunk)
+        return clip
+
+    return produce
+
+
+async def _failing_producer(write: ClipWriter, _on_section: SectionCallback) -> MediaClip:
     await write(TS_BYTES)
     raise DeviceTimeoutError("no keyframe")
 
@@ -453,6 +478,252 @@ async def test_a_clip_is_remuxed_by_stream_copy_and_renamed_into_place(
     assert history.media_content_id(hass, expected) == (
         f"media-source://media_source/local/{DOMAIN}/{CAMERA_NAME}/{expected.name}"
     )
+    await _unload(hass, entry)
+
+
+async def test_a_clip_in_sections_is_stored_as_one_mp4_per_section_tagged_by_its_codec(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A recording whose codec changes midway: each section's TS goes to a part file of
+    its own and is remuxed with its own codec's tag (``hvc1`` for HEVC only); the first
+    MP4 is named by the moment, the next by the moment plus its whole seconds into the
+    clip, and no temp file is left."""
+    argv_log = tmp_path / "argv.jsonl"
+    monkeypatch.setenv("FAKE_FFMPEG_ARGV", str(argv_log))
+    entry = await set_up_warm(hass, seed_warm_cache)
+    moment = dt_util.utcnow().replace(microsecond=0)
+    clip = _clip(sections=(_section(0, VideoCodec.HEVC, 0.0), _section(1, VideoCodec.H264, 3.96)))
+    second_ts = b"\x47SECOND-SECTION"
+
+    saved = await _history(entry).async_save_clip(
+        SYNTHETIC.camera_sn,
+        _sectioned_producer(clip, [[TS_BYTES, TS_BYTES], [second_ts]]),
+        kind="person",
+        moment=moment,
+    )
+
+    folder = history.history_dir(hass) / CAMERA_NAME
+    first = history.history_path(
+        history.history_dir(hass), CAMERA_NAME, dt_util.as_local(moment), "person", ".mp4"
+    )
+    later = history.history_path(
+        history.history_dir(hass),
+        CAMERA_NAME,
+        dt_util.as_local(moment + timedelta(seconds=3)),
+        "person",
+        ".mp4",
+    )
+    assert (saved.path, saved.sections) == (first, (later,))
+    assert first.read_bytes() == REMUX_MAGIC + TS_BYTES * 2
+    assert later.read_bytes() == REMUX_MAGIC + second_ts
+    assert sorted(_files(hass)) == sorted([first, later])
+    assert all(path.parent == folder for path in _files(hass))
+    runs = [json.loads(line) for line in argv_log.read_text().splitlines()]
+    assert ["-tag:v", "hvc1"] == runs[0][10:12]
+    assert "-tag:v" not in runs[1]
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("starts", "seconds"),
+    [((0.0, 3.96, 9.2), (0, 3, 9)), ((0.0, 0.4, 0.9), (0, 1, 2)), ((0.0, 1.0), (0, 1))],
+    ids=["whole-seconds", "within-a-second", "one-second-in"],
+)
+def test_each_section_is_named_by_its_start_and_never_by_an_earlier_name(
+    starts: tuple[float, ...], seconds: tuple[int, ...]
+) -> None:
+    """A later section takes the first name's moment plus its whole seconds into the
+    clip, at least one second past the section before it."""
+    first = datetime(2026, 9, 29, 6, 1, 2, 700_000, tzinfo=dt_util.UTC)
+    sections = [_section(i, VideoCodec.H264, at) for i, at in enumerate(starts)]
+
+    assert history.section_moments(first, sections) == [
+        first + timedelta(seconds=s) for s in seconds
+    ]
+
+
+@pytest.mark.parametrize("failure", ["remux", "publish"])
+async def test_a_failed_later_section_keeps_no_file(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    """The first section's MP4 is not kept when a later section fails to remux or to
+    be published."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    clip = _clip(sections=(_section(0, VideoCodec.HEVC, 0.0), _section(1, VideoCodec.H264, 3.0)))
+    later = [TS_BYTES]
+    expected: type[BaseException] = OSError
+    if failure == "remux":
+        later = [b"not a transport stream"]
+        expected = history.ClipStoreError
+    else:
+        real_publish = history._publish
+        published: list[Path] = []
+
+        def publish_once(tmp: Path, path: Path) -> None:
+            if published:
+                raise OSError("disk full")
+            real_publish(tmp, path)
+            published.append(path)
+
+        monkeypatch.setattr(history, "_publish", publish_once)
+
+    with pytest.raises(expected):
+        await _history(entry).async_save_clip(
+            SYNTHETIC.camera_sn,
+            _sectioned_producer(clip, [[TS_BYTES], later]),
+            kind="person",
+        )
+
+    assert _files(hass) == []
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("starts", "taken", "named"),
+    [
+        ((), (0,), (1,)),
+        ((0.0, 3.0), (0, 3), (1, 4)),
+        ((0.0, 3.0), (3, 4), (0, 5)),
+        ((0.0, 1.0), (0, 1, 2), (3, 4)),
+    ],
+    ids=["one-file", "both-taken", "later-taken-twice", "first-moved-past-the-later"],
+)
+async def test_a_clip_never_overwrites_an_mp4_a_name_of_it_would_take(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    starts: tuple[float, ...],
+    taken: tuple[int, ...],
+    named: tuple[int, ...],
+) -> None:
+    """A name an existing MP4 holds moves on by a second, each later section's at least
+    a second past the name before it; the existing files keep their bytes."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    moment = dt_util.utcnow().replace(microsecond=0)
+
+    def path(seconds: int) -> Path:
+        at = dt_util.as_local(moment + timedelta(seconds=seconds))
+        return history.history_path(history.history_dir(hass), CAMERA_NAME, at, "person", ".mp4")
+
+    for seconds in taken:
+        path(seconds).parent.mkdir(parents=True, exist_ok=True)
+        path(seconds).write_bytes(b"another recording")
+    sections = tuple(_section(i, VideoCodec.H264, at) for i, at in enumerate(starts))
+    clip = _clip(sections=sections)
+    chunks = [[TS_BYTES] for _ in sections]
+    produce = _sectioned_producer(clip, chunks) if sections else _producer(clip, 1)
+
+    saved = await _history(entry).async_save_clip(
+        SYNTHETIC.camera_sn, produce, kind="person", moment=moment
+    )
+
+    assert (saved.path, *saved.sections) == tuple(path(seconds) for seconds in named)
+    assert all(path(seconds).read_bytes() == b"another recording" for seconds in taken)
+    assert all(path(seconds).read_bytes() == REMUX_MAGIC + TS_BYTES for seconds in named)
+    await _unload(hass, entry)
+
+
+async def test_a_cancel_while_a_later_part_opens_leaves_no_part_and_no_open_file(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A save cancelled while a later section's part file is being opened closes and
+    removes that part too once it is open."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    real_open = history._open_part
+    opening, release = threading.Event(), threading.Event()
+    handles: list[IO[bytes]] = []
+
+    def open_part(folder: Path, suffix: str) -> tuple[Path, IO[bytes]]:
+        if handles:
+            opening.set()
+            assert release.wait(5)
+        part = real_open(folder, suffix)
+        handles.append(part[1])
+        return part
+
+    monkeypatch.setattr(history, "_open_part", open_part)
+    clip = _clip(sections=(_section(0, VideoCodec.HEVC, 0.0), _section(1, VideoCodec.H264, 3.0)))
+    task = asyncio.get_running_loop().create_task(
+        _history(entry).async_save_clip(
+            SYNTHETIC.camera_sn,
+            _sectioned_producer(clip, [[TS_BYTES], [TS_BYTES]]),
+            kind="person",
+        )
+    )
+    assert await hass.async_add_executor_job(opening.wait, 5)
+
+    task.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await hass.async_block_till_done()
+
+    assert len(handles) == 2
+    assert all(handle.closed for handle in handles)
+    assert _files(hass) == []
+    await _unload(hass, entry)
+
+
+async def test_a_cancel_during_the_rename_keeps_no_mp4_and_a_retry_takes_the_same_name(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A save cancelled while its MP4 is renamed into place removes the MP4 the rename
+    left, so a retry stores one MP4 under the same name."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    real_publish = history._publish
+    renamed, release = threading.Event(), threading.Event()
+
+    def publish(tmp: Path, path: Path) -> None:
+        real_publish(tmp, path)
+        if not renamed.is_set():
+            # The rename is done; its executor job has not returned yet.
+            renamed.set()
+            assert release.wait(5)
+
+    monkeypatch.setattr(history, "_publish", publish)
+    moment = dt_util.utcnow().replace(microsecond=0)
+    task = asyncio.get_running_loop().create_task(
+        _history(entry).async_save_clip(
+            SYNTHETIC.camera_sn, _producer(_clip()), kind="person", moment=moment
+        )
+    )
+    assert await hass.async_add_executor_job(renamed.wait, 5)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    await hass.async_block_till_done()
+    assert _files(hass) == []
+
+    saved = await _history(entry).async_save_clip(
+        SYNTHETIC.camera_sn, _producer(_clip()), kind="person", moment=moment
+    )
+
+    expected = history.history_path(
+        history.history_dir(hass), CAMERA_NAME, dt_util.as_local(moment), "person", ".mp4"
+    )
+    assert (saved.path, _files(hass)) == (expected, [expected])
     await _unload(hass, entry)
 
 

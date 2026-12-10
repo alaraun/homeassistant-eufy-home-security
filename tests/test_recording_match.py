@@ -38,6 +38,7 @@ from eufy_home_security import (
     PushMessageType,
     PushPictureSource,
     RecordNotFoundError,
+    SectionCallback,
     SecurityEvent,
     Station,
     UnsupportedError,
@@ -254,10 +255,15 @@ def _count_downloads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     real = Station.async_download_recording
 
     async def counting(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
-        return await real(self, record, write, wait=wait)
+        return await real(self, record, write, wait=wait, on_section=on_section)
 
     monkeypatch.setattr(Station, "async_download_recording", counting)
     return calls
@@ -789,12 +795,17 @@ async def test_a_pass_asked_during_a_matched_copy_runs_after_it(
     real = Station.async_download_recording
 
     async def slow(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
         started_download.set()
         await released.wait()
-        return await real(self, record, write, wait=wait)
+        return await real(self, record, write, wait=wait, on_section=on_section)
 
     monkeypatch.setattr(Station, "async_download_recording", slow)
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON)
@@ -1089,14 +1100,19 @@ async def test_a_match_during_a_running_copy_waits_for_it(
     real = Station.async_download_recording
 
     async def held(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
         active.append(record.record_id)
         most[0] = max(most[0], len(active))
         try:
             await released.wait()
-            return await real(self, record, write, wait=wait)
+            return await real(self, record, write, wait=wait, on_section=on_section)
         finally:
             active.remove(record.record_id)
 
@@ -1178,7 +1194,12 @@ async def test_a_second_detection_does_not_retry_a_failed_copy_of_its_recording_
     calls: list[int] = []
 
     async def failing(
-        self: Station, record: HistoryRecord, write: ClipWriter, *, wait: bool = True
+        self: Station,
+        record: HistoryRecord,
+        write: ClipWriter,
+        *,
+        wait: bool = True,
+        on_section: SectionCallback | None = None,
     ) -> MediaClip:
         calls.append(record.record_id)
         raise DeviceTimeoutError("no reply")

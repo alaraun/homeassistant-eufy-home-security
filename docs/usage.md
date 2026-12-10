@@ -509,15 +509,20 @@ from then on is copied into the event history as an MP4:
   matched, once those are done, so a later detection that shows it names the video too)
   and after a copy pass already running; the 15-minute pass copies the rest.
 - Named like the event's image (same date, time and kind), so the two sit side by
-  side; a recording whose image was not saved is named by its start, kind `event`.
+  side; a recording whose image was not saved is named by its start, kind `event`. A
+  name another MP4 already holds moves on by a second: no video is overwritten.
 - The HomeBase plays the recording off its own storage: no camera is woken. Each copy
   uses one session of **Sessions per HomeBase** while it runs.
 - Copied once: a restart or a deleted file does not copy it again. A copy that fails
   is tried again on later passes, three times in all; then one warning is logged and
   the recording stays on the HomeBase only. A recording whose video codec changes
-  partway is cut at the change on every copy, so it is not tried again; play it in the
-  eufy app. A recording end-to-end encrypted under the owner's cloud key whose key could
-  not be fetched or used counts as a failed copy and is tried again the same way.
+  partway (recordings of an S4 (T8172) were seen to go from HEVC to H.264 midway) is
+  copied whole as one MP4 per codec: the first named like the event, each later one by
+  that name's time plus how far into the recording it starts (at least a second after
+  the one before), same kind. Recordings an earlier version gave up at such a change
+  are copied once after the update, within the kept days. A recording end-to-end
+  encrypted under the owner's cloud key whose key could not be fetched or used counts
+  as a failed copy and is tried again the same way.
 - A recording protected by the eufy app's **Local Advanced Encryption** cannot be
   copied: its key is protected by the PIN of that encryption, which Home Assistant
   neither asks for nor stores. It is not tried again and logs no warning; a repair
@@ -560,18 +565,21 @@ request (the camera card's **Station** list, over the websocket commands
   and a play past it waits for a session, then fails with "every session of the
   HomeBase is in use". Closing the
   player stops the HomeBase sending at once. A recording whose video codec changes
-  partway plays up to the change. A recording protected by Local Advanced Encryption
+  partway plays on past the change: the playlist starts the new codec after a
+  discontinuity, and the player switches over at its first keyframe (Home Assistant's
+  player in Firefox and Chrome on test video; not yet checked with a HomeBase or in
+  Safari). A recording protected by Local Advanced Encryption
   (see [Event videos](#event-videos)) does not play; the card says how to turn the
   encryption off. Tested with the fake station and with recorded
   HomeBase video in Firefox and Chrome; not yet checked with a HomeBase.
 - **Save** copies it into the event history exactly as an event video: same name,
   noted as copied (the option's sync skips it), kept and deleted with the history. A
-  recording whose video codec changes partway cannot be saved: the card says so, and
-  later requests for it (or one the event-videos sync gave up for this) are refused
-  without downloading it again; play it in the eufy app. One protected by Local
-  Advanced Encryption is refused: the card shows "Protected by Local Advanced
-  Encryption" and, under that recording's row, how to turn it off. Needs **Event
-  history** above 0 days.
+  recording whose video codec changes partway is saved as one MP4 per codec, as an
+  event video is; the card's Station list then still plays it whole from the HomeBase,
+  and each MP4 is its own tile under History. Save of one the event-videos sync gave
+  up at the change downloads it again. One protected by Local Advanced Encryption is
+  refused: the card shows "Protected by Local Advanced Encryption" and, under that
+  recording's row, how to turn it off. Needs **Event history** above 0 days.
 
 A recording still running can be played or saved once it has finished. A HomeBase 2's
 recordings are listed, played and saved the same way (the library's HomeBase 2 listing, playback and download checked on a
