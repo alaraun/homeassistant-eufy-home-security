@@ -66,7 +66,7 @@ DOORBELL_SN: Final = "T8210P0000000001"
 VIDEO_LOCK_SN: Final = "T8530P0000000001"
 # A camera with the generic camera profile (eufyCam 2C).
 GENERIC_CAMERA_SN: Final = "T8113P0000000001"
-# A T8223 camera: a live open on its own, none behind a HomeBase 3 (WebRTC there).
+# A T8223 camera: a live open on its own; behind a HomeBase 3 only over WebRTC (option off).
 WEBRTC_BEHIND_HB3_SN: Final = "T8223P0000000001"
 # A Floodlight Cam E340: pan/tilt, presets and zoom from its eufy-app handler.
 FLOODLIGHT_PTZ_SN: Final = "T8425P0000000001"
@@ -273,9 +273,9 @@ async def test_a_camera_whose_open_the_library_lacks_behind_its_station_gets_no_
 ) -> None:
     """The gate is the device on its station, not the model alone.
 
-    A T8223's profile grades live video declared, but the library has no open for it
-    behind a HomeBase 3: camera entity, no stream feature, no broadcast, no Capture live
-    image button.
+    A T8223's profile grades live video declared, but behind a HomeBase 3 the library
+    opens it only over WebRTC, off here: camera entity, no stream feature, no broadcast,
+    no Capture live image button.
     """
     model_profile = profile_for_serial(WEBRTC_BEHIND_HB3_SN)
     assert model_profile is not None

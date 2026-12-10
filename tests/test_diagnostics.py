@@ -80,7 +80,7 @@ _HB2_SN: Final = "T8010P2000054321"
 _HB2_CAMERA_SN: Final = "T8114P2000054321"
 _HB2_DID: Final = "EUPRAMA-654321-ABCDE"
 _ECC_KEY: Final = "ab" * 32
-# A T8223 behind the synthetic HomeBase 3, which the library opens no live stream for there.
+# A T8223 behind the synthetic HomeBase 3: no live stream without the WebRTC option.
 _NO_LIVE_CAMERA_SN: Final = "T8223P0000000001"
 # An entry sensor on the same HomeBase: no camera, so no live-stream grade.
 _ENTRY_SENSOR_SN: Final = "T8900P0000000001"

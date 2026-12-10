@@ -16,7 +16,7 @@ sit in nine collapsible sections.
 | | Activity polling interval (seconds) | 10 | 1–44 seconds when enabled; HomeBases and continuously connected standalone cameras |
 | Camera images | Event image | Thumbnail, then HD | What a detection and **Refresh event image** show; see [Camera images](#camera-images) |
 | | Refresh event image keyframe | 1 | 1–5. Selects the keyframe for Refresh event image unless Event image is Thumbnail only. Later keyframes take longer and can delay image fetches for other cameras on the same HomeBase. Short recordings use their last keyframe; detection images are unchanged |
-| | Live snapshot for cameras without a detection image | Off | A camera with live video (not over a WebRTC live call) and without a detection image takes one live still, at most every 5 min. Wakes battery cameras |
+| | Live snapshot for cameras without a detection image | Off | A camera with live video and without a detection image takes one live still, at most every 5 min. Wakes battery cameras |
 | | Capture live image at full resolution | Off | **Capture live image** waits until the stream reaches the camera's full resolution and shows that picture, not the first, smaller one a woken camera sends (a T8170 starts at 1280×720). Takes longer, at most 30 s more, and keeps a battery camera awake that long. Image fetches for other cameras on the same HomeBase wait meanwhile |
 | Live view and recording | Sessions per HomeBase | 6 | 2–9. Connections Home Assistant holds to each HomeBase; each live view beyond the first needs one |
 | | Recording length (seconds) | 30 | 5–300. Length of a **Record clip** action that names no duration |
@@ -412,7 +412,7 @@ wake costs battery), and the choice works like this:
 | Button | Shows | Wakes the camera |
 |---|---|---|
 | **Refresh event image** | HomeBase camera: the newest event the HomeBase recorded for that camera in the last 7 days (the HomeBase is not searched further back), per the Event image choice; with no event in that window the image stays. Standalone camera: its newest event thumbnail | HomeBase camera: no. Standalone camera: yes |
-| **Capture live image** | what the camera sees now; only a camera whose live image the library takes (live video, not over a WebRTC live call; [devices.md](devices.md#other-models)) | yes |
+| **Capture live image** | what the camera sees now; only a camera whose live image the library takes (live video, over a WebRTC live call too; [devices.md](devices.md#other-models)) | yes |
 
 The **Refresh event image keyframe** option selects which keyframe of the stored
 recording **Refresh event image** shows (unless Event image is Thumbnail only): 1, the
@@ -761,13 +761,23 @@ Experimental: declared from the eufy app, not tested on hardware.
   With the option off they offer no stream, and the card shows `No live view for this
   model`.
 - With it on, such a camera gets live view where the library opens it on the WebRTC
-  live call: through the station's eufy signaling server, as the eufy app does. Not the
-  T8217, T8223 and T8224 (opens the library does not build). The HomeBase itself stays
-  on its local connection.
+  live call: through the station's eufy signaling server, as the eufy app does. A T8223
+  or T8224 also gets the station's data call, which carries some of its live commands,
+  as in the eufy app. Not the T8217 (an open the library does not build). The HomeBase
+  itself stays on its local connection.
 - Such a view fails after 20 s without a first picture and ends after 10 s without one.
-- No **Capture live image** button and no live still for these cameras: the library
-  takes no live image over WebRTC yet. Event images come from the HomeBase as for its
+- **Capture live image** and the live still (the live snapshot option) take the picture
+  from the live call: the next keyframe of a live view open on that camera, else a call
+  placed for the picture and ended after it, which wakes a battery camera. Such a
+  picture has no size, and full resolution does not apply. A capture may take several
+  minutes before it gives up (each call step has its own wait). Such pictures are taken
+  one at a time per HomeBase, beside its other image fetches (detection images, Refresh
+  image), which do not wait for them. Event images come from the HomeBase as for its
   other cameras.
+- A live view opened while a call placed for such a picture runs waits for that call to
+  end, up to 180 s; the call of a T8223 or T8224 can take longer, and the view then
+  fails (open it again). A call refused with 480 ends the HomeBase's other live views
+  over WebRTC, as the library signs in again.
 - The diagnostics download names each camera's live grade and its reason under
   `live_support`.
 

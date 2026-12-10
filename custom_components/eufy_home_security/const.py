@@ -639,6 +639,18 @@ LIVE_SNAPSHOT_TIMEOUT_SECONDS: Final = 59
 # command bound, 3 s apart (24 + 9 s): 87.5 s in all. A full-resolution image adds the
 # library's hold (snapshots.capture_timeout).
 LIVE_IMAGE_TIMEOUT_SECONDS: Final = 92
+# A live image of a camera the library streams on a WebRTC live call (Station.async_camera_image,
+# LIVE; no full resolution there), above the sum of the steps the library bounds. One call: the
+# answer (60 s, ANSWER_TIMEOUT), ICE (20 s, ICE_TIMEOUT), the open (15 s, LIVE_OPEN_TIMEOUT)
+# and one re-login after a 480 (two attempts of 9 s, 2 x RELOGIN_WAIT): 113 s; a T8223 or
+# T8224 places the station's data call first (answer and ICE, 80 s): 193 s. With a live view
+# opening, the image waits for that open (193 s) and its keyframe (20 s, FIRST_FRAME_TIMEOUT);
+# a view that ends first leaves the image to its own call: 193 s, the first frame (20 s), the
+# keyframe window (0.5 s) and the stop (5 s, STOP_TIMEOUT). 431.5 s in all. Not bounded by the
+# library, so cut by this cap only: candidate gathering, the account and signaling logins, the
+# wait behind another camera's open on the station, a data call placed again, and views that
+# keep ending before their keyframe.
+RTC_LIVE_IMAGE_TIMEOUT_SECONDS: Final = 435
 # The thumbnail tier (Station.async_event_thumbnail): the library's own bounds are the
 # wait for a pending live stop's receipt (20 s), a 15 s history query
 # (StationSession.async_history_record) and a 12 s still fetch (the method's timeout

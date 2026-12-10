@@ -375,9 +375,8 @@ def has_live_image(station: Station, serial: str) -> bool:
     image``, the still of a camera without one).
 
     It has a live stream (:func:`has_live_stream`) and ``Station.image_sources`` offers
-    ``ImageSource.LIVE``: a camera streamed over a WebRTC live call has live video but
-    no live image. False for a device the station does not pair. A pure lookup, safe on
-    the event loop.
+    ``ImageSource.LIVE`` (a camera streamed over a WebRTC live call too, from that call).
+    False for a device the station does not pair. A pure lookup, safe on the event loop.
     """
     if not has_live_stream(station, serial):
         return False

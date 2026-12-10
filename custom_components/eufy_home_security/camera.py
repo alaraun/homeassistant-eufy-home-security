@@ -240,7 +240,7 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         # view the library would refuse to open.
         if detections.has_live_stream(coordinator.station, device_sn):
             self._attr_supported_features = CameraEntityFeature.STREAM
-        # A camera streamed over a WebRTC live call has live video but no live image.
+        # Only where the library takes a live image of the camera (has_live_image).
         self._live_image = detections.has_live_image(coordinator.station, device_sn)
 
     @override

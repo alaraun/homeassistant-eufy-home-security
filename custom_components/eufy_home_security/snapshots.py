@@ -85,30 +85,34 @@ only decides what Home Assistant shows, and when it asks:
   that fetches its cameras' stills in turn, so Home Assistant never opens more than one
   short-lived session per station (the station ends sessions past about ten). A
   camera keeps only its newest pending event: a burst of detections costs one fetch.
-- **On demand.** A camera's "Capture live image" button asks for one
-  live keyframe (``Station.async_camera_image`` with ``ImageSource.LIVE``), which wakes a
-  battery camera: the first keyframe, or with the full-resolution option the largest
-  once the picture size has settled (``full_resolution``), with the camera awake that
-  much longer. A press only queues a job on the station's worker and returns; presses
-  while that camera's capture is queued or running join it, and there is no cooldown.
-  Presses and detections are ordered by a per-camera arrival counter, never by clocks: a
-  detection accepted after a press replaces the pressed image, and a pressed image that
-  lands after a newer detection's image is not shown. An older detection's owed retry
-  never replaces a pressed image. It is independent of the automatic live keyframe:
-  neither its option nor its cooldown applies. The "Refresh image" button
-  works the same way, one refresh per camera queued or running, and shows the image of
-  the camera's newest recorded event: the thumbnail in thumbnail mode, else the
-  recording's trigger frame where the station offers one
+  Live images on a WebRTC live call (:func:`over_webrtc`) use no session and may take
+  minutes: they run one at a time in the station's own WebRTC lane, beside that worker.
+- **On demand.** A camera's "Capture live image" button asks for one live keyframe
+  (``Station.async_camera_image`` with ``ImageSource.LIVE``), which wakes a battery
+  camera: the first keyframe, or with the full-resolution option the largest once the
+  picture size has settled (``full_resolution``), with the camera awake that much
+  longer. A camera streamed over a WebRTC live call takes the keyframe from that call,
+  under its own cap (``capture_timeout``), and without full resolution; so does its
+  automatic live keyframe. A press only queues a job on the station's worker and
+  returns; presses while that camera's capture is queued or running join it, and there
+  is no cooldown. Presses and detections are ordered by a per-camera arrival counter,
+  never by clocks: a detection accepted after a press replaces the pressed image, and a
+  pressed image that lands after a newer detection's image is not shown. An older
+  detection's owed retry never replaces a pressed image. It is independent of the
+  automatic live keyframe: neither its option nor its cooldown applies. The "Refresh
+  image" button works the same way, one refresh per camera queued or running, and shows
+  the image of the camera's newest recorded event: the thumbnail in thumbnail mode, else
+  the recording's trigger frame where the station offers one
   (``Station.image_sources``), never a thumbnail fallback behind a HomeBase reached over
   P2P; behind a WebRTC station, which offers the thumbnail only, the thumbnail. A
-  standalone battery camera (no HomeBase) lists no recordings and offers only its
-  newest event still, the thumbnail, so that is what hd and hd_only refresh there.
-  It never wakes a camera paired to a HomeBase, which holds
-  the history; reading a standalone camera's still is a command to it, which wakes
-  it. With no such recording the current image stays. The camera then reports the
-  recording's own start as its time. A live capture that meets a running preset
-  capture (``presets.py``) is refused by the library (``DeviceBusyError``) before
-  anything is sent; the button pre-checks it, and a race is a DEBUG line here.
+  standalone battery camera (no HomeBase) lists no recordings and offers only its newest
+  event still, the thumbnail, so that is what hd and hd_only refresh there. It never
+  wakes a camera paired to a HomeBase, which holds the history; reading a standalone
+  camera's still is a command to it, which wakes it. With no such recording the current
+  image stays. The camera then reports the recording's own start as its time. A live
+  capture that meets a running preset capture (``presets.py``) is refused by the library
+  (``DeviceBusyError``) before anything is sent; the button pre-checks it, and a race is
+  a DEBUG line here.
 - **Video Encryption.** An event picture the eufy app's Video Encryption protects (a V8
   still, ``VideoEncryptedPictureError``, a trigger frame refused with
   ``PinProtectedKeyError``) keeps the shown image and raises the camera's repair issue
@@ -183,6 +187,7 @@ from .const import (
     MAX_JPEG_BYTES,
     REFRESH_THUMBNAIL_TIMEOUT_SECONDS,
     REFRESH_TRIGGER_FRAME_TIMEOUT_SECONDS,
+    RTC_LIVE_IMAGE_TIMEOUT_SECONDS,
     STANDALONE_IMAGE_RETRY_DELAY_SECONDS,
     STANDALONE_THUMBNAIL_DELAY_SECONDS,
     THUMBNAIL_RETRY_DELAY_SECONDS,
@@ -304,14 +309,24 @@ async def async_open_media[T](
     return await call(True)
 
 
-def capture_timeout(full_resolution: bool) -> float:
+def capture_timeout(full_resolution: bool, *, rtc: bool = False) -> float:
     """The cap on one live image call (``LIVE_IMAGE_TIMEOUT_SECONDS``, a pan/tilt camera's
     preset re-read included), plus with ``full_resolution`` the library's longest hold for
     the picture size to settle (``FULL_RESOLUTION_TIMEOUT``, counted from the first
-    keyframe), so the cap never cuts that hold short."""
+    keyframe), so the cap never cuts that hold short. With ``rtc`` (:func:`over_webrtc`)
+    the WebRTC live call's cap (``RTC_LIVE_IMAGE_TIMEOUT_SECONDS``); no hold applies there."""
+    if rtc:
+        return RTC_LIVE_IMAGE_TIMEOUT_SECONDS
     if full_resolution:
         return LIVE_IMAGE_TIMEOUT_SECONDS + FULL_RESOLUTION_TIMEOUT
     return LIVE_IMAGE_TIMEOUT_SECONDS
+
+
+def over_webrtc(station: Station, device_sn: str) -> bool:
+    """Whether the live image of ``device_sn`` comes from a WebRTC live call: the eufy app
+    streams the camera over WebRTC (``Station.app_uses_webrtc``), so the library takes its
+    live image only there (``Station.async_camera_image``), never from ``async_snapshot``."""
+    return station.app_uses_webrtc(device_sn)
 
 
 async def async_keyframe_to_jpeg(
@@ -458,10 +473,12 @@ class _CameraStill:
 
 @dataclass(slots=True)
 class _StationWorker:
-    """One station's queue of cameras to fetch for, and the task working it."""
+    """One station lane's queue of cameras to fetch for, and the task working it; ``rtc``
+    marks the lane of live images taken on a WebRTC live call (:func:`over_webrtc`)."""
 
     station: Station
     queue: deque[tuple[str, str]]
+    rtc: bool = False
     task: asyncio.Task[None] | None = None
 
 
@@ -475,6 +492,8 @@ _CAPTURE_JOB: Final = "capture_live"
 _REFRESH_JOB: Final = "refresh"
 _STANDALONE_JOB: Final = "standalone_event"
 _STANDALONE_LIVE_JOB: Final = "standalone_live"
+# The jobs that take a live image, on a WebRTC live call where the camera streams there.
+_LIVE_IMAGE_JOBS: Final = frozenset({_LIVE_JOB, _CAPTURE_JOB})
 # The library's RecordNotFoundError text for a standalone still the camera has not
 # written yet (retry later), as against one a later detection replaced (give up).
 _STILL_NOT_WRITTEN: Final = "not written yet"
@@ -521,7 +540,8 @@ class SnapshotManager:
         self._refresh_keyframe = refresh_keyframe
         self._yield_media = yield_media
         self._cameras: dict[str, _CameraStill] = {}
-        self._workers: dict[str, _StationWorker] = {}
+        # Per station serial and lane (True: live images on a WebRTC live call).
+        self._workers: dict[tuple[str, bool], _StationWorker] = {}
         self._stopped = False
         # Per camera serial, the last live keyframe skip reason logged (one line per reason).
         self._live_skip_logged: dict[str, str] = {}
@@ -1030,26 +1050,31 @@ class SnapshotManager:
                 await task
 
     def _enqueue(self, station: Station, job: str, device_sn: str) -> None:
-        worker = self._workers.get(station.serial)
+        # A live image on a WebRTC live call uses no P2P session and may take minutes: it
+        # runs in the station's WebRTC lane, one at a time, beside the P2P jobs.
+        rtc = job in _LIVE_IMAGE_JOBS and over_webrtc(station, device_sn)
+        worker = self._workers.get((station.serial, rtc))
         if worker is None:
-            worker = _StationWorker(station, deque())
-            self._workers[station.serial] = worker
+            worker = _StationWorker(station, deque(), rtc=rtc)
+            self._workers[(station.serial, rtc)] = worker
         if (job, device_sn) not in worker.queue:
             worker.queue.append((job, device_sn))
         if worker.task is None or worker.task.done():
             worker.task = self._entry.async_create_background_task(
                 self._hass,
                 self._async_work(worker),
-                name=f"{DOMAIN} camera stills {redact_serial(station.serial)}",
+                name=f"{DOMAIN} camera stills {redact_serial(station.serial)}"
+                + (" webrtc" if rtc else ""),
             )
 
     async def _async_work(self, worker: _StationWorker) -> None:
-        """Work one station's queue until it is empty: one media operation at a time."""
+        """Work one station lane's queue until it is empty: one media operation at a time."""
         while worker.queue and not self._stopped:
             job, device_sn = worker.queue.popleft()
             _LOGGER.debug(
-                "Worker for %s: %s job for %s, %d more queued",
+                "Worker for %s%s: %s job for %s, %d more queued",
                 redact_serial(worker.station.serial),
+                " (WebRTC)" if worker.rtc else "",
                 job,
                 redact_serial(device_sn),
                 len(worker.queue),
@@ -1553,11 +1578,17 @@ class SnapshotManager:
         _LOGGER.debug("Live keyframe of %s: fetching", serial)
         start = time.monotonic()
 
-        async def fetch(wait: bool) -> bytes:
-            async with asyncio.timeout(LIVE_SNAPSHOT_TIMEOUT_SECONDS):
-                return await station.async_snapshot(device_sn, wait=wait)
+        rtc = over_webrtc(station, device_sn)
 
-        keyframe = await async_open_media(station, self._yield_media, fetch)
+        async def fetch(wait: bool) -> tuple[bytes, VideoCodec | None]:
+            if rtc:
+                async with asyncio.timeout(capture_timeout(False, rtc=True)):
+                    image = await station.async_camera_image(device_sn, ImageSource.LIVE)
+                return image.data, image.codec
+            async with asyncio.timeout(LIVE_SNAPSHOT_TIMEOUT_SECONDS):
+                return await station.async_snapshot(device_sn, wait=wait), None
+
+        keyframe, codec = await async_open_media(station, self._yield_media, fetch)
         _LOGGER.debug(
             "Live keyframe of %s: fetched %d bytes in %.1f s, decode started",
             serial,
@@ -1566,7 +1597,7 @@ class SnapshotManager:
         )
         start = time.monotonic()
         jpeg = await async_keyframe_to_jpeg(
-            ffmpeg_command(self._hass), keyframe, None, FFMPEG_DECODE_TIMEOUT_SECONDS
+            ffmpeg_command(self._hass), keyframe, codec, FFMPEG_DECODE_TIMEOUT_SECONDS
         )
         current = camera.image is None
         _log_decode(device_sn, jpeg, start, current=current)
@@ -1581,9 +1612,10 @@ class SnapshotManager:
             "Live capture of %s: fetching%s", serial, " at full resolution" if full else ""
         )
         start = time.monotonic()
+        rtc = over_webrtc(station, device_sn)
 
         async def fetch(wait: bool) -> CameraImage:
-            async with asyncio.timeout(capture_timeout(full)):
+            async with asyncio.timeout(capture_timeout(full, rtc=rtc)):
                 return await station.async_camera_image(
                     device_sn, ImageSource.LIVE, wait=wait, full_resolution=full
                 )

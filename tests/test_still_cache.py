@@ -382,7 +382,12 @@ async def test_a_standalone_capture_runs_even_when_ending_the_live_view_raised(
         captures.append(device_sn)
 
     monkeypatch.setattr(manager, "_async_capture", capture)
-    station = cast(Station, SimpleNamespace(serial=SYNTHETIC.station_sn, is_standalone=True))
+    station = cast(
+        Station,
+        SimpleNamespace(
+            serial=SYNTHETIC.station_sn, is_standalone=True, app_uses_webrtc=lambda _sn: False
+        ),
+    )
 
     manager.async_request_capture(station, SYNTHETIC.station_sn)
     await wait_until(lambda: not manager.busy)
