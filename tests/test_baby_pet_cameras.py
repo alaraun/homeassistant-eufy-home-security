@@ -122,36 +122,53 @@ _PET = pytest.mark.parametrize("fake_station", [PET_SN], ids=["pet"], indirect=T
 
 
 def _push(
-    serial: str, app_tab: str, *, msg_type: int, event_type: int | None, unique_id: str
+    serial: str,
+    app_tab: str,
+    *,
+    msg_type: int,
+    event_type: int | None,
+    unique_id: str | None,
+    session_id: str | None = None,
+    trigger_ms: int | None = None,
 ) -> dict[str, Any]:
-    """A cloud push of ``app_tab`` naming the standalone camera as its own station."""
+    """A cloud push of ``app_tab`` naming the standalone camera as its own station;
+    ``trigger_ms`` defaults to now."""
     inner: dict[str, Any] = {
         "msg_type": msg_type,
         "device_sn": serial,
         "station_sn": serial,
         "channel": 0,
-        "trigger_time": now_ms(),
-        "unique_id": unique_id,
+        "trigger_time": now_ms() if trigger_ms is None else trigger_ms,
     }
+    if unique_id is not None:
+        inner["unique_id"] = unique_id
+    if session_id is not None:
+        inner["session_id"] = session_id
     if event_type is not None:
         inner["event_type"] = event_type
     return {
         "app_tab": app_tab,
         "station_sn": serial,
         "device_sn": serial,
-        "span_id": f"span-{unique_id}",
+        "span_id": f"span-{unique_id}-{session_id}-{event_type}",
         "payload": base64.b64encode(json.dumps(inner).encode()).decode(),
     }
 
 
 async def _deliver(hass: HomeAssistant, entry: MockConfigEntry, data: dict[str, Any]) -> None:
     """Decode ``data`` and deliver it through the client's de-duplicator to the router."""
+    assert await _offer(hass, entry, data), "the de-duplicator dropped the push"
+
+
+async def _offer(hass: HomeAssistant, entry: MockConfigEntry, data: dict[str, Any]) -> bool:
+    """Like :func:`_deliver`; whether the de-duplicator let the push through."""
     deduplicator = entry.runtime_data.eufy.deduplicator
     assert deduplicator is not None
     admitted = deduplicator.admit(decode_push(data))
-    assert admitted is not None
-    entry.runtime_data.router.handle(admitted)
+    if admitted is not None:
+        entry.runtime_data.router.handle(admitted)
     await hass.async_block_till_done()
+    return admitted is not None
 
 
 def _detection_entity_ids(hass: HomeAssistant, serial: str) -> list[str]:
@@ -367,6 +384,86 @@ async def test_a_pet_camera_s_dog_detections_light_its_pet_sensor(
     assert pet == ["on"]
     event = hass.states.get(entity_id_for(hass, EVENT_DOMAIN, PET_SN, DETECTION_EVENT_KEY))
     assert event is not None and event.attributes["event_type"] == "pet"
+    # A detection of a standalone camera asks it for its images: let that finish.
+    await wait_until(lambda: not entry.runtime_data.snapshots.busy, timeout=20)
+
+    await _unload(hass, entry)
+
+
+async def test_crying_in_each_session_of_one_recording_fires_each_time(
+    hass: HomeAssistant, fake_cloud: FakeCloud, seed_warm_cache: Callable[..., None]
+) -> None:
+    """Crying pushes of two sessions under one recording's ``unique_id`` are two
+    occurrences: the detection event fires ``crying`` twice, the sensor stays on."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    crying = record_states(
+        hass, entity_id_for(hass, BINARY_SENSOR_DOMAIN, BABY_SN, CRYING_DETECTED_KEY)
+    )
+    fired = record_states(hass, entity_id_for(hass, EVENT_DOMAIN, BABY_SN, DETECTION_EVENT_KEY))
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+
+    for session_id in ("s-1", "s-2"):
+        await _deliver(
+            hass,
+            entry,
+            _push(
+                BABY_SN,
+                ProductLine.BABY_CARE.value,
+                msg_type=PushMessageType.INDOOR,
+                event_type=int(DetectionType.CRYING),
+                unique_id="0123456789abcdef0123456789abcdef",
+                session_id=session_id,
+            ),
+        )
+
+    assert len(fired) == 2
+    event = hass.states.get(entity_id_for(hass, EVENT_DOMAIN, BABY_SN, DETECTION_EVENT_KEY))
+    assert event is not None and event.attributes["event_type"] == "crying"
+    assert crying == ["on"]
+    assert fallback == []
+
+    await _unload(hass, entry)
+
+
+@_PET
+@pytest.mark.parametrize(
+    ("unique_id", "session_id"),
+    [("00112233445566778899aabbccddeeff", "s-1"), (None, None)],
+    ids=["recording", "same-second"],
+)
+async def test_a_dog_push_of_a_pet_detection_s_occurrence_fires_one_pet_event(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    seed_warm_cache: Callable[..., None],
+    unique_id: str | None,
+    session_id: str | None,
+) -> None:
+    """A dog push after a pet detection of the same occurrence (its recording and
+    session, or without ids its second) is no second detection: one ``pet`` event."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    pet = record_states(hass, entity_id_for(hass, BINARY_SENSOR_DOMAIN, PET_SN, PET_DETECTED_KEY))
+    fired = record_states(hass, entity_id_for(hass, EVENT_DOMAIN, PET_SN, DETECTION_EVENT_KEY))
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+    t_ms = now_ms() // 1000 * 1000
+
+    for event_type, offset_ms in ((DetectionType.PET, 0), (DetectionType.DOG, 400)):
+        await _offer(
+            hass,
+            entry,
+            _push(
+                PET_SN,
+                ProductLine.PET.value,
+                msg_type=PushMessageType.INDOOR,
+                event_type=int(event_type),
+                unique_id=unique_id,
+                session_id=session_id,
+                trigger_ms=t_ms + offset_ms,
+            ),
+        )
+
+    assert len(fired) == 1
+    assert pet == ["on"]
+    assert fallback == []
     # A detection of a standalone camera asks it for its images: let that finish.
     await wait_until(lambda: not entry.runtime_data.snapshots.busy, timeout=20)
 

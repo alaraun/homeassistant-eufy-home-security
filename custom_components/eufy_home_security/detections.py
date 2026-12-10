@@ -157,8 +157,8 @@ SOUND_DETECTIONS: Final[Mapping[str, SoundDetection]] = MappingProxyType(
 )
 
 # How specific each detection is: a later push of one occurrence that names a higher
-# rank upgrades it (the library's order: motion < person, pet, vehicle < stranger <
-# identified person). A detection missing here is never an upgrade.
+# rank upgrades it (the library's order: motion < person, pet, vehicle, the dog kinds <
+# stranger < identified person). A detection missing here is never an upgrade.
 DETECTION_RANK: Final[Mapping[DetectionType, int]] = MappingProxyType(
     {
         DetectionType.MOTION: 0,
