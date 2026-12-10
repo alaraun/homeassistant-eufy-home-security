@@ -14,6 +14,7 @@ on an entry that is not loaded aborts.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Final, cast
 
 import probatio as vol
@@ -36,6 +37,7 @@ from eufy_home_security import (
     CloudInvite,
     EufySecurityError,
     InviteCodeError,
+    KeyRejectedCause,
     NoCachedSessionError,
     SessionReplacedError,
     UnsupportedError,
@@ -67,6 +69,17 @@ _CODE: Final = "code"
 # The placeholder of each fix form's link to its troubleshooting row: the fix dialog
 # shows the description, not the issue's learn-more link.
 _DOCS_URL: Final = "docs_url"
+# The key-rejected fix's form per library finding (KeyRejectedError.cause); any other: confirm.
+_KEY_REJECTED_STEPS: Final[Mapping[str, str]] = {
+    KeyRejectedCause.KEY_MISMATCH: "confirm_no_key_opens",
+    KeyRejectedCause.KEY_UNDER_OTHER_ID: "confirm_other_key_opens",
+    KeyRejectedCause.EARLIER_KEY_COPY: "confirm_earlier_key_opens",
+}
+
+
+def _text(value: object) -> str:
+    """A placeholder's text: empty for a value the issue data does not hold."""
+    return "" if value is None else str(value)
 
 
 def _loaded_entry(hass: HomeAssistant, entry_id: str) -> EufyConfigEntry | None:
@@ -140,15 +153,25 @@ class KeyRejectedFix(RepairsFlow):
     rejected handshake may fetch its key once more; the library's per-station
     cipher cooldown still applies. The fix itself fetches nothing and never signs
     in. The station is found through its device, so the issue holds no serial.
+    The step id follows the rejection's ``cause`` in the issue data (:meth:`_step`), so
+    each finding has its own text with its cipher ids; a submit of any of them does the
+    same.
     """
 
-    def __init__(self, entry_id: str, device_id: str) -> None:
+    def __init__(self, entry_id: str, device_id: str, finding: Mapping[str, object]) -> None:
         self._entry_id = entry_id
         self._device_id = device_id
+        self._finding = finding
 
     async def async_step_init(self, user_input: dict[str, str] | None = None) -> RepairsFlowResult:
         """Open straight on the confirmation."""
         return await self.async_step_confirm()
+
+    @staticmethod
+    def _step(cause: object) -> str:
+        """The form for the library's finding: no held key opens the station's reply, one
+        held under another cipher id does, an earlier copy of its own does, or none made."""
+        return _KEY_REJECTED_STEPS.get(str(cause), "confirm")
 
     async def async_step_confirm(
         self, user_input: dict[str, str] | None = None
@@ -156,11 +179,13 @@ class KeyRejectedFix(RepairsFlow):
         """Ask first; on submit, release the station's latch and reload the entry."""
         device = dr.async_get(self.hass).async_get(self._device_id)
         if user_input is None:
+            ids = ("cipher_id", "matching_cipher_id", "other_keys_tried")
             return self.async_show_form(
-                step_id="confirm",
+                step_id=self._step(self._finding.get("cause")),
                 data_schema=vol.Schema({}),
                 description_placeholders={
                     "station": errors.station_label(device) if device is not None else "",
+                    **{key: _text(self._finding.get(key)) for key in ids},
                     _DOCS_URL: errors.issue_docs_url(ISSUE_KEY_REJECTED),
                 },
             )
@@ -182,6 +207,10 @@ class KeyRejectedFix(RepairsFlow):
             return self.async_abort(reason="reset_failed")
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_create_entry(data={})
+
+    async_step_confirm_no_key_opens = async_step_confirm
+    async_step_confirm_other_key_opens = async_step_confirm
+    async_step_confirm_earlier_key_opens = async_step_confirm
 
 
 class PendingInvitesFix(RepairsFlow):
@@ -483,7 +512,7 @@ async def async_create_fix_flow(
     if issue_id.startswith(f"{ISSUE_SESSION_REPLACED}_") and data is not None:
         return SessionReplacedFix(str(data["entry_id"]))
     if issue_id.startswith(f"{ISSUE_KEY_REJECTED}_") and data is not None:
-        return KeyRejectedFix(str(data["entry_id"]), str(data["device_id"]))
+        return KeyRejectedFix(str(data["entry_id"]), str(data["device_id"]), data)
     if issue_id.startswith(f"{ISSUE_PENDING_INVITES}_") and data is not None:
         return PendingInvitesFix(str(data["entry_id"]))
     if issue_id.startswith(f"{ISSUE_PUSH_NEEDED}_") and data is not None:

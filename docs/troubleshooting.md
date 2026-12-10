@@ -28,30 +28,31 @@ in `configuration.yaml` (above) for the full request trail.
 ## Diagnostics
 
 **⋮ → Download diagnostics** on the integration entry: session health (in each station's
-`session`, `connect_path` and `connects_by_path` say whether its links come up on the
-LAN, `lan`, or through eufy's servers, `rendezvous`, and `lan_reply_blocked` whether a
-station on Home Assistant's network needed eufy's servers because its LAN reply did not
-arrive; `conn_init_reply` the shape of the station's last handshake reply; for a station
-reached over WebRTC, `rtc` how far its connects got: steps, answer codes and candidate
-types, no addresses), LAN warnings,
-storage figures, event-video copy counters (`recording_sync`; each camera's recordings
-given up for Local Advanced Encryption in `pin_protected_by_camera`), cloud push state
-(`push`), whether the security mode in force sends each device's detections
-(`detection_delivery`), whether each camera gets a live stream and why (`live_support`:
-its grade, `verified`, `declared` or `unknown`, and the library's reason), options,
-`models` (how the library knows each product code; see
+`session`, `connect_path` and `connects_by_path` say whether its links come up on the LAN,
+`lan`, or through eufy's servers, `rendezvous`, and `lan_reply_blocked` whether a station
+on Home Assistant's network needed eufy's servers because its LAN reply did not arrive;
+`conn_init_reply` the shape of the station's last handshake reply; after a rejected key,
+`key_probe` which other key Home Assistant holds opens the station's reply, by key number;
+for a station reached over WebRTC, `rtc` how far its connects got: steps, answer codes and
+candidate types, no addresses), LAN warnings, storage figures, event-video copy counters
+(`recording_sync`; each camera's recordings given up for Local Advanced Encryption in
+`pin_protected_by_camera`), cloud push state (`push`), whether the security mode in force
+sends each device's detections (`detection_delivery`), whether each camera gets a live
+stream and why (`live_support`: its grade, `verified`, `declared` or `unknown`, and the
+library's reason), options, `models` (how the library knows each product code; see
 [devices.md](devices.md#other-models)), `skipped_devices` (each device the integration
 builds nothing for, by shortened serial, and the library's reason: `webrtc_only` and
 `rtc_unavailable` are the stations of the three WebRTC repairs below and their devices)
-and `account_report`: every device eufy's lists
-name for the account, whether the integration serves it, its firmware, and whether
-eufy's keys for it are usable; `unserved_devices` lists each device no station of the
-entry serves and what serves it (`mqtt`: a Wi-Fi lock served over eufy's MQTT broker;
-`other_account`: another account entry's; `none`: nothing serves it, such as another eufy
-product). Serials are shortened and device names removed; no key
-leaves Home Assistant. The account report asks the eufy cloud a few questions on the
-existing session (never a sign-in), so the download takes a few seconds. It works for
-an account where no device was found too.
+and `account_report`: every device eufy's lists name for the account, whether the
+integration serves it, its firmware, and whether eufy's keys for it are usable (after a
+rejected key, `opens_rejected_reply_of` names the eufy key number whose key opens that
+station's reply; a restart or reload clears the reply until the station rejects its key
+again); `unserved_devices` lists each device no station of the entry serves and what
+serves it (`mqtt`: a Wi-Fi lock served over eufy's MQTT broker; `other_account`: another
+account entry's; `none`: nothing serves it, such as another eufy product). Serials are
+shortened and device names removed; no key leaves Home Assistant. The account report asks
+the eufy cloud a few questions on the existing session (never a sign-in), so the download
+takes a few seconds. It works for an account where no device was found too.
 
 ## Repair issues
 
@@ -64,7 +65,7 @@ explains their fix.
 | <a id="repair-session-replaced"></a>eufy ended Home Assistant's session | another client signed in with the same account | **Fix**, which signs the other client out; see [network.md](network.md#eufy-account) |
 | <a id="repair-login-limited"></a>eufy is refusing sign-ins | a sign-in was needed and eufy refused it | wait until the time it names (when it names none, wait a while before any sign-in); each early attempt can restart the wait. It clears at that time, or at the next start of the integration that needs no sign-in |
 | <a id="repair-login-budget"></a>Home Assistant is holding back eufy sign-ins | the integration's own limit of 3 sign-ins per 6 hours on one eufy cluster is used up; every sign-in country on that cluster, extra countries included, counts against it | wait until the time it names; it clears then, or at the next start that needs no sign-in |
-| <a id="repair-key-rejected"></a>A station or camera rejects its key | the device refused its key after one refetch, so Home Assistant cannot connect to it | **Fix** allows one more key fetch |
+| <a id="repair-key-rejected"></a>A station or camera rejects its key | the device refused its key after one refetch, so Home Assistant cannot connect to it. The fix's text says what Home Assistant found: no other key it tried opens the device's answer (the text gives how many it tried), one held under another key number does (eufy files the device's key under another number), or an earlier copy of the same key number does (the device still uses an earlier key); in those cases another fetch likely brings the same key | **Fix** allows one more key fetch; before it, download the diagnostics and open an issue with them |
 | <a id="repair-credentials-refreshed"></a>Fetched the key again | the key was refreshed; information only (the variant "with a sign-in" used one eufy sign-in) | dismiss |
 | <a id="repair-account-id-mismatch"></a>HomeBase stamps its events with another eufy account | commands may be ignored | check that the account is the owner or the owner shared the HomeBase with it |
 | <a id="repair-cipher-unavailable"></a>eufy has no key for a station or camera | eufy holds no key for the key number the device uses, so Home Assistant cannot connect to it | in the eufy app, on the owner's account, check the device is there and shared with this account, then reload; asked again at most once an hour otherwise |

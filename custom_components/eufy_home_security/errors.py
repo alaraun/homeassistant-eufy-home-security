@@ -1424,13 +1424,16 @@ def _station_device(
     return dr.async_get(hass).async_get_device_by_identifier((DOMAIN, serial), entry.entry_id)
 
 
-def raise_key_rejected_issue(hass: HomeAssistant, entry: ConfigEntry[Any], serial: str) -> None:
+def raise_key_rejected_issue(
+    hass: HomeAssistant, entry: ConfigEntry[Any], serial: str, err: KeyRejectedError
+) -> None:
     """One fixable issue for a station that rejects even its re-fetched key.
 
     The library fetches a rejected key again at most once and then latches, so no
     further cloud call follows by itself; the issue's fix is the user's way to allow
     one more fetch. The issue id is per device, so raising it again for the same
-    station changes nothing.
+    station keeps one issue; its data carries ``err``'s finding (``cause`` and the
+    cipher ids, no key), which the fix's text names, and a later rejection replaces it.
     """
     device = _station_device(hass, entry, serial)
     if device is None:
@@ -1442,7 +1445,14 @@ def raise_key_rejected_issue(hass: HomeAssistant, entry: ConfigEntry[Any], seria
         hass,
         DOMAIN,
         key_rejected_issue_id(entry.entry_id, device.id),
-        data={"entry_id": entry.entry_id, "device_id": device.id},
+        data={
+            "entry_id": entry.entry_id,
+            "device_id": device.id,
+            "cause": err.cause.value,
+            "cipher_id": err.cipher_id,
+            "matching_cipher_id": err.matching_cipher_id,
+            "other_keys_tried": err.other_keys_tried,
+        },
         is_fixable=True,
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_KEY_REJECTED,
@@ -1536,12 +1546,13 @@ def raise_key_rejected_issues(
     A station's key error can be in the ``async_start`` result, or only in
     ``Station.last_error``: a station that started but whose first refresh failed
     on its key is absent from the start result. Every station is checked, and a
-    station named by both sources still has one issue.
+    station named by both sources still has one issue, with the finding of
+    ``last_error`` (the later one).
     """
     for station in stations:
         errs = (start_errors.get(station.serial), station.last_error)
-        if any(isinstance(err, KeyRejectedError) for err in errs):
-            raise_key_rejected_issue(hass, entry, station.serial)
+        if rejected := [err for err in errs if isinstance(err, KeyRejectedError)]:
+            raise_key_rejected_issue(hass, entry, station.serial, rejected[-1])
         elif any(isinstance(err, CipherUnusableError) for err in errs):
             raise_key_unusable_issue(hass, entry, station.serial)
         elif unsupported := [err for err in errs if isinstance(err, UnsupportedConnInitError)]:

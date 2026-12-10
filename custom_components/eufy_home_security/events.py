@@ -771,7 +771,7 @@ class EventRouter:
                 (coordinator.station for coordinator in self._coordinators.values()),
             )
         elif isinstance(event.error, KeyRejectedError):
-            errors.raise_key_rejected_issue(self._hass, self._entry, event.station_sn)
+            errors.raise_key_rejected_issue(self._hass, self._entry, event.station_sn, event.error)
         elif isinstance(event.error, CipherUnusableError):
             errors.raise_key_unusable_issue(self._hass, self._entry, event.station_sn)
         elif isinstance(event.error, UnsupportedConnInitError):

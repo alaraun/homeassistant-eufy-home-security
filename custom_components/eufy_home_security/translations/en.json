@@ -248,6 +248,18 @@
           "confirm": {
             "title": "Allow one more key fetch for {station}",
             "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. Home Assistant does not fetch the key again by itself. Confirm to reload the eufy account and allow one more key fetch, for example after the device was reset or moved to another account. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          },
+          "confirm_no_key_opens": {
+            "title": "Allow one more key fetch for {station}",
+            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. No other key Home Assistant tried for this account opens its answer either (other keys tried: {other_keys_tried}): eufy serves a key under the number the device names ({cipher_id}) that the device does not use, so another fetch will likely bring the same key. The diagnostics check every key eufy holds for the account against the device's answer. Before you confirm, download the diagnostics and open an issue with them: a reload clears what they need. Confirm to reload the eufy account and allow one more key fetch anyway. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          },
+          "confirm_other_key_opens": {
+            "title": "Allow one more key fetch for {station}",
+            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. The device names key number {cipher_id}, but the key Home Assistant holds under number {matching_cipher_id} opens its answer: eufy files this device's key under another number, so another fetch will likely bring the same key. Home Assistant does not switch to that key. Before you confirm, download the diagnostics and open an issue with them: a reload clears what they need. Confirm to reload the eufy account and allow one more key fetch anyway. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          },
+          "confirm_earlier_key_opens": {
+            "title": "Allow one more key fetch for {station}",
+            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. An earlier copy of key number {cipher_id}, which Home Assistant holds for another device, opens its answer: eufy serves a new key under that number and the device still uses the earlier one, so another fetch brings the new key again. Before you confirm, download the diagnostics and open an issue with them: a reload clears what they need. Confirm to reload the eufy account and allow one more key fetch anyway. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {
