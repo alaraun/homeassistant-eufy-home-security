@@ -660,13 +660,15 @@ RTC_LIVE_IMAGE_TIMEOUT_SECONDS: Final = 435
 THUMBNAIL_TIMEOUT_SECONDS: Final = 50
 FFMPEG_DECODE_TIMEOUT_SECONDS: Final = 20
 # The Refresh image job (Station.async_camera_image): the library waits for a pending
-# live stop's receipt (20 s), walks the history back one page per day over
+# live stop's receipt (20 s), walks the history back at least one page per day over
 # CAMERA_IMAGE_DAYS = 7 days, each page bounded at 15 s
-# (StationSession.async_list_history), then fetches the still in at most 12 s: 137 s.
-# The trigger-frame cap is the same 125 s plus TRIGGER_FRAME_TIMEOUT_SECONDS instead of
-# the still fetch. A page left unanswered is asked once more and a busy day takes more
-# pages, so a slow station can still reach a cap; the job then fails like a library
-# failure and the image is kept.
+# (StationSession.async_list_history), then fetches the still in at most 12 s: 137 s
+# with one page a day. The trigger-frame cap is the same 125 s plus
+# TRIGGER_FRAME_TIMEOUT_SECONDS instead of the still fetch. The pages hold every
+# device's rows of the day (the library picks the camera's), so a day whose other
+# devices' rows come before the camera's newest one takes more pages, and a page left
+# unanswered is asked once more; the library bounds no walk, so a slow station can still
+# reach a cap; the job then fails like a library failure and the image is kept.
 REFRESH_THUMBNAIL_TIMEOUT_SECONDS: Final = 140
 REFRESH_TRIGGER_FRAME_TIMEOUT_SECONDS: Final = 170
 # How long the copy of a matched recording (recording_match.py) waits for its trigger
