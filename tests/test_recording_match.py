@@ -1758,14 +1758,16 @@ async def test_thumbnail_only_activity_does_not_query_history(
         await _unload(hass, entry)
 
 
+@pytest.mark.parametrize("age_seconds", [8, 60], ids=["recent", "old"])
 async def test_activity_with_no_new_recording_keeps_image(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
+    age_seconds: int,
 ) -> None:
-    """An unchanged history must not download or store the same image again."""
+    """A recent shown recording satisfies activity; older history needs retries."""
     frames = _count_frames(monkeypatch)
     entry = await _set_up(
         hass,
@@ -1775,7 +1777,8 @@ async def test_activity_with_no_new_recording_keeps_image(
     snapshots = _snapshots(entry)
     device_sn = SYNTHETIC.camera_sn
     try:
-        started = _start(0) - timedelta(seconds=60)
+        observed = _start(0)
+        started = observed - timedelta(seconds=age_seconds)
         record_id = fake_station.add_detection_recording(device_sn, started, CLIP_SECONDS)
         entry.runtime_data.router.handle(_push(started))
         await _settled(hass, entry)
@@ -1787,16 +1790,92 @@ async def test_activity_with_no_new_recording_keeps_image(
         original_stills = _stills(hass)
         original_queries = len(fake_station.history_queries)
 
-        monkeypatch.setattr(station_module, "RECORDING_MATCH_GIVE_UP", 0.8)
-        _recorded_activity(entry)
+        monkeypatch.setattr(
+            station_module, "RECORDING_MATCH_GIVE_UP", 2.0 if age_seconds == 8 else 0.8
+        )
+        entry.runtime_data.router.handle(
+            RecordedEventsCounted(
+                station_sn=HOMEBASE_2_SN,
+                device_sn=device_sn,
+                count=1,
+                observed_at=observed,
+            )
+        )
         await _settled(hass, entry)
 
-        assert len(fake_station.history_queries) > original_queries
+        queries = len(fake_station.history_queries) - original_queries
+        if age_seconds == 8:
+            assert 1 <= queries <= 2, f"recent recording caused {queries} queries"
+        else:
+            assert 2 <= queries <= 8, f"older recording caused {queries} queries"
         assert snapshots.shows_frame_of(device_sn, record_id)
         assert snapshots.stored_time_for(device_sn) == stored
         assert _stills(hass) == original_stills
         assert _matcher(entry).waiting == 0
     finally:
+        await _unload(hass, entry)
+
+
+async def test_activity_uses_latest_coalesced_observation(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A newer count must not be satisfied by history recent only for an older count."""
+    entry = await _set_up(
+        hass,
+        seed_warm_cache,
+        {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value},
+    )
+    snapshots = _snapshots(entry)
+    device_sn = SYNTHETIC.camera_sn
+    entered = asyncio.Event()
+    released = asyncio.Event()
+    calls: list[int] = []
+    real = Station.async_list_recordings
+
+    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
+        rows = await real(self, *args, **kwargs)
+        calls.append(1)
+        if len(calls) == 1:
+            entered.set()
+            await released.wait()
+        return rows
+
+    try:
+        now = _start(0)
+        older = now - timedelta(seconds=60)
+        old_record = fake_station.add_detection_recording(device_sn, older, CLIP_SECONDS)
+        entry.runtime_data.router.handle(_push(older))
+        await _settled(hass, entry)
+        assert snapshots.shows_frame_of(device_sn, old_record)
+
+        monkeypatch.setattr(Station, "async_list_recordings", listing)
+
+        entry.runtime_data.router.handle(
+            RecordedEventsCounted(
+                station_sn=HOMEBASE_2_SN,
+                device_sn=device_sn,
+                count=1,
+                observed_at=older + timedelta(seconds=8),
+            )
+        )
+        await asyncio.wait_for(entered.wait(), timeout=5)
+
+        newer = now - timedelta(seconds=4)
+        new_record = fake_station.add_detection_recording(
+            device_sn, newer, CLIP_SECONDS, listed_after=0.5
+        )
+        _recorded_activity(entry)
+        released.set()
+
+        await _settled(hass, entry, timeout=12)
+        assert snapshots.shows_frame_of(device_sn, new_record)
+        assert len(calls) >= 2
+    finally:
+        released.set()
         await _unload(hass, entry)
 
 

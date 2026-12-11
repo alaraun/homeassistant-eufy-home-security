@@ -40,6 +40,7 @@ import asyncio
 import logging
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.core import HomeAssistant, callback
@@ -69,6 +70,9 @@ _LOGGER = logging.getLogger(__name__)
 # Occurrences and recordings remembered; a detection's wait ends within minutes.
 _KEPT: Final = 64
 
+# Allow for the normal activity polling interval. A counter has no clip timestamp.
+_ACTIVITY_OBSERVATION_MARGIN: Final = timedelta(seconds=45)
+
 
 @dataclass(slots=True)
 class _Matched:
@@ -95,8 +99,8 @@ class RecordingMatcher:
         self._snapshots = snapshots
         self._recordings = recordings
         self._tasks: set[asyncio.Task[None]] = set()
-        # One bounded lookup per camera. A later count moves its arrival slot.
-        self._activity_slots: dict[str, int] = {}
+        # One bounded lookup per camera, with the latest slot and observation.
+        self._activity_slots: dict[str, tuple[int, datetime]] = {}
         # Per camera serial, how many detections' waits are running, and the copies
         # left until none runs: (station serial, recording, its state), in that order.
         self._cameras: dict[str, int] = {}
@@ -155,9 +159,12 @@ class RecordingMatcher:
         slot = snapshots.async_activity_slot(station, device_sn)
         if slot is None:
             return
-        running = device_sn in self._activity_slots
-        self._activity_slots[device_sn] = slot
-        if running:
+        previous = self._activity_slots.get(device_sn)
+        observed = event.observed_at
+        if previous is not None:
+            observed = max(observed, previous[1])
+        self._activity_slots[device_sn] = (slot, observed)
+        if previous is not None:
             return
         task = self._entry.async_create_background_task(
             self._hass,
@@ -174,7 +181,9 @@ class RecordingMatcher:
         serial = redact_serial(device_sn)
         try:
             async with asyncio.timeout(station_module.RECORDING_MATCH_GIVE_UP):
-                while snapshots.activity_slot_current(device_sn, self._activity_slots[device_sn]):
+                while snapshots.activity_slot_current(
+                    device_sn, self._activity_slots[device_sn][0]
+                ):
                     # Let a detection already being matched finish first.
                     if not self._cameras.get(device_sn, 0):
                         try:
@@ -186,16 +195,34 @@ class RecordingMatcher:
                                 errors.failure_reason(err),
                             )
                         else:
-                            slot = self._activity_slots[device_sn]
-                            if rows and snapshots.activity_wants_record(device_sn, rows[0], slot):
+                            slot, observed = self._activity_slots[device_sn]
+                            if not snapshots.activity_slot_current(device_sn, slot):
+                                return
+                            if rows:
                                 record = rows[0]
                                 if station.recording_settled(record, quiet=RECORDING_QUIET):
-                                    snapshots.async_request_activity_frame(
-                                        station, device_sn, record, slot
-                                    )
-                                    return
+                                    if snapshots.activity_wants_record(device_sn, record, slot):
+                                        snapshots.async_request_activity_frame(
+                                            station, device_sn, record, slot
+                                        )
+                                        return
+                                    ended = record.ended_at
+                                    if (
+                                        record.device_sn == device_sn
+                                        and record.video_path is not None
+                                        and record.started_at is not None
+                                        and ended is not None
+                                        and ended >= observed - _ACTIVITY_OBSERVATION_MARGIN
+                                    ):
+                                        # A recent settled recording already accounted for
+                                        # by the shown image: do not keep listing it.
+                                        _LOGGER.debug(
+                                            "Recording activity of %s: recent recording already shown",
+                                            serial,
+                                        )
+                                        return
                     if not snapshots.activity_slot_current(
-                        device_sn, self._activity_slots[device_sn]
+                        device_sn, self._activity_slots[device_sn][0]
                     ):
                         return
                     await asyncio.sleep(station_module.RECORDING_MATCH_RETRY)

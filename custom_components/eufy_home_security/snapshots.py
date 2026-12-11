@@ -1724,8 +1724,16 @@ class SnapshotManager:
         seq: int,
     ) -> None:
         """Fetch one settled recording's frame and update the current image only."""
+        serial = redact_serial(device_sn)
+        start = time.monotonic()
         if station.is_standalone or not self.activity_wants_record(device_sn, record, seq):
+            _LOGGER.debug("Recording activity frame of %s: skipped, no newer image needed", serial)
             return
+        _LOGGER.debug(
+            "Recording activity frame of %s: fetching keyframe %d",
+            serial,
+            self._refresh_keyframe,
+        )
         path = record.video_path
         started = record.started_at
         assert path is not None and started is not None
@@ -1736,11 +1744,33 @@ class SnapshotManager:
                 )
         except VideoEncryptedPictureError, PinProtectedKeyError:
             self._video_encrypted(device_sn, "Recording activity")
+            _LOGGER.debug(
+                "Recording activity frame of %s: encrypted, in %.1f s",
+                serial,
+                _elapsed(start),
+            )
             return
+        except (EufySecurityError, TimeoutError) as err:
+            _LOGGER.debug(
+                "Recording activity frame of %s: failed (%s), in %.1f s",
+                serial,
+                errors.failure_reason(err),
+                _elapsed(start),
+            )
+            return
+        _LOGGER.debug(
+            "Recording activity frame of %s: fetched %d bytes in %.1f s, decode started",
+            serial,
+            len(frame),
+            _elapsed(start),
+        )
+        decode_start = time.monotonic()
         jpeg = await async_keyframe_to_jpeg(
             ffmpeg_command(self._hass), frame, None, FFMPEG_DECODE_TIMEOUT_SECONDS
         )
-        if jpeg is not None and self.activity_wants_record(device_sn, record, seq):
+        current = self.activity_wants_record(device_sn, record, seq)
+        _log_decode(device_sn, jpeg, decode_start, current=current)
+        if jpeg is not None and current:
             self._store(
                 camera,
                 device_sn,
@@ -1752,6 +1782,19 @@ class SnapshotManager:
                 recorded_time=started,
                 record_id=record.record_id or None,
                 save_history=False,
+            )
+            _LOGGER.debug(
+                "Recording activity frame of %s: shown (%d bytes), in %.1f s",
+                serial,
+                len(jpeg),
+                _elapsed(start),
+            )
+        else:
+            _LOGGER.debug(
+                "Recording activity frame of %s: not shown (%s), in %.1f s",
+                serial,
+                "decode failed" if jpeg is None else "superseded",
+                _elapsed(start),
             )
 
     async def _async_refresh(self, station: Station, camera: _CameraStill, device_sn: str) -> None:
