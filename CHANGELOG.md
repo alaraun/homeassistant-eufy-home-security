@@ -49,6 +49,12 @@ entries from the conventional commits.
 * the automatic live keyframe, Capture live image, the detection HD image, preset images and slots, the event thumbnail and Refresh image wait past the library's live-open and stop waits, instead of ending in a bare timeout right after a live view ([issue 263](https://github.com/alaraun/homeassistant-eufy-home-security/issues/263)) ([#279](https://github.com/alaraun/homeassistant-eufy-home-security/issues/279)) ([c161ad3](https://github.com/alaraun/homeassistant-eufy-home-security/commit/c161ad32d7724ea31d20ce786f81d8e547152ab3))
 * the DEBUG line of a detection whose recording is not found gives the nearest recording's end beside its start (library 0.4.25) ([issue 250](https://github.com/alaraun/homeassistant-eufy-home-security/issues/250)) ([#279](https://github.com/alaraun/homeassistant-eufy-home-security/issues/279)) ([c161ad3](https://github.com/alaraun/homeassistant-eufy-home-security/commit/c161ad32d7724ea31d20ce786f81d8e547152ab3))
 
+
+### New contributors
+
+* [@zappoo](https://github.com/zappoo) made their first contribution in [PR 270](https://github.com/alaraun/homeassistant-eufy-home-security/pull/270)
+* [@moryoav](https://github.com/moryoav) made their first contribution in [PR 267](https://github.com/alaraun/homeassistant-eufy-home-security/pull/267)
+
 ## [0.4.27](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.26...v0.4.27) (2026-12-04)
 
 
