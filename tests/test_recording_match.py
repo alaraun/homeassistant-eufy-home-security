@@ -37,6 +37,7 @@ from eufy_home_security import (
     PushImage,
     PushMessageType,
     PushPictureSource,
+    RecordedEventsCounted,
     RecordNotFoundError,
     SectionCallback,
     SecurityEvent,
@@ -1518,3 +1519,492 @@ async def test_deferred_copies_are_handed_over_in_order_skipping_copied_ones(
 
     assert sync.handed == [(SYNTHETIC.station_sn, 3), (SYNTHETIC.station_sn, 2)]
     assert all(matched.copied for _station, _row, matched in deferred)
+
+
+@pytest.mark.parametrize("mode", [CameraImageMode.HD, CameraImageMode.HD_ONLY])
+async def test_recorded_activity_updates_latest_image_without_detection(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    mode: CameraImageMode,
+) -> None:
+    """A recorded event without a detection must advance the latest event image."""
+    entry = await _set_up(
+        hass,
+        seed_warm_cache,
+        {CONF_CAMERA_IMAGE: mode.value},
+    )
+    snapshots = _snapshots(entry)
+    device_sn = SYNTHETIC.camera_sn
+
+    try:
+        now = datetime.now(UTC).replace(microsecond=0)
+        older = now - timedelta(seconds=60)
+
+        old_record = fake_station.add_detection_recording(device_sn, older, CLIP_SECONDS)
+
+        entry.runtime_data.router.handle(_push(older))
+        await _settled(hass, entry)
+
+        assert snapshots.shows_frame_of(device_sn, old_record)
+        assert snapshots.image_for(device_sn) is not None
+
+        old_timestamp = snapshots.shown_image_attributes(device_sn)["triggered_at"]
+
+        assert old_timestamp == older.isoformat(timespec="milliseconds")
+        original_stills = _stills(hass)
+        assert len(original_stills) == 1
+
+        newer = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=4)
+
+        new_record = fake_station.add_detection_recording(
+            device_sn, newer, CLIP_SECONDS, listed_after=0.5
+        )
+        assert new_record != old_record
+
+        # A recording counter increase is not a Detection event.
+        entry.runtime_data.router.handle(
+            RecordedEventsCounted(
+                station_sn=HOMEBASE_2_SN,
+                device_sn=device_sn,
+                count=1,
+                observed_at=datetime.now(UTC),
+            )
+        )
+
+        expected_timestamp = newer.isoformat(timespec="milliseconds")
+
+        try:
+            await wait_until(
+                lambda: (
+                    snapshots.shown_image_attributes(device_sn).get("triggered_at")
+                    == expected_timestamp
+                ),
+                timeout=8,
+            )
+        except TimeoutError:
+            pytest.fail(
+                "Recording Activity did not update the latest event image: "
+                f"expected timestamp {expected_timestamp}, "
+                f"shown attributes {snapshots.shown_image_attributes(device_sn)}"
+            )
+
+        assert snapshots.image_for(device_sn) is not None
+        assert snapshots.shows_frame_of(device_sn, new_record)
+        assert snapshots.source_for(device_sn) == "trigger_frame"
+        await _settled(hass, entry)
+        assert _stills(hass) == original_stills
+
+    finally:
+        await _unload(hass, entry)
+
+
+def _recorded_activity(entry: MockConfigEntry) -> None:
+    """A recording count from the synthetic HomeBase, with no detection metadata."""
+    entry.runtime_data.router.handle(
+        RecordedEventsCounted(
+            station_sn=HOMEBASE_2_SN,
+            device_sn=SYNTHETIC.camera_sn,
+            count=1,
+            observed_at=datetime.now(UTC),
+        )
+    )
+
+
+async def test_activity_and_detection_share_one_recording_frame(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An outstanding detection and a count for its clip need one frame retrieval."""
+    calls: list[str] = []
+    real = Station.async_trigger_frame
+
+    async def counting(self: Station, path: str, *args: Any, **kwargs: Any) -> bytes:
+        calls.append(path)
+        return await real(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(Station, "async_trigger_frame", counting)
+    entry = await _set_up(hass, seed_warm_cache, {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value})
+    try:
+        started = _start()
+        record_id = fake_station.add_detection_recording(
+            SYNTHETIC.camera_sn, started, CLIP_SECONDS, listed_after=0.5
+        )
+        entry.runtime_data.router.handle(_push(started))
+        _recorded_activity(entry)
+        _recorded_activity(entry)
+        await _settled(hass, entry, timeout=12)
+        assert _snapshots(entry).shows_frame_of(SYNTHETIC.camera_sn, record_id)
+        assert len(calls) == 1
+        assert len(_stills(hass)) == 1
+    finally:
+        await _unload(hass, entry)
+
+
+async def test_late_older_detection_does_not_replace_activity_image(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The newest recorded image survives a delayed push naming an older occurrence."""
+    entry = await _set_up(hass, seed_warm_cache, {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value})
+    snapshots = _snapshots(entry)
+    device_sn = SYNTHETIC.camera_sn
+    try:
+        now = _start(0)
+        older = now - timedelta(seconds=60)
+        newer = now - timedelta(seconds=4)
+        fake_station.add_detection_recording(device_sn, older, CLIP_SECONDS)
+        newest = fake_station.add_detection_recording(device_sn, newer, CLIP_SECONDS)
+        _recorded_activity(entry)
+        await _settled(hass, entry)
+        assert snapshots.shows_frame_of(device_sn, newest)
+        entry.runtime_data.router.handle(_push(older))
+        await _settled(hass, entry)
+        assert snapshots.shows_frame_of(device_sn, newest)
+        assert snapshots.shown_image_attributes(device_sn)["triggered_at"] == newer.isoformat(
+            timespec="milliseconds"
+        )
+    finally:
+        await _unload(hass, entry)
+
+
+async def test_capture_after_activity_is_not_replaced_by_late_recording(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A later explicit live capture outranks a pending recording activity lookup."""
+    entry = await _set_up(hass, seed_warm_cache, {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value})
+    snapshots = _snapshots(entry)
+    station = entry.runtime_data.coordinators[HOMEBASE_2_SN].station
+    try:
+        fake_station.add_detection_recording(
+            SYNTHETIC.camera_sn, _start(), CLIP_SECONDS, listed_after=0.5
+        )
+        _recorded_activity(entry)
+        snapshots.async_request_capture(station, SYNTHETIC.camera_sn)
+        await wait_until(lambda: snapshots.source_for(SYNTHETIC.camera_sn) == "live")
+        await _settled(hass, entry, timeout=12)
+        assert snapshots.source_for(SYNTHETIC.camera_sn) == "live"
+    finally:
+        await _unload(hass, entry)
+
+
+async def test_unload_cancels_pending_activity_lookup(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """An activity lookup with no recording available is cancelled on unload."""
+    entry = await _set_up(hass, seed_warm_cache, {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value})
+    matcher = _matcher(entry)
+    _recorded_activity(entry)
+    await wait_until(lambda: len(fake_station.history_queries) > 0)
+    (task,) = matcher._tasks
+    await _unload(hass, entry)
+    assert task.cancelled()
+    assert matcher.waiting == 0
+    assert not matcher._activity_slots
+
+
+async def test_superseded_activity_stops_history_lookups(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later live capture makes the outstanding recording lookup obsolete."""
+    entry = await _set_up(
+        hass,
+        seed_warm_cache,
+        {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value},
+    )
+    snapshots = _snapshots(entry)
+    station = entry.runtime_data.coordinators[HOMEBASE_2_SN].station
+    entered = asyncio.Event()
+    released = asyncio.Event()
+    calls: list[int] = []
+
+    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
+        calls.append(1)
+        entered.set()
+        await released.wait()
+        return []
+
+    monkeypatch.setattr(Station, "async_list_recordings", listing)
+
+    try:
+        _recorded_activity(entry)
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        snapshots.async_request_capture(station, SYNTHETIC.camera_sn)
+        await wait_until(lambda: snapshots.source_for(SYNTHETIC.camera_sn) == "live")
+        released.set()
+        await _settled(hass, entry, timeout=12)
+
+        assert snapshots.source_for(SYNTHETIC.camera_sn) == "live"
+        assert len(calls) == 1, "superseded activity repeated history lookup"
+    finally:
+        released.set()
+        await _unload(hass, entry)
+
+
+async def test_thumbnail_only_activity_does_not_query_history(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """Recording Activity does not change thumbnail-only image behaviour."""
+    entry = await _set_up(
+        hass,
+        seed_warm_cache,
+        {CONF_CAMERA_IMAGE: CameraImageMode.THUMBNAIL.value},
+    )
+    try:
+        _recorded_activity(entry)
+        assert _matcher(entry).waiting == 0
+        await hass.async_block_till_done()
+        assert not fake_station.history_queries
+        assert _snapshots(entry).image_for(SYNTHETIC.camera_sn) is None
+    finally:
+        await _unload(hass, entry)
+
+
+@pytest.mark.parametrize("age_seconds", [8, 60], ids=["recent", "old"])
+async def test_activity_with_no_new_recording_keeps_image(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    age_seconds: int,
+) -> None:
+    """A recent shown recording satisfies activity; older history needs retries."""
+    frames = _count_frames(monkeypatch)
+    entry = await _set_up(
+        hass,
+        seed_warm_cache,
+        {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value},
+    )
+    snapshots = _snapshots(entry)
+    device_sn = SYNTHETIC.camera_sn
+    try:
+        observed = _start(0)
+        started = observed - timedelta(seconds=age_seconds)
+        record_id = fake_station.add_detection_recording(device_sn, started, CLIP_SECONDS)
+        entry.runtime_data.router.handle(_push(started))
+        await _settled(hass, entry)
+
+        assert frames == [record_id]
+        assert snapshots.shows_frame_of(device_sn, record_id)
+
+        stored = snapshots.stored_time_for(device_sn)
+        original_stills = _stills(hass)
+        original_queries = len(fake_station.history_queries)
+
+        monkeypatch.setattr(
+            station_module, "RECORDING_MATCH_GIVE_UP", 2.0 if age_seconds == 8 else 0.8
+        )
+        entry.runtime_data.router.handle(
+            RecordedEventsCounted(
+                station_sn=HOMEBASE_2_SN,
+                device_sn=device_sn,
+                count=1,
+                observed_at=observed,
+            )
+        )
+        await _settled(hass, entry)
+
+        queries = len(fake_station.history_queries) - original_queries
+        if age_seconds == 8:
+            assert 1 <= queries <= 2, f"recent recording caused {queries} queries"
+        else:
+            assert 2 <= queries <= 8, f"older recording caused {queries} queries"
+        assert snapshots.shows_frame_of(device_sn, record_id)
+        assert snapshots.stored_time_for(device_sn) == stored
+        assert _stills(hass) == original_stills
+        assert _matcher(entry).waiting == 0
+    finally:
+        await _unload(hass, entry)
+
+
+async def test_activity_uses_latest_coalesced_observation(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A newer count must not be satisfied by history recent only for an older count."""
+    entry = await _set_up(
+        hass,
+        seed_warm_cache,
+        {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value},
+    )
+    snapshots = _snapshots(entry)
+    device_sn = SYNTHETIC.camera_sn
+    entered = asyncio.Event()
+    released = asyncio.Event()
+    calls: list[int] = []
+    real = Station.async_list_recordings
+
+    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
+        rows = await real(self, *args, **kwargs)
+        calls.append(1)
+        if len(calls) == 1:
+            entered.set()
+            await released.wait()
+        return rows
+
+    try:
+        now = _start(0)
+        older = now - timedelta(seconds=60)
+        old_record = fake_station.add_detection_recording(device_sn, older, CLIP_SECONDS)
+        entry.runtime_data.router.handle(_push(older))
+        await _settled(hass, entry)
+        assert snapshots.shows_frame_of(device_sn, old_record)
+
+        monkeypatch.setattr(Station, "async_list_recordings", listing)
+
+        entry.runtime_data.router.handle(
+            RecordedEventsCounted(
+                station_sn=HOMEBASE_2_SN,
+                device_sn=device_sn,
+                count=1,
+                observed_at=older + timedelta(seconds=8),
+            )
+        )
+        await asyncio.wait_for(entered.wait(), timeout=5)
+
+        newer = now - timedelta(seconds=4)
+        new_record = fake_station.add_detection_recording(
+            device_sn, newer, CLIP_SECONDS, listed_after=0.5
+        )
+        _recorded_activity(entry)
+        released.set()
+
+        await _settled(hass, entry, timeout=12)
+        assert snapshots.shows_frame_of(device_sn, new_record)
+        assert len(calls) >= 2
+    finally:
+        released.set()
+        await _unload(hass, entry)
+
+
+async def test_late_detection_reuses_activity_frame(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A late detection reuses the frame and retains normal detection history."""
+    calls: list[str] = []
+    real = Station.async_trigger_frame
+
+    async def counting(self: Station, path: str, *args: Any, **kwargs: Any) -> bytes:
+        calls.append(path)
+        return await real(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(Station, "async_trigger_frame", counting)
+
+    entry = await _set_up(
+        hass,
+        seed_warm_cache,
+        {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value},
+    )
+    snapshots = _snapshots(entry)
+    device_sn = SYNTHETIC.camera_sn
+
+    try:
+        started = _start()
+        record_id = fake_station.add_detection_recording(device_sn, started, CLIP_SECONDS)
+
+        _recorded_activity(entry)
+        await _settled(hass, entry, timeout=12)
+
+        assert snapshots.shows_frame_of(device_sn, record_id)
+        assert len(calls) == 1
+        assert not _stills(hass)
+
+        image = snapshots.image_for(device_sn)
+        assert image is not None
+
+        entry.runtime_data.router.handle(_push(started))
+        await _settled(hass, entry, timeout=12)
+
+        assert len(calls) == 1, "late detection downloaded the same frame again"
+        assert snapshots.image_for(device_sn) == image
+        assert snapshots.shows_frame_of(device_sn, record_id)
+        assert snapshots.event_time_for(device_sn) == round(started.timestamp() * 1000)
+        assert len(_stills(hass)) == 1
+    finally:
+        await _unload(hass, entry)
+
+
+async def test_activity_survives_later_older_detection(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A delayed older detection must not cancel a newer recording lookup."""
+    entry = await _set_up(
+        hass,
+        seed_warm_cache,
+        {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value},
+    )
+    snapshots = _snapshots(entry)
+    device_sn = SYNTHETIC.camera_sn
+
+    entered = asyncio.Event()
+    released = asyncio.Event()
+    real = Station.async_list_recordings
+
+    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
+        if not entered.is_set():
+            entered.set()
+            await released.wait()
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    monkeypatch.setattr(station_module, "RECORDING_MATCH_GIVE_UP", 12.0)
+
+    try:
+        now = _start(0)
+        older = now - timedelta(seconds=60)
+        newer = now - timedelta(seconds=4)
+
+        old_record = fake_station.add_detection_recording(device_sn, older, CLIP_SECONDS)
+        new_record = fake_station.add_detection_recording(device_sn, newer, CLIP_SECONDS)
+
+        _recorded_activity(entry)
+        await asyncio.wait_for(entered.wait(), timeout=5)
+
+        entry.runtime_data.router.handle(_push(older))
+
+        await wait_until(
+            lambda: snapshots.shows_frame_of(device_sn, old_record),
+            timeout=8,
+        )
+
+        released.set()
+        await _settled(hass, entry, timeout=12)
+
+        assert snapshots.shows_frame_of(device_sn, new_record), (
+            "older detection cancelled newer recording activity"
+        )
+        assert snapshots.recorded_time_for(device_sn) == newer
+    finally:
+        released.set()
+        await _unload(hass, entry)

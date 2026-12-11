@@ -14,8 +14,8 @@ sit in nine collapsible sections.
 | | Repeated alarm test length (seconds) | 60 | 1–180. How long the test repeats when turned on without a `duration` |
 | Camera activity polling | Enable fast camera activity polling | Off | Check camera activity more frequently; see [Optional faster camera activity polling](#optional-faster-camera-activity-polling) |
 | | Activity polling interval (seconds) | 10 | 1–44 seconds when enabled; HomeBases and continuously connected standalone cameras |
-| Camera images | Event image | Thumbnail, then HD | What a detection and **Refresh event image** show; see [Camera images](#camera-images) |
-| | Refresh event image keyframe | 1 | 1–5. Selects the keyframe for Refresh event image unless Event image is Thumbnail only. Later keyframes take longer and can delay image fetches for other cameras on the same HomeBase. Short recordings use their last keyframe; detection images are unchanged |
+| Camera images | Event image | Thumbnail, then HD | What a detection, **Refresh event image** and Recording Activity show; see [Camera images](#camera-images) |
+| | Refresh event image keyframe | 1 | 1–5. Selects the keyframe for Refresh event image and automatic Recording Activity refreshes unless Event image is Thumbnail only. Later keyframes take longer and can delay image fetches for other cameras on the same HomeBase. Short recordings use their last keyframe; detection images are unchanged |
 | | Live snapshot for cameras without a detection image | Off | A camera with live video and without a detection image takes one live still, at most every 5 min. Wakes battery cameras |
 | | Capture live image at full resolution | Off | **Capture live image** waits until the stream reaches the camera's full resolution and shows that picture, not the first, smaller one a woken camera sends (a T8170 starts at 1280×720). Takes longer, at most 30 s more, and keeps a battery camera awake that long. Image fetches for other cameras on the same HomeBase wait meanwhile |
 | Live view and recording | Sessions per HomeBase | 6 | 2–9. Connections Home Assistant holds to each HomeBase; each live view beyond the first needs one |
@@ -346,13 +346,14 @@ may trigger twice.
 
 In the eufy app each camera has a **Notification** switch per security mode (Security
 mode → the mode → the camera). With it off, the station sends none of that camera's
-detections while the mode is in force: its detection sensors, **Detection** event and
-automatic event image stay unchanged, and the camera still records. Its **Motion
-Activity** and **Recording Activity** events still fire (they are counters, see [Local
-camera activity events](#local-camera-activity-events)). The eufy app gets no detection
-either. Turning Notification on also notifies your phone (to keep the phone quiet, see
-[Cloud push](#cloud-push)). Seen on HomeBase 3 stations and reported on a HomeBase 2;
-other stations follow the eufy app's mode settings, not tested.
+detections while the mode is in force: its detection sensors and **Detection** event
+stay unchanged, and the camera still records. For supported HomeBase cameras,
+Recording Activity can still update the latest event image in the HD image modes. Its
+**Motion Activity** and **Recording Activity** events still fire (they are counters,
+see [Local camera activity events](#local-camera-activity-events)). The eufy app gets
+no detection either. Turning Notification on also notifies your phone (to keep the
+phone quiet, see [Cloud push](#cloud-push)). Seen on HomeBase 3 stations and reported
+on a HomeBase 2; other stations follow the eufy app's mode settings, not tested.
 
 Each camera and doorbell has a **Detections in current mode** diagnostic sensor:
 
@@ -388,7 +389,22 @@ bus event, as every push no entity takes does; its keys are `device_id`, `msg_ty
 
 ## Camera images
 
-The camera entity shows its latest detection's image.
+The camera entity shows its latest event image.
+
+For a HomeBase-connected camera offering recorded trigger frames, **Recording
+Activity** can also update the image in Thumbnail, then HD and HD only modes,
+without a Detection event. After an observed recording counter increase, the
+integration looks for a newer, settled recording in the current or preceding
+day's history. The lookup is bounded to three minutes. If a recent settled
+recording is already represented by the shown image, the lookup ends early
+rather than repeatedly listing the same recording. The counter does not
+identify an individual recording, so this uses its observation time and a
+45-second margin. The resulting image uses the recording's start time, not
+the counter observation time.
+
+This does not introduce periodic image polling or wake standalone cameras.
+Automatic recording refreshes update the latest-image cache without adding
+another still to the event history. Thumbnail-only mode is unchanged.
 
 **Event image** option:
 
@@ -442,12 +458,13 @@ wake costs battery), and the choice works like this:
 | **Capture live image** | what the camera sees now; only a camera whose live image the library takes (live video, over a WebRTC live call too; [devices.md](devices.md#other-models)) | yes |
 
 The **Refresh event image keyframe** option selects which keyframe of the stored
-recording **Refresh event image** shows (unless Event image is Thumbnail only): 1, the
-default, is the first. Keyframe spacing depends on camera and recording, so a numbered
-keyframe is not a fixed second. Each later keyframe plays more of the recording: the
-refresh takes longer (about 2.4 s more for keyframe 5 on a HomeBase 2), and image
-fetches for other cameras on the same HomeBase wait meanwhile. A recording with fewer
-keyframes uses its last one. Detection images always use the first keyframe.
+recording **Refresh event image** and automatic Recording Activity refreshes show
+(unless Event image is Thumbnail only): 1, the default, is the first. Keyframe
+spacing depends on camera and recording, so a numbered keyframe is not a fixed
+second. Each later keyframe plays more of the recording: the refresh takes longer
+(about 2.4 s more for keyframe 5 on a HomeBase 2), and image fetches for other
+cameras on the same HomeBase wait meanwhile. A recording with fewer keyframes uses
+its last one. Detection images always use the first keyframe.
 
 Event pictures protected by the eufy app's **Video Encryption** (Local Advanced
 Encryption) cannot be shown: the camera keeps its previous image, and a repair names
@@ -469,15 +486,15 @@ each press wakes a battery camera. For the camera's full picture size, turn on t
 | Value | Image | `triggered_at` |
 |---|---|---|
 | `thumbnail` | a detection's event thumbnail | the detection's time |
-| `trigger_frame` | the first frame of a HomeBase detection's recording (HD) | the detection's time |
+| `trigger_frame` | a keyframe of a HomeBase recording (HD) | the detection's time, or the recording's start time for a refresh |
 | `detection_live` | a live picture a camera without a HomeBase took for a detection (HD) | the detection's time |
 | `push_picture` | the picture a detection's cloud push names: a recognised face or an event picture (see [Cloud push](#cloud-push)) | the detection's time |
 | `live` | a **Capture live image** press, or the live image of a camera with none | none |
 
 A detection's HD image is `trigger_frame` or `detection_live` with `triggered_at` set
 to the detection's time. A camera has no image, and no `image_source`, until its first
-detection or button press. The last image of each camera and preset survives a
-restart.
+detection, button press or supported automatic Recording Activity refresh.
+The last image of each camera and preset survives a restart.
 
 **Last event** image entity: the same picture as `image.<camera>_last_event`, for
 `picture-entity` cards and automations. Its state is the time the image was stored, its
@@ -999,8 +1016,13 @@ actions:
 This automation requests the camera's latest event image when recording
 activity is observed. Use your camera's actual event and refresh button
 entity IDs. The newest recording may not yet be ready when the event fires.
-You can also use a notification action instead of refreshing the image.
-For motion activity, use its **Motion Activity** event instead.
+
+For supported HomeBase cameras in the HD image modes, the integration already
+updates the latest image on Recording Activity. Running this refresh automation
+as well can fetch the recording twice, and the button press adds a still to the
+event history. The automation remains useful in Thumbnail only mode, or you can
+replace its refresh action with a notification. For motion activity, use its
+**Motion Activity** event instead.
 
 See [Local camera activity events](#local-camera-activity-events)
 for attributes and limitations.

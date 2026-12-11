@@ -40,6 +40,7 @@ import asyncio
 import logging
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.core import HomeAssistant, callback
@@ -48,10 +49,12 @@ from eufy_home_security import (
     CommunicationError,
     EufySecurityError,
     HistoryRecord,
+    RecordedEventsCounted,
     SecurityEvent,
     Station,
     redact_serial,
 )
+from eufy_home_security import station as station_module
 from eufy_home_security.station import RECORDING_QUIET
 
 from . import errors
@@ -66,6 +69,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # Occurrences and recordings remembered; a detection's wait ends within minutes.
 _KEPT: Final = 64
+
+# Allow for the normal activity polling interval. A counter has no clip timestamp.
+_ACTIVITY_OBSERVATION_MARGIN: Final = timedelta(seconds=45)
 
 
 @dataclass(slots=True)
@@ -93,6 +99,8 @@ class RecordingMatcher:
         self._snapshots = snapshots
         self._recordings = recordings
         self._tasks: set[asyncio.Task[None]] = set()
+        # One bounded lookup per camera, with the latest slot and observation.
+        self._activity_slots: dict[str, tuple[int, datetime]] = {}
         # Per camera serial, how many detections' waits are running, and the copies
         # left until none runs: (station serial, recording, its state), in that order.
         self._cameras: dict[str, int] = {}
@@ -140,6 +148,96 @@ class RecordingMatcher:
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    @callback
+    def async_recorded_activity(self, station: Station, event: RecordedEventsCounted) -> None:
+        """Look for a newer settled recording, without inventing a detection."""
+        snapshots = self._snapshots
+        if snapshots is None:
+            return
+        device_sn = event.device_sn
+        slot = snapshots.async_activity_slot(station, device_sn)
+        if slot is None:
+            return
+        previous = self._activity_slots.get(device_sn)
+        observed = event.observed_at
+        if previous is not None:
+            observed = max(observed, previous[1])
+        self._activity_slots[device_sn] = (slot, observed)
+        if previous is not None:
+            return
+        task = self._entry.async_create_background_task(
+            self._hass,
+            self._async_activity(station, device_sn),
+            name=f"{DOMAIN} latest recording image",
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _async_activity(self, station: Station, device_sn: str) -> None:
+        """Re-list within a bound, without occupying the station's stills worker."""
+        snapshots = self._snapshots
+        assert snapshots is not None
+        serial = redact_serial(device_sn)
+        try:
+            async with asyncio.timeout(station_module.RECORDING_MATCH_GIVE_UP):
+                while snapshots.activity_slot_current(
+                    device_sn, self._activity_slots[device_sn][0]
+                ):
+                    # Let a detection already being matched finish first.
+                    if not self._cameras.get(device_sn, 0):
+                        try:
+                            rows = await station.async_list_recordings(device_sn, days=2, limit=1)
+                        except CommunicationError as err:
+                            _LOGGER.debug(
+                                "Recording activity of %s: listing failed (%s)",
+                                serial,
+                                errors.failure_reason(err),
+                            )
+                        else:
+                            slot, observed = self._activity_slots[device_sn]
+                            if not snapshots.activity_slot_current(device_sn, slot):
+                                return
+                            if rows:
+                                record = rows[0]
+                                if station.recording_settled(record, quiet=RECORDING_QUIET):
+                                    if snapshots.activity_wants_record(device_sn, record, slot):
+                                        snapshots.async_request_activity_frame(
+                                            station, device_sn, record, slot
+                                        )
+                                        return
+                                    ended = record.ended_at
+                                    if (
+                                        record.device_sn == device_sn
+                                        and record.video_path is not None
+                                        and record.started_at is not None
+                                        and ended is not None
+                                        and ended >= observed - _ACTIVITY_OBSERVATION_MARGIN
+                                    ):
+                                        # A recent settled recording already accounted for
+                                        # by the shown image: do not keep listing it.
+                                        _LOGGER.debug(
+                                            "Recording activity of %s: recent recording already shown",
+                                            serial,
+                                        )
+                                        return
+                    if not snapshots.activity_slot_current(
+                        device_sn, self._activity_slots[device_sn][0]
+                    ):
+                        return
+                    await asyncio.sleep(station_module.RECORDING_MATCH_RETRY)
+        except TimeoutError:
+            _LOGGER.debug(
+                "Recording activity of %s: no newer settled recording by the bound", serial
+            )
+        except EufySecurityError as err:
+            _LOGGER.debug(
+                "Recording activity of %s: lookup failed (%s)", serial, errors.failure_reason(err)
+            )
+        except Exception:
+            _LOGGER.exception("Unexpected error handling recording activity")
+        finally:
+            self._activity_slots.pop(device_sn, None)
 
     async def _async_run(
         self, station: Station, event: SecurityEvent, device_sn: str, slot: int | None

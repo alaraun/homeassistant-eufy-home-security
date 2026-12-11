@@ -462,6 +462,8 @@ class EventRouter:
                     detections.activity_signal(self._entry.entry_id, event.device_sn),
                     event,
                 )
+                if isinstance(event, RecordedEventsCounted) and self._matches is not None:
+                    self._matches.async_recorded_activity(coordinator.station, event)
         elif isinstance(event, SecurityEvent):
             self._handle_security_event(event)
         elif isinstance(event, AlarmChanged):
