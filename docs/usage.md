@@ -332,14 +332,14 @@ may trigger twice.
 
 In the eufy app each camera has a **Notification** switch per security mode (Security
 mode → the mode → the camera). With it off, the station sends none of that camera's
-detections while the mode is in force: its detection sensors and **Detection**
-event stay unchanged, and the camera still records. For supported HomeBase cameras,
-Recording Activity can still update the latest event image in the HD image modes.
-Its **Motion Activity** and **Recording Activity** events still fire (they are
-counters, see [Local camera activity events](#local-camera-activity-events)).
-The eufy app gets no detection either. Turning Notification on also notifies your phone (to keep the phone quiet, see
-[Cloud push](#cloud-push)). Seen on HomeBase 3 stations and reported on a HomeBase 2;
-other stations follow the eufy app's mode settings, not tested.
+detections while the mode is in force: its detection sensors and **Detection** event
+stay unchanged, and the camera still records. For supported HomeBase cameras,
+Recording Activity can still update the latest event image in the HD image modes. Its
+**Motion Activity** and **Recording Activity** events still fire (they are counters,
+see [Local camera activity events](#local-camera-activity-events)). The eufy app gets
+no detection either. Turning Notification on also notifies your phone (to keep the
+phone quiet, see [Cloud push](#cloud-push)). Seen on HomeBase 3 stations and reported
+on a HomeBase 2; other stations follow the eufy app's mode settings, not tested.
 
 Each camera and doorbell has a **Detections in current mode** diagnostic sensor:
 
@@ -428,11 +428,12 @@ wake costs battery), and the choice works like this:
 
 The **Refresh event image keyframe** option selects which keyframe of the stored
 recording **Refresh event image** and automatic Recording Activity refreshes show
-(unless Event image is Thumbnail only): 1, the default, is the first. Keyframe spacing depends on camera and recording, so a numbered
-keyframe is not a fixed second. Each later keyframe plays more of the recording: the
-refresh takes longer (about 2.4 s more for keyframe 5 on a HomeBase 2), and image
-fetches for other cameras on the same HomeBase wait meanwhile. A recording with fewer
-keyframes uses its last one. Detection images always use the first keyframe.
+(unless Event image is Thumbnail only): 1, the default, is the first. Keyframe
+spacing depends on camera and recording, so a numbered keyframe is not a fixed
+second. Each later keyframe plays more of the recording: the refresh takes longer
+(about 2.4 s more for keyframe 5 on a HomeBase 2), and image fetches for other
+cameras on the same HomeBase wait meanwhile. A recording with fewer keyframes uses
+its last one. Detection images always use the first keyframe.
 
 Event pictures protected by the eufy app's **Video Encryption** (Local Advanced
 Encryption) cannot be shown: the camera keeps its previous image, and a repair names
