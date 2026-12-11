@@ -1,5 +1,5 @@
 """Live view and live image over a WebRTC live call for a camera behind a HomeBase 3 that
-the eufy app streams that way (eufy-home-security 0.4.25, with the WebRTC stations option).
+the eufy app streams that way (eufy-home-security 0.4.26, with the WebRTC stations option).
 
 The library grades such a camera's live stream declared, opens it on the live call and
 takes its live image there (``Station.image_sources`` offers ``LIVE``): the camera gets
