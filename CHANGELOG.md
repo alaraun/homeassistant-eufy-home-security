@@ -5,6 +5,18 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.29](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.28...v0.4.29) (2026-12-11)
+
+
+### Features
+
+* refresh a HomeBase camera's latest event image from a newer settled recording on Recording Activity, without waking it or adding an event history still ([issue 269](https://github.com/alaraun/homeassistant-eufy-home-security/issues/269)) by [@screamerbg](https://github.com/screamerbg) in [#274](https://github.com/alaraun/homeassistant-eufy-home-security/issues/274) ([3c83f0b](https://github.com/alaraun/homeassistant-eufy-home-security/commit/3c83f0b2aff4cd44408836ac3c7fe4688a5c1246))
+
+
+### Bug Fixes
+
+* pin eufy-home-security 0.4.26: a station the eufy app reaches only over WebRTC (such as the HomeBase Professional S1) takes its call key and IV from the station's call answer when the answer carries them, as the eufy app does; not yet verified on an S1 ([issue 266](https://github.com/alaraun/homeassistant-eufy-home-security/issues/266)) ([#287](https://github.com/alaraun/homeassistant-eufy-home-security/issues/287)) ([24cde46](https://github.com/alaraun/homeassistant-eufy-home-security/commit/24cde46a54d8dd77be5b45f9eb89b4a641fcb4d4))
+
 ## [0.4.28](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.27...v0.4.28) (2026-12-11)
 
 
