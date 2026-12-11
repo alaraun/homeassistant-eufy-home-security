@@ -306,6 +306,8 @@ EXC_SETTING_UNCONFIRMED: Final = "setting_unconfirmed"
 EXC_SETTING_VALUE_INVALID: Final = "setting_value_invalid"
 # A lamp switched while the setting that enables its control reads off; nothing sent.
 EXC_LIGHT_CONTROL_OFF: Final = "light_control_off"
+# A MiniBase Chime switched on while its doorbell already has as many on as it takes.
+EXC_CHIME_LIMIT: Final = "chime_limit"
 # An arm or disarm that could not reach the station.
 EXC_STATION_UNREACHABLE: Final = "station_unreachable"
 # The same for a station that connects on demand (a battery camera without a
@@ -763,6 +765,11 @@ ATTR_ALARM_TEST: Final = "alarm_test"
 # On an accessory's siren with repeated alarm tests: when the running repeat ends (UTC),
 # None when none runs.
 ATTR_MANAGED_ALARM_ENDS_AT: Final = "managed_alarm_ends_at"
+# A doorbell's MiniBase Chimes (``chimes.py``): translation keys and the unique-id suffixes
+# of each chime's ringtone, volume and switch on the doorbell's device.
+CHIME_TONE_KEY: Final = "chime_tone"
+CHIME_VOLUME_KEY: Final = "chime_volume"
+CHIME_ENABLED_KEY: Final = "chime_enabled"
 # A doorbell's quick responses (``quick_responses.py``): the select, the action and its fields.
 QUICK_RESPONSE_KEY: Final = "quick_response"
 SERVICE_PLAY_QUICK_RESPONSE: Final = "play_quick_response"

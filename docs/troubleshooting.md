@@ -117,6 +117,7 @@ a standalone camera's, names the station once ("Porch Cam refused the change to 
 | setting unconfirmed | no answer in time; the write may still apply | unknown until the next update (a control the device never reports back: until you set it again) |
 | does not accept this eufy account | the station refused the request for the account it was sent under (an arm, a setting, a siren, a pan/tilt or preset command, a record action, a HomeBase card change, the camera card's Station list); an entity's or action's error for a device behind a HomeBase names the device too. Trying again changes nothing. In the eufy app, check that the station is shared with this account | a setting entity the value last reported; nothing is recorded or saved |
 | "{target} was not switched, and nothing was sent: the eufy app turns the lamp's control off while {setting} is off. Turn {setting} on first, in the eufy app or with its switch here." | a camera's light (`{target}`) was turned on or off while the setting that enables its lamp control (`{setting}`, such as **Lighting**) reads off; see [usage.md](usage.md#device-settings) | the state last reported |
+| "The doorbell takes at most {limit} chimes switched on and has that many on, so {target} was not switched on and nothing changed." | a MiniBase Chime's switch (`{target}`) was turned on while its doorbell already has as many chimes on as it takes (`{limit}`); switch another chime off first, see [usage.md](usage.md#doorbell-chimes) | off |
 
 ## No detections from a camera
 

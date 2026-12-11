@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.10-2';
+const CARD_VERSION = '2026.12.10-3';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -281,6 +281,9 @@ const sentence = n => String(n).split(' ').map((w, i) => (i && /^[A-Z][a-z]+$/.t
 const PRESET_KEYS = ['live_preset', 'default_preset'];
 // A write to these ends a running live view (the integration restarts it at the new picture size)
 const RESTARTS_LIVE = /^live_streaming_resolution$/;
+// A row's key is `<key>@<entity id>` when several row entities of the device share the key (each chime of a
+// doorbell has chime_tone, chime_volume, chime_enabled); icons, labels and dependents read the shared key
+const rowTk = k => k.split('@')[0];
 // Short option texts for segments (the full text stays in aria-label and the dropdown), and option icons
 const OPT_SHORT = {
   'B&W Night Vision': 'B&W', 'Color Night Vision': 'Color', 'Full HD(1080P)': '1080p', '3K HD': '3K',
@@ -715,6 +718,11 @@ class EufyCameraCard extends HTMLElement {
     out.layout = lay;
     out.sec = {};
     ((lay && lay.secs) || []).forEach(x => x.ids.forEach((id, at) => { if (!out.sec[id]) out.sec[id] = { id: x.id, at }; }));
+    const shared = {};
+    siblings.forEach((e) => {
+      const k = e.translation_key || keys[e.entity_id], st = h.states[e.entity_id];
+      if (k !== undefined && ROW_DOMAINS.includes(e.entity_id.split('.')[0]) && !(st && st.attributes.restored)) shared[k] = (shared[k] || 0) + 1;
+    });
     siblings.forEach((e) => {
       const id = e.entity_id, tk = e.translation_key, st = h.states[id];
       const dom = id.split('.')[0];
@@ -733,9 +741,10 @@ class EufyCameraCard extends HTMLElement {
       if (sk && (dom === 'sensor' || dom === 'binary_sensor')) { out[sk] = id; return; }
       if (dom === 'binary_sensor' && !out.charging && st && st.attributes.device_class === 'battery_charging') { out.charging = id; return; }
       if (!ROW_DOMAINS.includes(dom)) return;
-      const key = tk || keys[id];
-      if (key === undefined) { out.keysPending = true; return; }
-      if (!out.byKey[key] || dom !== 'sensor') out.byKey[key] = id;
+      const lk = tk || keys[id];
+      if (lk === undefined) { out.keysPending = true; return; }
+      if (!out.byKey[lk] || dom !== 'sensor') out.byKey[lk] = id;
+      const key = shared[lk] > 1 ? `${lk}@${id}` : lk;
       if (this._rowPick(e, out.sec[id], lay, inc, exc)) { out.rows.push({ id, key }); out.rowIds[key] = id; }
     });
     Object.keys(ROLES).map(k => ROLES[k]).concat(['battery']).forEach((k) => { if (c[`${k}_entity`]) out[k] = c[`${k}_entity`]; });
@@ -2670,7 +2679,7 @@ class EufyCameraCard extends HTMLElement {
   }
 
   // A streaming-quality write ends a running live view (the integration restarts it at the new size)
-  _restartWarn() { return !!this._live && Object.keys(this._stg).some(k => RESTARTS_LIVE.test(k)); }
+  _restartWarn() { return !!this._live && Object.keys(this._stg).some(k => RESTARTS_LIVE.test(rowTk(k))); }
 
   // What Set will send, in send order (Set's aria-label)
   _hint() {
@@ -2700,7 +2709,7 @@ class EufyCameraCard extends HTMLElement {
       let call;
       // A light staged on with a brightness: the brightness call turns it on
       if (lk !== k) {
-        items.push({ key: k, value: s[k], call: ['light', 'turn_on', { entity_id: id, brightness_pct: s[k] }], id, waits: !!this._dependsOn(id, lk),
+        items.push({ key: k, value: s[k], call: ['light', 'turn_on', { entity_id: id, brightness_pct: s[k] }], id, waits: !!this._dependsOn(id, rowTk(lk)),
           label: this._ctx.rows[k] ? this._ctx.rows[k].label : k, also: s[lk] === 'on' ? lk : null, settles: true });
         return;
       }
@@ -2708,7 +2717,7 @@ class EufyCameraCard extends HTMLElement {
       if (dom === 'select') call = ['select', 'select_option', { entity_id: id, option: String(s[k]) }];
       else if (dom === 'switch' || dom === 'light') call = [dom, s[k] === 'on' ? 'turn_on' : 'turn_off', { entity_id: id }];
       else call = ['number', 'set_value', { entity_id: id, value: s[k] }];
-      items.push({ key: k, value: s[k], call, id, waits: !!this._dependsOn(id, k), label: this._ctx.rows[k] ? this._ctx.rows[k].label : k });
+      items.push({ key: k, value: s[k], call, id, waits: !!this._dependsOn(id, rowTk(k)), label: this._ctx.rows[k] ? this._ctx.rows[k].label : k });
     });
     if (s.act && E[s.act]) items.push({ key: 'act', value: s.act, call: ['button', 'press', { entity_id: E[s.act] }] });
     this._stg = {};
@@ -2800,7 +2809,7 @@ class EufyCameraCard extends HTMLElement {
     }
     const d = this._entities().device;
     const dn = d && (d.name_by_user || d.name);
-    let n = (st && st.attributes.friendly_name) || human(key);
+    let n = (st && st.attributes.friendly_name) || human(rowTk(key));
     if (dn && n.startsWith(`${dn} `)) n = n.slice(dn.length + 1);
     return sentence(n.charAt(0).toUpperCase() + n.slice(1));
   }
@@ -2828,7 +2837,8 @@ class EufyCameraCard extends HTMLElement {
     const opts = Array.isArray(cSt.attributes.options) ? cSt.attributes.options : [];
     const lbl = LABELS.get(id);
     const opt = opts.includes(v) ? v : (lbl && opts.includes(lbl) ? lbl : null);
-    return { key: k, id: cid, opt };
+    const ck = (E.rows.find((r) => r.id === cid) || {}).key || k;
+    return { key: ck, id: cid, opt };
   }
 
   // A row's state shown while it is unavailable: the last known one
@@ -2896,6 +2906,7 @@ class EufyCameraCard extends HTMLElement {
     const rows = [];
     const presetLbl = v => (v === 'camera_default' ? 'Default' : `P${parseInt(v, 10) + 1}`);
     E.rows.forEach(({ id, key }) => {
+      const tk = rowTk(key);
       const sSt = this._st(id);
       if (!sSt) { delete stg[key]; return; }
       if (sSt.attributes.applies_when) APPLIES.set(id, sSt.attributes.applies_when);
@@ -2903,7 +2914,7 @@ class EufyCameraCard extends HTMLElement {
       const dom = id.split('.')[0];
       // A dependent applies while its controller shows (staged, else live) the option it needs; staging that
       // option makes it editable before the device reports it available
-      const dep = this._dependsOn(id, key);
+      const dep = this._dependsOn(id, tk);
       let applies = true, why = '';
       if (dep) {
         const cv = stg[dep.key] !== undefined ? String(stg[dep.key]) : (this._st(dep.id) || {}).state;
@@ -2915,9 +2926,9 @@ class EufyCameraCard extends HTMLElement {
       const label = this._rowLabel(id, key, sSt);
       const g = dep ? { id: 'dep', at: 0 } : this._group(id);
       // A variant's key and its members' (`detection_type_set__v2_1`) take the primary's icons
-      const icon = ROW_ICONS[key] || ROW_ICONS[key.replace(/__v\d+(?=_\d+$|$)|_new$/, '')] || (this._hass.entities[id] && this._hass.entities[id].icon) || sSt.attributes.icon
+      const icon = ROW_ICONS[tk] || ROW_ICONS[tk.replace(/__v\d+(?=_\d+$|$)|_new$/, '')] || (this._hass.entities[id] && this._hass.entities[id].icon) || sSt.attributes.icon
         || SECTION_ICONS[g.id] || SECTION_ICON;
-      const warn = RESTARTS_LIVE.test(key) && stg[key] !== undefined && !!L;
+      const warn = RESTARTS_LIVE.test(tk) && stg[key] !== undefined && !!L;
       const base = { id: key, eid: id, label, icon, group: g, off, warn, dep: dep && dep.key, unrep: !!sSt.attributes.assumed_state && !ok(sSt) && !this._pending[key],
         sub: off ? (avail && !dep ? 'unavailable' : (avail ? why : '')) : (warn ? 'restarts live' : '') };
       // A setting the device never reports (assumed state): its value reads "not reported" until written from here
@@ -2976,13 +2987,13 @@ class EufyCameraCard extends HTMLElement {
       let opts, lbl;
       {
         opts = (Array.isArray(sSt.attributes.options) ? sSt.attributes.options : []).filter(v => !/^undocumented/.test(v) || v === s.value);
-        lbl = v => (PRESET_KEYS.includes(key) ? presetLbl(v) : this._optLabel(sSt, v));
+        lbl = v => (PRESET_KEYS.includes(tk) ? presetLbl(v) : this._optLabel(sSt, v));
       }
       const fmt = v => (v === undefined ? (unrep ? 'Not reported' : 'Unknown') : lbl(String(v)));
-      const short = v => (PRESET_KEYS.includes(key) ? presetLbl(v) : (OPT_SHORT[v] || lbl(v)));
+      const short = v => (PRESET_KEYS.includes(tk) ? presetLbl(v) : (OPT_SHORT[v] || lbl(v)));
       const r = { ...base, st: s, staged: stg[key] !== undefined };
       ctx.rows[key] = { label, fmt, fmtLive: fmt(s.value) };
-      const numeric = dom === 'select' && !PRESET_KEYS.includes(key) && opts.length > 2 && opts.every(v => /^-?\d+(\.\d+)?$/.test(v));
+      const numeric = dom === 'select' && !PRESET_KEYS.includes(tk) && opts.length > 2 && opts.every(v => /^-?\d+(\.\d+)?$/.test(v));
       if (numeric) {
         // Numbered choices (a sensitivity 1-7) as a stepped slider over the options in numeric order
         const o = [...opts].sort((x, y) => parseFloat(x) - parseFloat(y));
@@ -3012,7 +3023,7 @@ class EufyCameraCard extends HTMLElement {
     const ctlKeys = new Set(rows.map(r => r.id));
     Object.keys(deps).forEach((k) => {
       if (!ctlKeys.has(k)) { deps[k].forEach((r) => { r.dep = null; r.group = this._group(r.eid); }); delete deps[k]; return; }
-      deps[k].sort((a, b) => !!a.tg - !!b.tg || DEP_ORDER.indexOf(a.id) - DEP_ORDER.indexOf(b.id) || a.label.localeCompare(b.label));
+      deps[k].sort((a, b) => !!a.tg - !!b.tg || DEP_ORDER.indexOf(rowTk(a.id)) - DEP_ORDER.indexOf(rowTk(b.id)) || a.label.localeCompare(b.label));
     });
     const top = rows.filter(r => !r.dep && gOrder.includes(r.group.id));
     top.sort((a, b) => gi(a.group.id) - gi(b.group.id)
@@ -3021,7 +3032,7 @@ class EufyCameraCard extends HTMLElement {
     top.forEach((r) => {
       if (deps[r.id]) {
         r.deps = deps[r.id];
-        const d = this._dependsOn(r.deps[0].eid, r.deps[0].id);
+        const d = this._dependsOn(r.deps[0].eid, rowTk(r.deps[0].id));
         r.depOpt = d && d.opt ? (OPT_SHORT[d.opt] || this._optLabel(this._st(d.id), d.opt)) : '';
         r.depOn = !r.deps.every(x => x.off);
         // Shown while the controller (staged, else live) is at the option they need; with that option unknown,

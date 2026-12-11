@@ -275,6 +275,8 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     options starts with a filter field: typing narrows the list and Enter picks the first match. Arrows, Home,
     End, Page Up/Down move, typing jumps to an option starting with the typed text, Escape closes. Picking only
     stages the value, like every setting.
+  - Entities of the same setting on one device (a doorbell's MiniBase Chimes, each with a ringtone, a volume and
+    a switch) are rows of their own, each named by its entity and written to it.
   - A setting the integration makes unavailable is greyed out; one the device never reports reads
     `Not reported` until written from the card.
   - The Power tab adds a line of readings (charging, solar intensity, battery temperature, days since the last

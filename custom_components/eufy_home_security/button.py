@@ -27,8 +27,9 @@ slot; a full camera refuses it).
 **Refresh device list** sits on the account's service device and fetches eufy's
 device list once per press (a warm start never does: eufy locks the account after
 repeated sign-ins). A press during a refresh or a pending reload makes no call. A
-changed station or paired-device list reloads the entry once; the devices the list no
-longer names are removed. A failure raises a translated error and
+changed station or paired-device list reloads the entry once, and so do a doorbell's
+MiniBase Chimes that differ from those setup built (no station event names them); the
+devices the list no longer names are removed. A failure raises a translated error and
 goes to reauth or the account's repair issue.
 """
 
@@ -55,7 +56,7 @@ from eufy_home_security import (
     redact_serial,
 )
 
-from . import detections, errors, presets, ptz, runtime, stale_devices
+from . import chimes, detections, errors, presets, ptz, runtime, stale_devices
 from .const import (
     CAPTURE_LIVE_IMAGE_KEY,
     CAPTURE_PRESET_KEY,
@@ -357,7 +358,9 @@ class EufyRefreshDeviceListButton(ButtonEntity):
         ``StationsChanged``, and the router schedules the reload; a station added is
         also found here by comparing the served stations with the client's, and a lock
         no station serves that the entry serves over MQTT, added or gone, by comparing
-        those locks before and after the fetch. Every
+        those locks before and after the fetch. A doorbell's chimes that differ from those
+        setup built entities for (added, gone or renamed, also by the library's own list
+        refresh before the press) reload the entry too. Every
         device of the entry the list no longer names is removed at once, the station
         itself included. The locks' MQTT account, when the entry runs one, follows the new
         list unless the router has a reload pending (the reload builds the next account).
@@ -390,6 +393,12 @@ class EufyRefreshDeviceListButton(ButtonEntity):
             # A lock no station serves came or went: no station or paired-device event
             # names it, so the reload is asked for here.
             router.async_reload_soon("station-less locks changed")
+        if chimes.account_chimes(c.station for c in runtime_data.coordinators.values()) != (
+            runtime_data.chimes
+        ):
+            # The account's chimes are not paired devices: no station event names them. The
+            # baseline is setup's: the library's own list refreshes rename a chime silently.
+            router.async_reload_soon("doorbell chimes changed")
         if not router.reload_pending:
             await runtime.async_update_lock_mqtt(runtime_data.eufy, runtime_data.lock_mqtt)
         stale_devices.async_remove_unlisted(

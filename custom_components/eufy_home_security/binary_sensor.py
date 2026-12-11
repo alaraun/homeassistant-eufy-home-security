@@ -23,6 +23,9 @@ Each appears once a record reports its medium.
 **Power and station storage state.** From the parameter dump's typed state: a
 camera's charging and solar charging, a motion sensor's own low-battery flag, and the
 station's storage status. Each appears once a state reports its field.
+
+**Chimes.** A MiniBase Chime the library does not write (``chimes.py``) shows whether it
+rings for its doorbell.
 """
 
 from __future__ import annotations
@@ -48,13 +51,14 @@ from homeassistant.util import dt as dt_util
 
 from eufy_home_security import SecurityEvent, StationState, StorageMedium, SubDeviceState
 
-from . import detections
+from . import chimes, detections
 from .const import (
     ATTR_POWER_SOURCE,
     ATTR_SOLAR_CHARGING,
     ATTR_STORAGE_STATUS,
     BATTERY_LOW_KEY,
     CHARGING_KEY,
+    CHIME_ENABLED_KEY,
     CONF_DETECTION_HOLD,
     CRYING_DETECTED_KEY,
     DEFAULT_DETECTION_HOLD_SECONDS,
@@ -271,7 +275,8 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add read-only settings and camera or motion-sensor detection sensors."""
+    """Add read-only settings, camera or motion-sensor detection sensors and the switch of
+    every chime the library does not write."""
     hold = int(entry.options.get(CONF_DETECTION_HOLD, DEFAULT_DETECTION_HOLD_SECONDS))
     entities: list[BinarySensorEntity] = [
         EufySettingBinarySensor(coordinator, spec)
@@ -297,12 +302,31 @@ async def async_setup_entry(
             entities.extend(
                 EufyDetectionBinarySensor(coordinator, device_sn, key, hold) for key in keys
             )
+        entities.extend(
+            EufyChimeBinarySensor(coordinator, spec)
+            for spec in chimes.chime_specs(coordinator.station)
+            if not spec.writable
+        )
     async_add_entities(entities)
     for coordinator in entry.runtime_data.coordinators.values():
         _async_add_state_binary_sensors(entry, coordinator, async_add_entities)
     for storage in entry.runtime_data.storage.values():
         _async_add_storage_binary_sensors(entry, storage, async_add_entities)
     forget_unscheduled(hass, entry, Platform.BINARY_SENSOR, (d.key for d in STORAGE_BINARY_SENSORS))
+
+
+class EufyChimeBinarySensor(chimes.EufyChimeEntity, BinarySensorEntity):
+    """Whether a doorbell's chime the library does not write rings for it."""
+
+    def __init__(self, coordinator: StationCoordinator, spec: chimes.ChimeSpec) -> None:
+        super().__init__(coordinator, spec, CHIME_ENABLED_KEY)
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """The stored switch; None before the doorbell reports its list."""
+        chime = self.shown
+        return None if chime is None else chime.enabled
 
 
 class EufySettingBinarySensor(EufySettingEntity, BinarySensorEntity):

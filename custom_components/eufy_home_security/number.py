@@ -9,6 +9,10 @@ value follows the chosen preset's stored zoom when the preset changes, and the v
 each open. Unavailable while the library refuses a zoom (``Station.zoom_refusal``: no zoom, dual
 view, a view mode it cannot read, a live view of the fixed lens alone), asked again at each
 coordinator update and after each live open and close; the zoom is kept and restored meanwhile.
+
+**Chime volume** (one per MiniBase Chime the library writes, on its doorbell's device,
+``chimes.py``): a slider over the chime's range, written with
+``Station.async_set_chime_volume``.
 """
 
 from __future__ import annotations
@@ -24,8 +28,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from eufy_home_security import MIN_ZOOM, UnsupportedError
 from eufy_home_security.devices import SettingControl
 
-from . import detections, ptz, runtime
-from .const import LIVE_ZOOM_KEY, LIVE_ZOOM_STEP
+from . import chimes, detections, errors, ptz, runtime
+from .const import CHIME_VOLUME_KEY, LIVE_ZOOM_KEY, LIVE_ZOOM_STEP
 from .coordinator import StationCoordinator
 from .entity import EufyDeviceEntity, EufyPushAvailability, EufySettingEntity
 from .settings import SettingEntitySpec, entity_typing, setting_specs
@@ -42,7 +46,8 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add every writable range setting of every station and paired device."""
+    """Add every writable range setting of every station and paired device, each camera's
+    live-view zoom and the volume of every chime the library writes."""
     del hass  # the coordinators carry everything this platform needs
     entities: list[NumberEntity] = [
         EufySettingNumber(coordinator, spec)
@@ -50,6 +55,12 @@ async def async_setup_entry(
         for spec in setting_specs(coordinator.station)
         if spec.platform is Platform.NUMBER
     ]
+    entities.extend(
+        EufyChimeVolumeNumber(coordinator, spec)
+        for coordinator in entry.runtime_data.coordinators.values()
+        for spec in chimes.chime_specs(coordinator.station)
+        if spec.writable
+    )
     streams = runtime.streaming(entry)
     if streams is not None:
         entities.extend(
@@ -173,3 +184,33 @@ class EufyLiveZoomNumber(EufyPushAvailability, EufyDeviceEntity, RestoreNumber):
         translated error; Home Assistant has range-checked ``value``.
         """
         await ptz.async_set_live_zoom(self.coordinator, self._serial, value, self.name)
+
+
+class EufyChimeVolumeNumber(chimes.EufyChimeEntity, NumberEntity):
+    """A doorbell's chime volume: a slider over the chime's range, step 1."""
+
+    _attr_native_step = 1.0
+    _attr_mode = NumberMode.SLIDER
+
+    def __init__(self, coordinator: StationCoordinator, spec: chimes.ChimeSpec) -> None:
+        super().__init__(coordinator, spec, CHIME_VOLUME_KEY)
+        self._attr_native_min_value = float(spec.volume_min)
+        self._attr_native_max_value = float(spec.volume_max)
+
+    @property
+    @override
+    def native_value(self) -> int | None:
+        """The stored volume; None before the doorbell reports its list."""
+        chime = self.shown
+        return None if chime is None else chime.volume
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Write the volume; Home Assistant has range-checked it. A volume off the step is
+        refused, nothing sent."""
+        if not float(value).is_integer():
+            raise errors.setting_value_invalid(self._write_target())
+        volume = int(value)
+        await self.async_write_chime(
+            lambda station, doorbell, chime: station.async_set_chime_volume(doorbell, chime, volume)
+        )

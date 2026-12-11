@@ -39,6 +39,7 @@ from eufy_home_security.mqtt.account import EufyMqttAccount
 
 from . import (
     card,
+    chimes,
     detections,
     errors,
     history,
@@ -679,6 +680,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         lock_mqtt=mqtt_account,
         recording_matches=matches,
         mqtt_locks=mqtt_locks,
+        chimes=chimes.account_chimes(c.station for c in coordinators.values()),
     )
     _async_migrate_renamed_setting_rows(hass, entry, coordinators.values())
     _async_move_lamp_switch_rows(hass, entry, coordinators.values())
@@ -691,6 +693,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     _async_forget_save_view_entities(hass, entry, coordinators.values())
     _async_forget_capture_live_entities(hass, entry, coordinators.values())
     _async_forget_pan_tilt_entities(hass, entry, coordinators.values())
+    _async_forget_chime_entities(hass, entry, coordinators.values())
     _async_follow_variants_in_use(hass, entry, coordinators.values())
     _async_enable_status_rows(hass, entry, coordinators.values())
     known = {
@@ -1624,6 +1627,32 @@ def _preset_slot_index(key: str) -> int | None:
     prefix, _, rest = key.partition("_")
     index, _, _ = rest.partition("_")
     return int(index) if prefix == "preset" and index.isdigit() else None
+
+
+def _async_forget_chime_entities(
+    hass: HomeAssistant, entry: EufyConfigEntry, coordinators: Iterable[StationCoordinator]
+) -> None:
+    """Forget the rows of a doorbell's chime this setup does not build.
+
+    A chime that left the account's device list keeps its rows on the doorbell's device,
+    which stays; they would stay as unavailable orphans. So would a row on the other
+    platform when a chime's writability changes. Only this entry's rows, only doorbells
+    the served stations list (``chimes.chime_row_doorbell``).
+    """
+    registry = er.async_get(hass)
+    built: set[tuple[str, str]] = set()
+    doorbells: set[str] = set()
+    for coordinator in coordinators:
+        station = coordinator.station
+        built.update(chimes.chime_rows(station))
+        doorbells.add(station.serial)
+        doorbells.update(sub.device_sn for sub in station.sub_devices if sub.device_sn)
+    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
+        unique_id = registered.unique_id
+        if (registered.domain, unique_id) in built:
+            continue
+        if chimes.chime_row_doorbell(unique_id) in doorbells:
+            registry.async_remove(registered.entity_id)
 
 
 def _async_forget_parentless_setting_entities(
