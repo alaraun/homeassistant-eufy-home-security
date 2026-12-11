@@ -241,17 +241,32 @@ async def test_with_the_option_off_the_station_is_left_out_with_its_repair(
     await hass.async_block_till_done()
 
 
+_ANSWER_KEY = "Zq7wXv3mPa9sLk2d"
+_ANSWER_IV = "Rt5yUi8oPl1kJh4g"
+
+
+@pytest.mark.parametrize(
+    ("answer_key", "answer_iv", "carried"),
+    [(None, None, "absent"), (_ANSWER_KEY, _ANSWER_IV, "differs")],
+    ids=["no-answer-key", "answer-key"],
+)
 async def test_the_diagnostics_carry_the_webrtc_connect_record_without_an_address(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     fake_rtc: FakeRtcStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    answer_key: str | None,
+    answer_iv: str | None,
+    carried: str,
 ) -> None:
     """The WebRTC station's session figures hold the library's connect record (steps, answer codes,
-    candidate types, the selected pair), dumped as it is; the P2P station's record is None and its
-    figures carry its handshake reply's shape. Nothing in the download names an address, the
-    station's serial or its license."""
+    candidate types, the selected pair, how the call answer carried its key and IV), dumped as it
+    is; the P2P station's record is None and its figures carry its handshake reply's shape.
+    Nothing in the download names an address, the station's serial, its license or the answer's
+    key or IV."""
+    fake_rtc.crypto_key = answer_key
+    fake_rtc.crypto_iv = answer_iv
     entry = await set_up_warm(hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True})
     station = entry.runtime_data.coordinators[RTC_STATION_SN].station
     await wait_until(lambda: station.connected)
@@ -266,13 +281,24 @@ async def test_the_diagnostics_carry_the_webrtc_connect_record_without_an_addres
     assert rtc["local_candidates"]
     assert rtc["selected_pair"] is not None
     assert set(rtc["selected_pair"]) <= {"host", "srflx", "prflx", "relay", "other"}
+    assert rtc["answer_crypto_key"] == carried
+    assert rtc["answer_crypto_iv"] == carried
+    assert rtc["commands_returned_unopened"] == 0
     p2p_session = stations[redact_serial(SYNTHETIC.station_sn)]["session"]
     assert p2p_session["rtc"] is None
     # The P2P station's handshake reply shape, for a station whose reply is not read.
     assert p2p_session["conn_init_reply"]["length"] > 0
 
     text = json.dumps(data)
-    for private in ("127.0.0.1", RTC_STATION_SN, RTC_CAMERA_SN, LICENSE, SYNTHETIC.station_ip):
+    for private in (
+        "127.0.0.1",
+        RTC_STATION_SN,
+        RTC_CAMERA_SN,
+        LICENSE,
+        SYNTHETIC.station_ip,
+        _ANSWER_KEY,
+        _ANSWER_IV,
+    ):
         assert private not in text, private
 
     assert await hass.config_entries.async_unload(entry.entry_id)
