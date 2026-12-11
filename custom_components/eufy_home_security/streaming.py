@@ -48,7 +48,7 @@ import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 from aiohttp import ClientConnectionResetError, web
@@ -145,13 +145,26 @@ class StreamRegistry:
 
 
 class _ClosingStream:
-    """A camera's live stream that calls ``on_close`` once the library has closed it."""
+    """A camera's live stream that calls ``on_close`` once the library has closed it.
+
+    Every other attribute and ``isinstance`` read the wrapped stream: the library's
+    broadcast opens talkback only on its own P2P stream type.
+    """
 
     __slots__ = ("_on_close", "_stream")
 
     def __init__(self, stream: FrameStream, on_close: Callable[[], None]) -> None:
         self._stream = stream
         self._on_close = on_close
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:
+        return self._stream.__class__
+
+    def __getattr__(self, name: str) -> Any:
+        if name in _ClosingStream.__slots__:
+            raise AttributeError(name)
+        return getattr(self._stream, name)
 
     def __aiter__(self) -> AsyncIterator[MediaFrame]:
         return self._stream.__aiter__()

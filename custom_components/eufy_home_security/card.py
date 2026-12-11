@@ -55,6 +55,8 @@ CARDS: Final = (
     BundledCard(HOMEBASE_CARD_FILE, HOMEBASE_CARD_URL, "HomeBase card"),
 )
 
+_TALKBACK_FILES: Final = ("eufy-talkback.js", "eufy-talkback-worklet.js")
+
 
 def card_hash(path: Path = CARD_FILE) -> str:
     """The first 8 hex digits of a card file's SHA-256: the resource URL's cache key."""
@@ -78,6 +80,12 @@ async def async_setup_card(hass: HomeAssistant) -> None:
         try:
             await hass.http.async_register_static_paths(
                 [StaticPathConfig(card.url, str(card.file), cache_headers=False) for card in CARDS]
+                + [
+                    StaticPathConfig(
+                        f"/{DOMAIN}/{name}", str(_FRONTEND / name), cache_headers=False
+                    )
+                    for name in _TALKBACK_FILES
+                ]
             )
         except RuntimeError:
             _LOGGER.warning("Could not serve the bundled cards", exc_info=True)

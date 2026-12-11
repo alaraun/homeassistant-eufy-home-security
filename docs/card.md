@@ -155,6 +155,16 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     `No live view for this model` instead, and its menu has no live view, `Record a clip` or `New still`
     (unless the card sets `capture_entity`).
   - Live: a bar with Stop, ∞, Record, sound (starts muted) and presets.
+  - **Talk** appears in the live bar for cameras the library supports for full-duplex P2P talkback
+    with AAC-LC live audio. Talk was reported working on a T8210 behind a HomeBase 3 (T8030);
+    other models are declared from the eufy app, not tested. Open the dashboard over HTTPS,
+    press the microphone button and allow microphone access. The Home Assistant Companion app also
+    needs microphone permission in the device's system settings.
+    Microphone audio goes over the browser's authenticated connection to Home Assistant, which forwards
+    it to the camera's station on your network without saving it. The camera audio unmutes when Talk starts.
+    Press **Stop talking** to end the session. Talk also ends when the live view closes or reaches its
+    time limit, when you switch cameras, or when you hide the dashboard. Talk requires control
+    permission for the camera.
   - Full screen: the button at the top right of the picture, idle or live (during live view also in the header
     menu). Where the browser lets the page go full screen, the picture fills the screen; where it does not (the
     Home Assistant app on an iPhone or iPad, a dashboard added to the Home Screen), it fills the app's window
