@@ -75,7 +75,8 @@ _STATION_FIRMWARE: Final = "3.8.7.4"
 _CAMERA_BATTERY: Final = "87"
 _CAMERA_WIFI_RSSI: Final = "-52"
 # The motion sensor's, from ``add_motion_sensor``.
-_SENSOR_BATTERY: Final = "90"
+_SENSOR_BATTERY_RAW: Final = "32"
+_SENSOR_BATTERY_VOLTAGE: Final = "3.2"
 _SENSOR_SUB1G_RSSI: Final = "-70"
 # A T8970 siren and a T8960 keypad, paired on their own channels.
 _SIREN_SN: Final = "T8970P0000000001"
@@ -169,12 +170,27 @@ async def test_camera_and_motion_sensor_diagnostics_with_the_firmware_fallback(
     fake_station.params[_CAMERA_CHANNEL][_FIRMWARE_PARAM] = "2.0.1"
     entry = await set_up_warm(hass, seed_warm_cache)
 
-    for serial, battery in ((SYNTHETIC.camera_sn, _CAMERA_BATTERY), (SENSOR_SN, _SENSOR_BATTERY)):
-        state = hass.states.get(entity_id_for(hass, SENSOR_DOMAIN, serial, BATTERY_KEY))
-        assert state is not None, serial
-        assert state.state == battery, serial
-        assert state.attributes[ATTR_DEVICE_CLASS] == "battery", serial
-        assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "%", serial
+    camera_battery = hass.states.get(
+        entity_id_for(hass, SENSOR_DOMAIN, SYNTHETIC.camera_sn, BATTERY_KEY)
+    )
+    assert camera_battery is not None
+    assert camera_battery.state == _CAMERA_BATTERY
+    assert camera_battery.attributes[ATTR_DEVICE_CLASS] == "battery"
+    assert camera_battery.attributes[ATTR_UNIT_OF_MEASUREMENT] == "%"
+
+    voltage_id = entity_id_for(hass, SENSOR_DOMAIN, SENSOR_SN, BATTERY_VOLTAGE_KEY)
+    voltage = hass.states.get(voltage_id)
+    assert voltage is not None
+    assert voltage.state == _SENSOR_BATTERY_VOLTAGE
+    assert voltage.attributes["battery_voltage_raw"] == int(_SENSOR_BATTERY_RAW)
+    assert voltage.attributes[ATTR_DEVICE_CLASS] == "voltage"
+    assert voltage.attributes[ATTR_UNIT_OF_MEASUREMENT] == "V"
+    assert voltage.attributes[ATTR_STATE_CLASS] == "measurement"
+    assert _entity_id_or_none(hass, SENSOR_SN, BATTERY_KEY) is None
+
+    registered = er.async_get(hass).async_get(voltage_id)
+    assert registered is not None
+    assert registered.entity_category is EntityCategory.DIAGNOSTIC
 
     camera_firmware = entity_id_for(hass, SENSOR_DOMAIN, SYNTHETIC.camera_sn, FIRMWARE_KEY)
     assert state_of(hass, camera_firmware) == "2.0.1"
@@ -356,10 +372,10 @@ async def test_a_device_whose_block_stops_reporting_goes_unavailable(
     entry = await set_up_warm(hass, seed_warm_cache)
     anchor = dt_util.utcnow()
 
-    sensor_battery = entity_id_for(hass, SENSOR_DOMAIN, SENSOR_SN, BATTERY_KEY)
+    sensor_battery = entity_id_for(hass, SENSOR_DOMAIN, SENSOR_SN, BATTERY_VOLTAGE_KEY)
     camera_battery = entity_id_for(hass, SENSOR_DOMAIN, SYNTHETIC.camera_sn, BATTERY_KEY)
     station_firmware = entity_id_for(hass, SENSOR_DOMAIN, SYNTHETIC.station_sn, FIRMWARE_KEY)
-    assert state_of(hass, sensor_battery) == _SENSOR_BATTERY
+    assert state_of(hass, sensor_battery) == _SENSOR_BATTERY_VOLTAGE
 
     del fake_station.params[_SENSOR_CHANNEL]
     await advance_to_poll(hass, POLL_INTERVAL_SECONDS + 1, anchor=anchor)
@@ -370,11 +386,11 @@ async def test_a_device_whose_block_stops_reporting_goes_unavailable(
     assert state_of(hass, station_firmware) == _STATION_FIRMWARE
 
     fake_station.params[_SENSOR_CHANNEL] = {
-        _BATTERY_PARAM: _SENSOR_BATTERY,
+        _BATTERY_PARAM: _SENSOR_BATTERY_RAW,
         _SUB1G_RSSI_PARAM: _SENSOR_SUB1G_RSSI,
     }
     await advance_to_poll(hass, 2 * POLL_INTERVAL_SECONDS + 2, anchor=anchor)
-    await wait_until(lambda: state_of(hass, sensor_battery) == _SENSOR_BATTERY, timeout=15)
+    await wait_until(lambda: state_of(hass, sensor_battery) == _SENSOR_BATTERY_VOLTAGE, timeout=15)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -399,7 +415,7 @@ async def test_a_device_the_station_reports_offline_goes_unavailable(
     anchor = dt_util.utcnow()
     coordinator = entry.runtime_data.coordinators[SYNTHETIC.station_sn]
 
-    sensor_battery = entity_id_for(hass, SENSOR_DOMAIN, SENSOR_SN, BATTERY_KEY)
+    sensor_battery = entity_id_for(hass, SENSOR_DOMAIN, SENSOR_SN, BATTERY_VOLTAGE_KEY)
     sensor_update = entity_id_for(hass, UPDATE_DOMAIN, SENSOR_SN, FIRMWARE_KEY)
     camera_battery = entity_id_for(hass, SENSOR_DOMAIN, SYNTHETIC.camera_sn, BATTERY_KEY)
     station_firmware = entity_id_for(hass, SENSOR_DOMAIN, SYNTHETIC.station_sn, FIRMWARE_KEY)
@@ -417,7 +433,7 @@ async def test_a_device_the_station_reports_offline_goes_unavailable(
     # No flag in the block: None, which is not offline.
     assert sensor_online() is None
     assert sensor_available()
-    assert state_of(hass, sensor_battery) == _SENSOR_BATTERY
+    assert state_of(hass, sensor_battery) == _SENSOR_BATTERY_VOLTAGE
 
     # The library keeps a parameter a later dump leaves out, so each step reports the
     # flag explicitly; None is the block that never carried it, as at setup above.
@@ -445,7 +461,7 @@ async def test_a_device_the_station_reports_offline_goes_unavailable(
             assert state_of(hass, sensor_battery) == STATE_UNAVAILABLE
             assert state_of(hass, sensor_update) == STATE_UNAVAILABLE
         else:
-            assert state_of(hass, sensor_battery) == _SENSOR_BATTERY
+            assert state_of(hass, sensor_battery) == _SENSOR_BATTERY_VOLTAGE
         # One device, not the system: the camera and the station are untouched.
         assert state_of(hass, camera_battery) == _CAMERA_BATTERY, status
         assert state_of(hass, station_firmware) == _STATION_FIRMWARE, status

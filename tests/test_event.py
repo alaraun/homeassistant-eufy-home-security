@@ -72,6 +72,7 @@ from custom_components.eufy_home_security.const import (
     DOMAIN,
     DOORBELL_EVENT_KEY,
     EVENT_EUFY_HOME_SECURITY,
+    MOTION_ACTIVITY_EVENT_KEY,
     PERSON_DETECTED_KEY,
 )
 from custom_components.eufy_home_security.coordinator import StationCoordinator
@@ -325,6 +326,74 @@ async def test_pir_motion_is_consumed_by_native_entities(
     assert detection_state is not None
     assert detection_state.attributes["event_type"] == "motion"
     assert events == []
+    assert (
+        er.async_get(hass).async_get_entity_id(
+            EVENT_DOMAIN, DOMAIN, entity_unique_id(SENSOR_SN, MOTION_ACTIVITY_EVENT_KEY)
+        )
+        is None
+    )
+
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize("fake_station", [SYNTHETIC.homebase2_station_sn], indirect=True)
+async def test_pir_activity_uses_existing_station_reads(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """An advancing PIR timestamp fires local activity, not a detection push."""
+    channel = 35
+    add_motion_sensor(fake_station, fake_cloud, channel=channel)
+    baseline = now_ms() - 10000
+    fake_station.params[channel].update({1131: "1", 1605: str(baseline)})
+
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[fake_station.serial].station
+
+    activity_id = entity_id_for(hass, EVENT_DOMAIN, SENSOR_SN, MOTION_ACTIVITY_EVENT_KEY)
+    detection_id = entity_id_for(hass, EVENT_DOMAIN, SENSOR_SN, DETECTION_EVENT_KEY)
+    motion_id = entity_id_for(hass, BINARY_SENSOR_DOMAIN, SENSOR_SN, "motion_detected")
+
+    activity = hass.states.get(activity_id)
+    assert activity is not None
+    assert activity.state == STATE_UNKNOWN
+    assert activity_id.endswith("_motion_activity")
+
+    activity_states = record_states(hass, activity_id)
+    detection_states = record_states(hass, detection_id)
+    motion_states = record_states(hass, motion_id)
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+
+    await station.async_update()
+    await hass.async_block_till_done()
+    assert activity_states == []
+
+    timestamp = baseline + 5000
+    fake_station.params[channel][1605] = str(timestamp)
+
+    await station.async_update()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(activity_id)
+    assert state is not None
+    assert state.state != STATE_UNKNOWN
+    assert state.attributes["event_type"] == "motion"
+    assert state.attributes["event_time_ms"] == timestamp
+    assert "observed_at" in state.attributes
+    assert "count" not in state.attributes
+    assert "source" not in state.attributes
+
+    await station.async_update()
+    await hass.async_block_till_done()
+
+    assert activity_states == [state.state]
+    assert detection_states == []
+    assert motion_states == []
+    assert fallback == []
+    assert fake_station.history_queries == []
 
     await _unload(hass, entry)
 

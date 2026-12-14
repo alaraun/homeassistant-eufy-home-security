@@ -53,10 +53,12 @@ from eufy_home_security import (
     AlarmPhase,
     DetectedEventsCounted,
     DetectionType,
+    MotionActivity,
     PushMessageType,
     RecordedEventsCounted,
     SecurityEvent,
 )
+from eufy_home_security.devices import Support
 
 from . import detections
 from .const import (
@@ -69,6 +71,7 @@ from .const import (
     DETECTED_EVENTS_COUNTED_EVENT_KEY,
     DETECTION_EVENT_KEY,
     DOORBELL_EVENT_KEY,
+    MOTION_ACTIVITY_EVENT_KEY,
     RECORDED_EVENTS_COUNTED_EVENT_KEY,
 )
 from .coordinator import StationCoordinator
@@ -116,6 +119,11 @@ async def async_setup_entry(
                 )
             elif detections.has_motion_sensor_entities(device_sn):
                 entities.append(EufyMotionSensorEvent(coordinator, device_sn))
+            if (
+                coordinator.station.motion_activity_support(device_sn).support
+                is not Support.UNKNOWN
+            ):
+                entities.append(EufyMotionActivityEvent(coordinator, device_sn))
             if detections.has_doorbell_entity(device_sn, device.product_code):
                 entities.append(EufyDoorbellEvent(coordinator, device_sn))
     async_add_entities(entities)
@@ -196,9 +204,9 @@ class EufyDetectionEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity):
 
 
 class _EufyActivityEvent(EufyDeviceEntity, EventEntity):
-    """Base for locally observed camera activity events."""
+    """Base for locally observed device activity events."""
 
-    _activity_type: type[DetectedEventsCounted | RecordedEventsCounted]
+    _activity_type: type[DetectedEventsCounted | RecordedEventsCounted | MotionActivity]
 
     def __init__(self, coordinator: StationCoordinator, device_sn: str) -> None:
         super().__init__(coordinator, device_sn, self.entity_description.key)
@@ -216,16 +224,27 @@ class _EufyActivityEvent(EufyDeviceEntity, EventEntity):
         )
 
     @callback
-    def _on_activity(self, event: DetectedEventsCounted | RecordedEventsCounted) -> None:
+    def _on_activity(
+        self, event: DetectedEventsCounted | RecordedEventsCounted | MotionActivity
+    ) -> None:
         if not isinstance(event, self._activity_type):
             return
-        self._trigger_event(
-            "counted",
-            {
-                "count": event.count,
-                "observed_at": event.observed_at.isoformat(),
-            },
-        )
+        if isinstance(event, MotionActivity):
+            self._trigger_event(
+                "motion",
+                {
+                    "event_time_ms": event.event_time_ms,
+                    "observed_at": event.observed_at.isoformat(),
+                },
+            )
+        else:
+            self._trigger_event(
+                "counted",
+                {
+                    "count": event.count,
+                    "observed_at": event.observed_at.isoformat(),
+                },
+            )
         self.async_write_ha_state()
 
 
@@ -250,6 +269,18 @@ class EufyRecordedEventsCountedEvent(_EufyActivityEvent):
         key=RECORDED_EVENTS_COUNTED_EVENT_KEY,
         translation_key=RECORDED_EVENTS_COUNTED_EVENT_KEY,
         event_types=["counted"],
+    )
+
+
+class EufyMotionActivityEvent(_EufyActivityEvent):
+    """Locally observed PIR activity, distinct from a detection push."""
+
+    _activity_type = MotionActivity
+
+    entity_description = EventEntityDescription(
+        key=MOTION_ACTIVITY_EVENT_KEY,
+        translation_key=MOTION_ACTIVITY_EVENT_KEY,
+        event_types=["motion"],
     )
 
 

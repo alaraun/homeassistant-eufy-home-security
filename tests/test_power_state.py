@@ -48,6 +48,7 @@ from custom_components.eufy_home_security.const import (
     BATTERY_KEY,
     BATTERY_LOW_KEY,
     BATTERY_TEMPERATURE_KEY,
+    BATTERY_VOLTAGE_KEY,
     CHARGING_KEY,
     DETECTED_EVENTS_KEY,
     DOMAIN,
@@ -456,32 +457,45 @@ async def test_battery_rows_an_earlier_release_made_for_a_mains_model_are_forgot
     await hass.async_block_till_done()
 
 
-async def test_an_entry_sensors_battery_row_is_forgotten_and_its_battery_low_stays(
+@pytest.mark.parametrize(
+    ("serial", "raw", "voltage"),
+    [
+        pytest.param(_ENTRY_SENSOR_SN, "90", None, id="entry-sensor"),
+        pytest.param(SENSOR_SN, "32", "3.2", id="motion-sensor"),
+    ],
+)
+async def test_a_sensors_battery_row_is_forgotten_and_its_battery_low_stays(
     hass: HomeAssistant,
     fake_station: FakeStation,
     fake_cloud: FakeCloud,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    serial: str,
+    raw: str,
+    voltage: str | None,
 ) -> None:
-    """A T8900 Entry Sensor has no battery level: an earlier release's Battery row is
-    removed at setup, while its own low-battery flag stays a binary sensor."""
+    """Remove obsolete battery percentage rows while retaining the low-battery flag."""
     fake_cloud.devices.append(
-        camera_device(_ENTRY_SENSOR_SN, station_sn=fake_station.serial, channel=_SENSOR_CHANNEL)
+        camera_device(serial, station_sn=fake_station.serial, channel=_SENSOR_CHANNEL)
     )
-    fake_station.params[_SENSOR_CHANNEL] = {1101: "90", _SENSOR_LOW_BATTERY_PARAM: "1"}
+    fake_station.params[_SENSOR_CHANNEL] = {1101: raw, _SENSOR_LOW_BATTERY_PARAM: "1"}
     seed_warm_cache()
     entry = add_entry(hass)
     registry = er.async_get(hass)
     stale = registry.async_get_or_create(
-        SENSOR_DOMAIN, DOMAIN, entity_unique_id(_ENTRY_SENSOR_SN, BATTERY_KEY), config_entry=entry
+        SENSOR_DOMAIN, DOMAIN, entity_unique_id(serial, BATTERY_KEY), config_entry=entry
     ).entity_id
 
     assert await setup_entry(hass, entry)
     await hass.async_block_till_done()
 
     assert registry.async_get(stale) is None
-    battery_low = entity_id_for(hass, BINARY_SENSOR_DOMAIN, _ENTRY_SENSOR_SN, BATTERY_LOW_KEY)
+    battery_low = entity_id_for(hass, BINARY_SENSOR_DOMAIN, serial, BATTERY_LOW_KEY)
     assert state_of(hass, battery_low) == STATE_ON
+
+    if voltage is not None:
+        voltage_id = entity_id_for(hass, SENSOR_DOMAIN, serial, BATTERY_VOLTAGE_KEY)
+        assert state_of(hass, voltage_id) == voltage
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

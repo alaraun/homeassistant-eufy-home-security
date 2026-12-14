@@ -46,6 +46,7 @@ from eufy_home_security import (
     ImageSource,
     LockStateChanged,
     ManagedAlarmChanged,
+    MotionActivity,
     MqttConnectionChanged,
     PtzAction,
     PushMessageType,
@@ -707,8 +708,8 @@ def device_signal(entry_id: str, serial: str) -> SignalType[SecurityEvent]:
 
 def activity_signal(
     entry_id: str, device_sn: str
-) -> SignalType[DetectedEventsCounted | RecordedEventsCounted]:
-    """Private per-camera dispatcher signal."""
+) -> SignalType[DetectedEventsCounted | RecordedEventsCounted | MotionActivity]:
+    """Private per-device activity dispatcher signal."""
     return SignalType(f"{DOMAIN}_activity_{entry_id}_{device_sn}")
 
 

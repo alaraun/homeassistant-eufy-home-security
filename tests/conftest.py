@@ -224,17 +224,17 @@ def add_motion_sensor(
     cloud.devices.append(
         camera_device(SENSOR_SN, station_sn=station.serial, channel=channel, name=name)
     )
-    station.params[channel] = {1101: "90", 1141: "-70"}
+    station.params[channel] = {1101: "32", 1141: "-70"}
 
 
 @pytest.fixture
-async def fake_station() -> AsyncIterator[FakeStation]:
+async def fake_station(request: pytest.FixtureRequest) -> AsyncIterator[FakeStation]:
     """A started loopback HomeBase in away mode, stopped after the test.
 
     Its parameter dump carries its ``guard_mode`` field from the start, as a real
     station's does.
     """
-    station = FakeStation()
+    station = FakeStation(serial=getattr(request, "param", SYNTHETIC.station_sn))
     set_guard_mode(station, station.guard_mode)
     # The thumbnail its ``push_camera_event`` names, so the camera's still fetch that
     # push starts is answered: the fake raises for a path it does not hold.

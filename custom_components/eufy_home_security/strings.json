@@ -101,7 +101,7 @@
           },
           "camera_activity": {
             "name": "Camera activity polling",
-            "description": "Motion Activity and Recording Activity events use locally reported activity counters rather than detection notifications. These counters are normally checked every 45 seconds. Faster polling makes automations more responsive but increases network traffic, station workload and CPU usage.",
+            "description": "Motion Activity and Recording Activity events use locally reported camera activity counters or supported motion sensors' last-motion timestamps rather than detection notifications. These values are normally checked every 45 seconds. Faster polling makes automations more responsive but increases network traffic, station workload and CPU usage.",
             "data": {
               "fast_activity_poll": "Enable fast camera activity polling",
               "fast_activity_poll_interval": "Activity polling interval (seconds)"
@@ -1030,6 +1030,16 @@
           "event_type": {
             "state": {
               "counted": "Activity"
+            }
+          }
+        }
+      },
+      "motion_activity": {
+        "name": "Motion Activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "motion": "Motion"
             }
           }
         }
