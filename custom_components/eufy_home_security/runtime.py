@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from ipaddress import IPv4Network
 from typing import TYPE_CHECKING, Any
@@ -232,6 +232,7 @@ def build_client(
     password: str | None,
     *,
     claims: StationClaims | None = None,
+    station_filter: Callable[[CloudDevice], bool] | None = None,
     max_sessions: int = DEFAULT_STATION_SESSIONS,
     scan_regions: bool = False,
     country: str | Sequence[str] = "",
@@ -248,7 +249,9 @@ def build_client(
     ``claims`` is passed only by entry setup: a short-lived flow instance must not
     claim stations, because releasing a claim on close could reload another
     account's entry. No station inclusion map and no shared install
-    state. ``max_sessions`` is every station's session budget
+    state. ``station_filter`` is the entry's disabled-device selection;
+    a short-lived flow client keeps the library default.
+    ``max_sessions`` is every station's session budget
     (:func:`session_budget`); a flow's short-lived client keeps the library default.
     ``scan_regions`` makes every device-list fetch ask every cloud region (the
     entry's option); a flow's client keeps the library default. ``country`` is the
@@ -265,6 +268,7 @@ def build_client(
         password,
         store=cache_store(hass, email),
         claims=claims,
+        station_filter=station_filter,
         max_sessions=max_sessions,
         scan_regions=scan_regions,
         country=country,

@@ -296,11 +296,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     errors.delete_reload_scoped_issues(hass, entry)
     # A card file changed by an update takes effect on this entry's (re)load.
     await card.async_sync_card_resource(hass)
+    registry = dr.async_get(hass)
+    # A shared station must not move to another account just because its
+    # device has been disabled by the user.
+    disabled_serials = frozenset(
+        serial
+        for account_entry in hass.config_entries.async_entries(DOMAIN)
+        for device in dr.async_entries_for_config_entry(registry, account_entry.entry_id)
+        if device.disabled_by is dr.DeviceEntryDisabler.USER
+        for domain, serial in device.identifiers
+        if domain == DOMAIN
+    )
     eufy = runtime.build_client(
         hass,
         entry.data[CONF_EMAIL],
         None,
         claims=runtime.station_claims(hass),
+        station_filter=lambda device: (
+            not (device.is_standalone and device.device_sn in disabled_serials)
+        ),
         max_sessions=runtime.session_budget(entry.options),
         scan_regions=entry.options.get(CONF_SCAN_REGIONS, False) is True,
         country=runtime.login_countries(hass, entry.options),
@@ -741,6 +755,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     # tick can read it, and a setup that failed part way arms no probe. The 60 s first
     # delay keeps setup itself cloud-free.
     session_probe.async_start_session_probe(hass, entry)
+
+    @callback
+    def _async_device_disabled(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+        """Rebuild the entry when a served standalone device is disabled."""
+        if event.data["action"] != "update" or "disabled_by" not in event.data["changes"]:
+            return
+        device = registry.async_get(event.data["device_id"])
+        if device is None or device.disabled_by is not dr.DeviceEntryDisabler.USER:
+            return
+        if any(
+            domain == DOMAIN
+            and serial in coordinators
+            and coordinators[serial].station.is_standalone
+            for domain, serial in device.identifiers
+        ):
+            router.async_reload_soon("standalone device disabled")
+
+    entry.async_on_unload(
+        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _async_device_disabled)
+    )
     return True
 
 

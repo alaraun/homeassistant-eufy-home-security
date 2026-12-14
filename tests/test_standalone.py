@@ -140,6 +140,108 @@ def wakeable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(CloudDevice, "rendezvous_servers", ("192.0.2.1",))
 
 
+async def test_a_user_disabled_standalone_is_not_served(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
+):
+    entry = await set_up_warm(hass, seed_warm_cache)
+    registry = dr.async_get(hass)
+    entities = er.async_get(hass)
+
+    device = registry.async_get_device_by_identifier((DOMAIN, SN), entry.entry_id)
+    assert device is not None
+
+    original_id = device.id
+    original_entities = {
+        row.entity_id
+        for row in er.async_entries_for_device(
+            entities, original_id, include_disabled_entities=True
+        )
+    }
+    assert original_entities
+    assert SN in built_clients[-1].stations
+
+    before = len(built_clients)
+    registry.async_update_device(original_id, disabled_by=dr.DeviceEntryDisabler.USER)
+    await hass.async_block_till_done()
+    await wait_until(
+        lambda: len(built_clients) == before + 1 and entry.state.value == "loaded",
+        timeout=15,
+    )
+    await hass.async_block_till_done()
+
+    client = built_clients[-1]
+    assert SN not in client.stations
+    assert SN not in entry.runtime_data.coordinators
+    assert SN not in entry.runtime_data.storage
+    assert SN in client.listed_devices
+    assert entry.state.value == "loaded"
+
+    retained = registry.async_get(original_id)
+    assert retained is not None
+    assert retained.disabled_by is dr.DeviceEntryDisabler.USER
+
+    assert {
+        row.entity_id
+        for row in er.async_entries_for_device(
+            entities, original_id, include_disabled_entities=True
+        )
+    } == original_entities
+
+    registry.async_update_device(original_id, disabled_by=None)
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert SN in built_clients[-1].stations
+    assert SN in entry.runtime_data.coordinators
+
+    restored = registry.async_get_device_by_identifier((DOMAIN, SN), entry.entry_id)
+    assert restored is not None
+    assert restored.id == original_id
+    assert restored.disabled_by is None
+
+    batt_id = entity_id_for(hass, "sensor", SN, BATTERY_KEY)
+    assert state_of(hass, batt_id) == "61"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_disabled_standalone_is_not_claimed_by_another_account(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
+):
+    entry = await set_up_warm(hass, seed_warm_cache)
+    registry = dr.async_get(hass)
+    device = registry.async_get_device_by_identifier((DOMAIN, SN), entry.entry_id)
+    assert device is not None
+
+    registry.async_update_device(device.id, disabled_by=dr.DeviceEntryDisabler.USER)
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert SN not in entry.runtime_data.eufy.stations
+
+    other_email = "other@example.invalid"
+    seed_warm_cache(email=other_email)
+    other_entry = add_entry(hass, email=other_email)
+    assert await setup_entry(hass, other_entry)
+
+    assert SN in other_entry.runtime_data.eufy.listed_devices
+    assert SN not in other_entry.runtime_data.eufy.stations
+    assert SN not in other_entry.runtime_data.coordinators
+
+    retained = registry.async_get(device.id)
+    assert retained is not None
+    assert retained.disabled_by is dr.DeviceEntryDisabler.USER
+
+    assert await hass.config_entries.async_unload(other_entry.entry_id)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_a_standalone_camera_shows_its_unit_product_name(
     hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
 ):

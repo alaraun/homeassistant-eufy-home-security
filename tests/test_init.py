@@ -239,6 +239,38 @@ async def test_station_and_its_sub_devices_are_devices_under_the_station(
     await hass.async_block_till_done()
 
 
+async def test_a_disabled_paired_camera_keeps_its_homebase(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    entry = await set_up_warm(hass, seed_warm_cache)
+    registry = dr.async_get(hass)
+
+    camera = registry.async_get_device_by_identifier((DOMAIN, SYNTHETIC.camera_sn), entry.entry_id)
+    assert camera is not None
+
+    registry.async_update_device(camera.id, disabled_by=dr.DeviceEntryDisabler.USER)
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = built_clients[-1]
+    station = client.stations[SYNTHETIC.station_sn]
+
+    assert station.connected
+    assert SYNTHETIC.station_sn in entry.runtime_data.coordinators
+    assert SYNTHETIC.camera_sn in {device.device_sn for device in station.sub_devices}
+
+    retained = registry.async_get(camera.id)
+    assert retained is not None
+    assert retained.disabled_by is dr.DeviceEntryDisabler.USER
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 def _sw_version(hass: HomeAssistant, entry: ConfigEntry, serial: str) -> str | None:
     device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, serial), entry.entry_id)
     assert device is not None, serial

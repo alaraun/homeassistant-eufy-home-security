@@ -106,6 +106,15 @@ Devices added to the eufy account later: press **Refresh device list** on the
 **eufy account** device. A device paired to a HomeBase the entry already has also shows
 up by itself within the hour; a new HomeBase or standalone device needs the press.
 
+To stop Home Assistant connecting to an unused standalone camera, disable its
+device in Home Assistant. The affected account entry reloads and leaves that
+camera out, while keeping its device and entity registry entries. This also
+applies when the camera is shared between eufy accounts. Disabling a camera
+paired to a HomeBase does not stop the HomeBase's connection.
+
+Re-enable the device to use it again. Reload the integration if Home Assistant
+does not reload it automatically.
+
 The camera card comes with the integration: edit a dashboard → **Add card** →
 **eufy camera**
 ([Camera card](https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/card.md)).
