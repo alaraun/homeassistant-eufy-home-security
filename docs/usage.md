@@ -291,6 +291,7 @@ Separate diagnostic counter sensors are not required.
 The T8910 motion sensor behind a HomeBase 2 also exposes a **Motion Activity** event.
 Unlike camera activity counters, this event observes advances in the sensor's locally
 reported last-motion timestamp. It does not require cloud push or walk-test mode.
+React to motion must be enabled in the eufy app.
 
 The event type is `motion`, with `event_time_ms` (the reported motion timestamp in Unix
 epoch milliseconds) and `observed_at` (when the library observed it). There is no
