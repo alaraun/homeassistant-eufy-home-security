@@ -27,6 +27,7 @@ from eufy_home_security import (
     LoginNeed,
     PtzAction,
     RateLimitedError,
+    Reach,
     SessionReplacedError,
     Station,
     StationState,
@@ -312,8 +313,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         entry.data[CONF_EMAIL],
         None,
         claims=runtime.station_claims(hass),
-        station_filter=lambda device: (
-            not (device.is_standalone and device.device_sn in disabled_serials)
+        stations=lambda device: (
+            None if device.is_standalone and device.device_sn in disabled_serials else Reach.LOCAL
         ),
         max_sessions=runtime.session_budget(entry.options),
         scan_regions=entry.options.get(CONF_SCAN_REGIONS, False) is True,

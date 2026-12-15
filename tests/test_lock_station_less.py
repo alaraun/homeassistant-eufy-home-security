@@ -212,7 +212,7 @@ def clients(
         password: str | None,
         *,
         claims: StationClaims | None = None,
-        station_filter: Callable[[CloudDevice], bool] | None = None,
+        stations: Callable[[CloudDevice], Reach | None] | None = None,
         max_sessions: int = DEFAULT_STATION_SESSIONS,
         scan_regions: bool = False,
         country: str | Sequence[str] = "",
@@ -221,15 +221,22 @@ def clients(
     ) -> EufySecurity:
         cloud = clouds[email]
         stamp_product_codes(cloud)
+        station_map = inclusion.get(email)
+
+        def select(device: CloudDevice) -> Reach | None:
+            reach = stations(device) if stations is not None else Reach.LOCAL
+            if reach is None or station_map is None:
+                return reach
+            return station_map.get(device.device_sn)
+
         eufy = build_eufy_security(
             email=email,
             store=runtime.cache_store(hass, email),
             cloud=cloud,
             stations={fake_station.serial: fake_station},
             password=password,
-            include=inclusion.get(email),
+            include=select,
             claims=claims,
-            station_filter=station_filter,
             max_sessions=max_sessions,
             scan_regions=scan_regions,
             country=country,

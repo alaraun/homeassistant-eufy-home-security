@@ -42,6 +42,7 @@ from eufy_home_security import (
     LoginNeed,
     MissingDependencyError,
     RateLimitedError,
+    Reach,
     StationClaims,
 )
 from eufy_home_security.mqtt.account import EufyMqttAccount
@@ -232,7 +233,7 @@ def build_client(
     password: str | None,
     *,
     claims: StationClaims | None = None,
-    station_filter: Callable[[CloudDevice], bool] | None = None,
+    stations: Callable[[CloudDevice], Reach | None] | None = None,
     max_sessions: int = DEFAULT_STATION_SESSIONS,
     scan_regions: bool = False,
     country: str | Sequence[str] = "",
@@ -248,9 +249,9 @@ def build_client(
     where the library uses the password its last successful login cached.
     ``claims`` is passed only by entry setup: a short-lived flow instance must not
     claim stations, because releasing a claim on close could reload another
-    account's entry. No station inclusion map and no shared install
-    state. ``station_filter`` is the entry's disabled-device selection;
-    a short-lived flow client keeps the library default.
+    account's entry. No shared install state. ``stations`` is the entry's
+    disabled-device selection policy; a short-lived flow client keeps the
+    library default.
     ``max_sessions`` is every station's session budget
     (:func:`session_budget`); a flow's short-lived client keeps the library default.
     ``scan_regions`` makes every device-list fetch ask every cloud region (the
@@ -268,7 +269,7 @@ def build_client(
         password,
         store=cache_store(hass, email),
         claims=claims,
-        station_filter=station_filter,
+        stations=stations,
         max_sessions=max_sessions,
         scan_regions=scan_regions,
         country=country,
