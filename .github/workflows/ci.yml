@@ -19,16 +19,25 @@ jobs:
         with:
           python-version: "3.14"
           activate-environment: true
+      # A library commit in .github/library-ref must be on library main and ahead of the
+      # release the manifest pins.
+      - name: Check the library ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/library_ref.py check
       # uv.lock installs the library editable from a sibling checkout, which CI has not:
       # every other package comes from the lock (hash-checked), the library from PyPI at
-      # the manifest's exact pin.
-      - name: Install the locked toolchain and the library from PyPI
+      # the manifest's exact pin, or from GitHub at the library ref. installed-check also
+      # covers the dependencies of the manifest's extras, which `uv pip check` skips.
+      - name: Install the locked toolchain and the library
         id: install
         run: |
           uv export --frozen --all-groups --no-emit-package eufy-home-security -o "$RUNNER_TEMP/requirements.txt"
           uv pip sync "$RUNNER_TEMP/requirements.txt"
-          uv pip install --no-deps "$(jq -r '.requirements[0]' custom_components/eufy_home_security/manifest.json)"
+          requirement=$(python scripts/library_ref.py requirement)
+          uv pip install --no-deps "$requirement"
           uv pip check
+          python scripts/library_ref.py installed-check
       - name: ruff check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: ruff check
@@ -37,7 +46,7 @@ jobs:
         run: ruff format --check
       - name: mypy
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: mypy custom_components tests
+        run: mypy custom_components tests scripts
       - name: pytest
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pytest -q

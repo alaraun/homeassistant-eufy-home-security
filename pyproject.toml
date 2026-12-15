@@ -30,7 +30,8 @@ dev = [
     "PyTurboJPEG==1.8.3",
     "av==19.0.0",
     # The library, at the manifest's pin. Editable from the sibling checkout via
-    # [tool.uv.sources]; CI installs the PyPI release instead (.github/workflows/ci.yml).
+    # [tool.uv.sources]; CI installs the PyPI release, or the library commit that
+    # .github/library-ref names (scripts/library_ref.py, CONTRIBUTING.md).
     "eufy-home-security[mqtt,rtc]==0.4.26",
     # The library's rtc extra again, as the manifest declares it: Home Assistant ignores
     # extras when it checks an installed requirement.
