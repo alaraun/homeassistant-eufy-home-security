@@ -354,9 +354,12 @@ and are not woken by this option.
 - `observed_at` is the UTC observation time, not the original time
   of the individual detection or recording.
 
-The first counter reading does not trigger an event. Counter resets
-and recovery after a loss of counter or connection state establish
-a new starting value without triggering an event.
+The first positive counter reading after startup or loss of the baseline does
+not trigger an event. Zero holds the previous positive baseline: recovery at or
+above it reports only the increase, while recovery below it reports the new
+count after a reset to zero. A decrease without an intervening zero establishes
+a new baseline without triggering an event. An initial zero-to-positive
+transition does not trigger an event.
 
 Faster polling cannot guarantee a specific response time.
 

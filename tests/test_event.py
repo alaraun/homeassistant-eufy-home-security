@@ -1814,7 +1814,18 @@ async def test_activity_entities_appear_only_when_their_counter_is_reported(
     initial = hass.states.get(second_id)
     assert initial is not None and initial.state == STATE_UNKNOWN
 
+    # Zero creates the entities but is not an activity baseline. The first
+    # positive reading establishes that baseline without firing an event.
     fake_station.params[0][first_param] = "1"
+    await station.async_update()
+    await hass.async_block_till_done()
+
+    assert registered(EVENT_DOMAIN, first_sensor + "_counted") == first_id
+    state = hass.states.get(first_id)
+    assert state is not None and state.state == STATE_UNKNOWN
+    assert "count" not in state.attributes
+
+    fake_station.params[0][first_param] = "2"
     await station.async_update()
     await hass.async_block_till_done()
 
