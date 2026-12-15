@@ -1,0 +1,52 @@
+# Contributing
+
+## Setup
+
+The integration is developed against the
+[eufy-home-security](https://github.com/alaraun/python-eufy-home-security) library,
+checked out beside this repository:
+
+```
+git clone https://github.com/alaraun/python-eufy-home-security \
+    python-eufy_home_security
+git clone https://github.com/alaraun/homeassistant-eufy-home-security \
+    homeassistant-eufy_home_security
+cd homeassistant-eufy_home_security
+uv sync                  # the dev venv imports ../python-eufy_home_security, editable
+```
+
+Without the library checkout, `uv sync --no-sources` installs the library release the
+manifest pins from PyPI.
+
+## The loop
+
+What CI runs, from the activated venv (`source .venv/bin/activate`):
+
+```
+pytest                                   # parallel by default (pyproject addopts)
+ruff check && ruff format --check
+mypy custom_components tests scripts
+```
+
+## A change that needs new library code
+
+The integration's `main` branch may use library code that is merged on the library's
+`main` branch but not released yet:
+
+1. Change the library first; its pull request is merged to the library's `main`.
+2. In the integration pull request, write the merged library commit (the full SHA, one
+   line) into `.github/library-ref`. CI then installs the library from that commit
+   instead of the PyPI pin, after checking that the commit is on the library's `main`
+   and newer than the pinned release. The manifest keeps the PyPI pin.
+3. Keep the library checkout at or after that commit: `tests/test_library_ref.py` fails
+   when it is older. When the library's dependencies changed, run `uv lock` with the
+   checkout there; CI fails when an installed dependency does not meet the library's.
+
+Without the library checkout, install the ref's commit after `uv sync --no-sources`:
+`uv pip install --no-deps "$(python scripts/library_ref.py requirement)"`.
+
+While `.github/library-ref` exists, no integration release is tagged: do not merge the
+release PR then. Once the library is released, one pull request bumps the pin (the
+manifest requirement, the dev dependency group in `pyproject.toml`, `uv.lock` and the
+pinned requirement in `tests/test_packaging.py`) and deletes the file; CI refuses a ref
+that the pinned release already contains.
