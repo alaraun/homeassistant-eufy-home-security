@@ -273,7 +273,7 @@ class EufyRecordedEventsCountedEvent(_EufyActivityEvent):
 
 
 class EufyMotionActivityEvent(_EufyActivityEvent):
-    """Locally observed PIR activity, distinct from a detection push."""
+    """Observed PIR last-motion advances, distinct from a detection push."""
 
     _activity_type = MotionActivity
 

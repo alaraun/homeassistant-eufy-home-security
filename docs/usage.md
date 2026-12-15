@@ -288,18 +288,25 @@ Separate diagnostic counter sensors are not required.
 
 #### Local motion sensor activity
 
-The T8910 motion sensor behind a HomeBase 2 also exposes a **Motion Activity** event.
-Unlike camera activity counters, this event observes advances in the sensor's locally
-reported last-motion timestamp. It does not require cloud push or walk-test mode.
-React to motion must be enabled in the eufy app.
+Motion sensors whose model data declares the last-motion property (T8910 and T90M0)
+expose a **Motion Activity** event, independent of the HomeBase family. Unlike camera
+activity counters, this event is derived by the library from advances in the sensor's
+reported last-motion timestamp. It uses existing station reads and any such reports
+received in notifications or existing cloud device-list refreshes. No extra polling,
+cloud push or walk-test mode is required. React to motion must be enabled in the eufy
+app for normal local motion activity. Local timestamp observation is hardware-tested
+on T8910 behind HomeBase 2; other combinations are declared, not hardware-tested.
 
 The event type is `motion`, with `event_time_ms` (the reported motion timestamp in Unix
 epoch milliseconds) and `observed_at` (when the library observed it). There is no
-`count` attribute. An initial reading establishes a baseline without firing an event,
-and repeated readings of the same timestamp do not fire again.
+`count` attribute. The first usable reading, including after a reconnect, establishes
+a baseline without firing an event. Repeated, missing, zero or backward timestamps
+do not fire an event; the same advance is delivered only once across report paths.
 
 This event represents the latest observed motion occurrence, not continuous occupancy
-or a complete history of detections. Motion between station refreshes may be missed.
+or a complete history of detections. It cannot count occurrences between readings.
+During contributor testing on T8910/HomeBase 2, walk-test motion flashed the sensor LED
+without normal app motion notifications; walk-test is not needed for Motion Activity.
 The existing Motion binary sensor and Detection event retain their push-based behaviour.
 
 #### Optional faster camera activity polling
@@ -911,8 +918,9 @@ Experimental: declared from the eufy app, not tested on hardware.
 
 Detection events from a T8910 sensor behind a HomeBase 2 arrive through cloud
 push. Whether a HomeBase 3 also delivers these events over LAN is unverified.
-The separate [Motion Activity](#local-motion-sensor-activity) event on HomeBase 2
-uses local parameter reads and does not require cloud push.
+The separate [Motion Activity](#local-motion-sensor-activity) event derives activity
+from the last-motion timestamp, including local parameter reads, and does not require
+cloud push.
 
 - Home Assistant listens for eufy's push messages, as the eufy app on a phone does.
   The app keeps working.
@@ -984,7 +992,7 @@ stays in the recorder, and automations on those entity ids stop working.
 | Camera | **Detected events**, **Recorded events** | diagnostic sensors, total increasing | Counted since the last USB charge; as automation triggers see [Automation triggers](#automation-triggers) |
 | Motion or entry sensor | **Battery low** | diagnostic binary sensor (battery) | The sensor's own low-battery flag |
 | Siren (T8970) | **Battery voltage** | diagnostic sensor, V | The battery's voltage, read from the raw battery value the siren reports (measured by one user on two T8970 sirens, not confirmed by eufy); exists from setup on, unknown until reported, and while outside 2.6-3.4 V (a cell below 2.6 V, or a rechargeable cell above 3.4 V). Attribute `battery_voltage_raw` (the raw value, also outside that range) |
-| Motion sensor (T8910) | **Battery voltage** | diagnostic sensor, V | Reported conversion of the raw battery value at 0.1 V per unit, based on six contributor multimeter observations; unknown outside 2.6-3.4 V or before a usable reading. Attribute `battery_voltage_raw` retains the raw value, including outside the window. The independent Battery low flag remains available. |
+| Motion sensor (T8910) | **Battery voltage** | diagnostic sensor, V | Reported conversion of the raw battery value at 0.1 V per unit, based on six contributor multimeter observations; unknown outside the conservative 2.6-3.4 V window or before a usable reading. Attribute `battery_voltage_raw` retains the raw value, including outside the window. The independent Battery low flag remains available. |
 | HomeBase, or a camera that is its own station | **Storage problem** | diagnostic binary sensor (problem) | On when the storage status is not one the app shows as normal for that model. Attribute `storage_status` (raw code) |
 
 **Disk and eMMC** entities (used, free, size, used percentage, temperature, wear,

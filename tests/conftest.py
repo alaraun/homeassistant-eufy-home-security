@@ -213,16 +213,21 @@ def seed_setting(
 
 
 def add_motion_sensor(
-    station: FakeStation, cloud: FakeCloud, *, channel: int = 1, name: str = "Yard"
+    station: FakeStation,
+    cloud: FakeCloud,
+    *,
+    channel: int = 1,
+    name: str = "Yard",
+    serial: str = SENSOR_SN,
 ) -> None:
-    """Pair a T8910 motion sensor to the fake station, with a battery and a sub-1 GHz signal.
+    """Pair a motion sensor to the fake station, with a battery and a sub-1 GHz signal.
 
     Call it BEFORE ``set_up_warm`` for a device that is present at setup: the warm
     cache copies the cloud's device list when it is seeded, so a device added after
     that is not in the cached list the entry is set up from.
     """
     cloud.devices.append(
-        camera_device(SENSOR_SN, station_sn=station.serial, channel=channel, name=name)
+        camera_device(serial, station_sn=station.serial, channel=channel, name=name)
     )
     station.params[channel] = {1101: "32", 1141: "-70"}
 
