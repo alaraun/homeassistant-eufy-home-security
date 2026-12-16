@@ -51,7 +51,7 @@ from eufy_home_security import (
     SessionReplacedError,
     async_forget_account,
 )
-from eufy_home_security.cloud.const import REKEY_CODES
+from eufy_home_security.cloud.const import REKEY_CODES, CloudCode
 from eufy_home_security.station import MANAGED_ALARM_MAX_DURATION_S
 
 from . import errors, history, runtime
@@ -390,9 +390,10 @@ def _asked(
 ) -> _Ask | str:
     """The step ``err`` leads to after an answer from step ``answered`` (None: no answer).
 
-    The same kind again means eufy did not take the answer (a captcha comes with a new
-    picture); another kind is the next step, with no error. A kind without a step is a
-    form error key.
+    The same kind again means eufy did not take the answer, for a captcha only with
+    eufy's wrong-answer code (100033, a new picture with it): another login scope's own
+    captcha after an accepted answer (100032) shows with no error, as does another kind,
+    the next step. A kind without a step is a form error key.
     """
     step = _challenge_step(err)
     if step is None:
@@ -401,6 +402,8 @@ def _asked(
     if step != answered:
         return _Ask(step, {})
     if step == STEP_CAPTCHA:
+        if err.code != CloudCode.LOGIN_CAPTCHA_ERROR:
+            return _Ask(step, {})
         return _Ask(step, {CONF_CAPTCHA_ANSWER: ERROR_INVALID_CAPTCHA})
     return _Ask(step, {"base": ERROR_INVALID_VERIFY_CODE})
 

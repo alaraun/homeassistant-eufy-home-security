@@ -60,8 +60,8 @@ def picture(n: int) -> str:
 
 
 class Captcha:
-    """A fake cloud whose ``login_call`` login answers with a captcha challenge until
-    a login carries the shown picture's id and :data:`ANSWER`.
+    """A fake cloud whose ``login_calls`` logins each answer with a captcha challenge
+    until a login of that call carries the shown picture's id and :data:`ANSWER`.
 
     Each challenge and each picture fetch hands out the next picture (``cap-<n>``,
     :func:`picture`, or the next of ``images``). ``answer_errors`` and ``fetch_errors``
@@ -70,9 +70,9 @@ class Captcha:
     two-step code before the captcha, ``code_after`` after the right answer.
     """
 
-    def __init__(self, cloud: FakeCloud, login_call: str) -> None:
+    def __init__(self, cloud: FakeCloud, login_calls: tuple[str, ...]) -> None:
         self.cloud = cloud
-        self.login_call = login_call
+        self.login_calls = login_calls
         self.shown = 0
         self.images: list[str] = []
         self.answers: list[tuple[str, str]] = []
@@ -83,7 +83,7 @@ class Captcha:
         self.fetch_errors: list[EufySecurityError] = []
         self.code_first = False
         self.code_after = False
-        self.solved = False
+        self.solved: set[str] = set()
         # When set, an answer waits for ``gate`` after setting ``waiting``.
         self.gate: asyncio.Event | None = None
         self.waiting = asyncio.Event()
@@ -106,8 +106,9 @@ class Captcha:
             captcha_id, image = self._next()
             return {"captcha_id": captcha_id, "item": image}
         result = await real(path, payload)
-        if path != cloud_const.LOGIN_PATH or self.cloud.calls[-1] != self.login_call:
+        if path != cloud_const.LOGIN_PATH or self.cloud.calls[-1] not in self.login_calls:
             return result
+        call = self.cloud.calls[-1]
         given = str(payload.get("answer") or "")
         if given:
             self.answers.append((str(payload.get("captcha_id") or ""), given))
@@ -118,24 +119,22 @@ class Captcha:
                 raise self.answer_errors.pop(0)
             if given != ANSWER or payload.get("captcha_id") != f"cap-{self.shown}":
                 raise self._challenge(int(cloud_const.CloudCode.LOGIN_CAPTCHA_ERROR))
-            self.solved = True
+            self.solved.add(call)
         if code := str(payload.get("verify_code") or ""):
             self.codes.append(code)
             if self.code_errors:
                 raise self.code_errors.pop(0)
         if self.code_first and not self.codes:
             raise LoginChallengeError("verify_code", code_requested=True)
-        if not self.solved:
+        if call not in self.solved:
             raise self._challenge(int(cloud_const.CloudCode.LOGIN_NEED_CAPTCHA))
         if self.code_after and not self.codes:
             raise LoginChallengeError("verify_code", code_requested=True)
         return result
 
 
-def captcha(
-    monkeypatch: pytest.MonkeyPatch, cloud: FakeCloud, login_call: str = "login"
-) -> Captcha:
-    fake = Captcha(cloud, login_call)
+def captcha(monkeypatch: pytest.MonkeyPatch, cloud: FakeCloud, *login_calls: str) -> Captcha:
+    fake = Captcha(cloud, login_calls or ("login",))
     real = cloud._answer
 
     async def answer(path: str, payload: Any) -> Any:
@@ -346,6 +345,32 @@ async def test_a_wrong_answer_shows_the_new_picture_and_keeps_the_client(
     assert len(built_clients) == 2
 
     await _unload_all(hass)
+
+
+async def test_a_second_scopes_own_captcha_is_no_wrong_answer(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+) -> None:
+    """The first region took the answer, the second asks its own captcha (100032, not
+    100033): its picture shows with no error.
+
+    Where the next answer goes is the library's (its challenge scope, which this fake,
+    raising below the login handling, does not set), so the test stops at the form.
+    """
+    fake = captcha(monkeypatch, fake_cloud, "login", "login@us")
+    result = await _add(hass)
+    _assert_picture_form(result, picture(1), {})
+
+    result = await _answer(hass, result)
+    _assert_picture_form(result, picture(2), {})
+    assert fake.answers == [("cap-1", ANSWER)]
+    assert fake.solved == {"login"}
+    assert fake_cloud.calls == ["login", "login", "login@us"]
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
 
 
 async def test_an_empty_answer_is_refused_without_a_sign_in(
@@ -631,7 +656,7 @@ async def test_a_flow_left_at_the_captcha_step_closes_the_client_and_forgets_the
 ) -> None:
     """The second region asks, after a picture fetch: the first region's session, the
     password and the fetched picture's context are in the store when the dialog closes."""
-    fake = captcha(monkeypatch, fake_cloud, login_call="login@us")
+    fake = captcha(monkeypatch, fake_cloud, "login@us")
     result = await _add(hass)
     result = await _new_picture(hass, result)
     assert fake.fetches == 1
