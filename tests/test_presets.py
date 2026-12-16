@@ -41,12 +41,8 @@ from eufy_home_security import (
 from eufy_home_security.devices import Capability, Evidence, Support
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
-from eufy_home_security.station import (
-    LENS_READ_TIMEOUT,
-    PRESET_SETTLE_SECONDS,
-    PTZ_BUSY_ATTEMPTS,
-    PTZ_BUSY_DELAY,
-)
+from eufy_home_security.p2p.session import core as session_core
+from eufy_home_security.station import LENS_READ_TIMEOUT, PRESET_SETTLE_SECONDS
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from homeassistant.components.image import async_get_image
 from homeassistant.core import Event, HomeAssistant, State, callback
@@ -200,20 +196,32 @@ async def test_a_cold_cache_gives_a_ptz_camera_only_the_refresh_presets_button(
 CAP_MARGIN = 5.0
 
 
-def _slot_query() -> float:
-    """The library's worst case for one slot query: every attempt's busy answer at the
-    command bound, with the pauses between them."""
-    return (
-        PTZ_BUSY_ATTEMPTS * session_module.COMMAND_TIMEOUT
-        + (PTZ_BUSY_ATTEMPTS - 1) * PTZ_BUSY_DELAY
-    )
+def _after_a_live_stop() -> float:
+    """The library's worst case for a preset recipe sent while a live stop is pending: the
+    stop's receipt wait, then the recipe's result wait from its send. A busy answer is sent
+    once more only within the resend window of the call, which the stop wait is part of, and
+    a notify-answered recipe's request timeout also runs from the call: both end inside it."""
+    stop = session_module.MEDIA_STOP_RECEIPT_WAIT
+    result = session_module.COMMAND_RESULT_TIMEOUT
+    assert session_core.RESULT_RESEND_WINDOW <= stop
+    assert session_module.REQUEST_TIMEOUT <= stop + result
+    return stop + result
+
+
+def _reread() -> float:
+    """The library's worst case for the preset re-read on a running stream (no stop
+    pending): the request timeout from the call, which covers a busy answer within the
+    resend window and its resend's result wait."""
+    resend = session_core.RESULT_RESEND_WINDOW + session_module.COMMAND_RESULT_TIMEOUT
+    assert resend <= session_module.REQUEST_TIMEOUT
+    return session_module.REQUEST_TIMEOUT
 
 
 def test_the_slot_read_cap_covers_the_librarys_stop_receipt_wait_and_query() -> None:
     """At the real constants: the library's wait for a pending live stop's receipt and
-    one slot query, its busy retries included, fit under the cap, a few seconds below it."""
-    assert PRESET_REFRESH_TIMEOUT_SECONDS == 57
-    bound = session_module.MEDIA_STOP_RECEIPT_WAIT + _slot_query()
+    one slot query, its busy resend included, fit under the cap, a few seconds below it."""
+    assert PRESET_REFRESH_TIMEOUT_SECONDS == 44
+    bound = _after_a_live_stop()
     assert 0 < PRESET_REFRESH_TIMEOUT_SECONDS - bound <= CAP_MARGIN
 
 
@@ -221,18 +229,17 @@ def test_the_preset_capture_cap_covers_the_stop_receipt_wait_and_the_reread() ->
     """At the real constants: the go-to after a pending live stop, on a multi-camera open
     behind a HomeBase 3 the lens read (its timeout and the parameter settle), the preset
     stream's drain and first frame (the settle falls inside it), then the preset re-read
-    on that stream (no stop pending), its busy retries included, fit under the cap, a few
+    on that stream (no stop pending), busy resends included, fit under the cap, a few
     seconds below it."""
-    assert PRESET_CAPTURE_TIMEOUT_SECONDS == 97
+    assert PRESET_CAPTURE_TIMEOUT_SECONDS == 109
     assert PRESET_SETTLE_SECONDS <= session_module.MEDIA_LIVE_FIRST_FRAME_TIMEOUT
     bound = (
-        session_module.MEDIA_STOP_RECEIPT_WAIT
-        + session_module.COMMAND_TIMEOUT
+        _after_a_live_stop()
         + LENS_READ_TIMEOUT
         + session_module.PARAM_SETTLE
         + session_module.MEDIA_DRAIN_MAX
         + session_module.MEDIA_LIVE_FIRST_FRAME_TIMEOUT
-        + _slot_query()
+        + _reread()
     )
     assert 0 < PRESET_CAPTURE_TIMEOUT_SECONDS - bound <= CAP_MARGIN
 
@@ -354,6 +361,49 @@ async def test_a_capture_press_shows_the_preset_image(
     assert state_of(hass, entity_id_for(hass, "image", SN, "preset_2_image")) == "unknown"
 
     assert entry.runtime_data.presets.image_for(SN, 1) is not None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_busy_go_to_is_sent_once_more_at_once_and_the_capture_lands(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station, fast_settle
+):
+    """A camera still moving answers the go-to with code 1: the library sends it once more at
+    once, the second answer stands, and the preset image is captured."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await hass.services.async_call(
+        "button",
+        "press",
+        {"entity_id": entity_id_for(hass, "button", SN, "refresh_presets")},
+        blocking=True,
+    )
+    registry = er.async_get(hass)
+    await wait_until(
+        lambda: registry.async_get_entity_id("image", DOMAIN, f"{SN}_preset_2_image") is not None
+    )
+    await hass.async_block_till_done()
+    image_1 = entity_id_for(hass, "image", SN, "preset_1_image")
+    button_1 = entity_id_for(hass, "button", SN, "preset_1_capture")
+
+    answered: list[float] = []
+    codes = iter([1])
+
+    def busy_once() -> int:
+        answered.append(time.monotonic())
+        return next(codes, 0)
+
+    fake_station.doorbell_receipt_code = busy_once
+    await hass.services.async_call("button", "press", {"entity_id": button_1}, blocking=True)
+    await wait_until(lambda: state_of(hass, image_1) != "unknown", timeout=15)
+    await hass.async_block_till_done()
+
+    gotos = [p for p in fake_station.doorbell_payloads if p.get("commandType") == 6035]
+    assert [p["data"]["value"] for p in gotos] == [1, 1]
+    assert fake_station.preset_gotos == [1]  # only the resend was taken
+    assert answered[1] - answered[0] < 1.0  # at once, no pause before the resend
+    img = await async_get_image(hass, image_1)
+    assert img.content.startswith(FOUR_K_JPEG_PREFIX)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

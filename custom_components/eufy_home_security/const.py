@@ -342,7 +342,7 @@ EXC_PRESET_IMAGE_UNSUPPORTED: Final = "preset_image_unsupported"
 # A default-preset write the camera refused with -502, its "set anyway?" question.
 # Never answered with confirm on the user's behalf.
 EXC_DEFAULT_PRESET_NEEDS_CONFIRMATION: Final = "default_preset_needs_confirmation"
-# A pan/tilt step the camera refused: it was still moving after the library's retries.
+# A pan/tilt step the camera refused: it was still moving after the library's one resend.
 EXC_PAN_TILT_NOT_APPLIED: Final = "pan_tilt_not_applied"
 EXC_PAN_TILT_UNSUPPORTED: Final = "pan_tilt_unsupported"
 # The zoom action on a pan/tilt camera whose model has no zoom.
@@ -611,19 +611,21 @@ ATTR_PRESET: Final = "preset"
 ATTR_PRESET_INDEX: Final = "preset_index"
 # A HA-side cap on one whole preset job (Station.async_preset_image), above the library's
 # worst case, term by term: the go-to's wait for a pending live stop's receipt (20 s,
-# MEDIA_STOP_RECEIPT_WAIT) and its answer (6 s, COMMAND_TIMEOUT); on a multi-camera open
-# behind a HomeBase 3 (T8172, T8172E, T8174) the lens read (3 s, LENS_READ_TIMEOUT, plus
-# 1 s PARAM_SETTLE); the drain (5 s, MEDIA_DRAIN_MAX) and the first frame (25 s,
-# MEDIA_LIVE_FIRST_FRAME_TIMEOUT; the 7 s settle falls inside it); the preset re-read on
-# that stream before its stop, four attempts of 6 s each when every busy answer comes at
-# the command bound, 3 s apart (24 + 9 s): 93 s in all. The library bounds each step
-# itself; this only caps the whole.
-PRESET_CAPTURE_TIMEOUT_SECONDS: Final = 97
+# MEDIA_STOP_RECEIPT_WAIT) and its result (20 s from the send, COMMAND_RESULT_TIMEOUT; a
+# busy answer is resent only within 10 s of the call, RESULT_RESEND_WINDOW, the stop wait
+# included, so a resend ends earlier); on a multi-camera open behind a HomeBase 3 (T8172,
+# T8172E, T8174) the lens read (3 s, LENS_READ_TIMEOUT, plus 1 s PARAM_SETTLE); the drain
+# (5 s, MEDIA_DRAIN_MAX) and the first frame (25 s, MEDIA_LIVE_FIRST_FRAME_TIMEOUT; the 7 s
+# settle falls inside it); the preset re-read on that stream before its stop (30 s from its
+# call, REQUEST_TIMEOUT, which covers a busy answer and its resend's result wait): 104 s
+# in all. The library bounds each step itself; this only caps the whole.
+PRESET_CAPTURE_TIMEOUT_SECONDS: Final = 109
 # A HA-side cap on one slot read (Station.async_refresh_presets), above the library's
 # worst case: its wait for a pending live stop's receipt (20 s, before any command on the
-# connection), then the query, four attempts of 6 s each when every busy answer comes at
-# the command bound, 3 s apart (24 + 9 s): 53 s in all.
-PRESET_REFRESH_TIMEOUT_SECONDS: Final = 57
+# connection), then the query's result (20 s from the send); the notify that answers it is
+# waited until 30 s from the call (REQUEST_TIMEOUT) or the result, whichever is later, and
+# a busy resend falls within 10 s of the call: 40 s in all.
+PRESET_REFRESH_TIMEOUT_SECONDS: Final = 44
 # The account service device's name. A plain name, not a translation key: device-name
 # translations resolve from a cache that may be cold at setup (device_registry.py).
 ACCOUNT_DEVICE_NAME: Final = "eufy account"
@@ -647,10 +649,10 @@ TRIGGER_FRAME_TIMEOUT_SECONDS: Final = 45
 LIVE_SNAPSHOT_TIMEOUT_SECONDS: Final = 59
 # A live image (Station.async_camera_image and async_event_image, LIVE): the live
 # keyframe's 54.5 s, then on a pan/tilt camera the library's preset re-read on that
-# stream before its stop, four attempts of 6 s each when every busy answer comes at the
-# command bound, 3 s apart (24 + 9 s): 87.5 s in all. A full-resolution image adds the
+# stream before its stop (30 s from its call, REQUEST_TIMEOUT, which covers a busy answer
+# and its resend's result wait): 84.5 s in all. A full-resolution image adds the
 # library's hold (snapshots.capture_timeout).
-LIVE_IMAGE_TIMEOUT_SECONDS: Final = 92
+LIVE_IMAGE_TIMEOUT_SECONDS: Final = 89
 # A live image of a camera the library streams on a WebRTC live call (Station.async_camera_image,
 # LIVE; no full resolution there), above the sum of the steps the library bounds. One call: the
 # answer (60 s, ANSWER_TIMEOUT), ICE (20 s, ICE_TIMEOUT), the open (15 s, LIVE_OPEN_TIMEOUT)
@@ -785,7 +787,8 @@ EXC_QUICK_RESPONSE_DEVICE_UNKNOWN: Final = "quick_response_device_unknown"
 EXC_QUICK_RESPONSE_ID_INVALID: Final = "quick_response_id_invalid"
 # The station refused the play or the list query (its code).
 EXC_QUICK_RESPONSE_REJECTED: Final = "quick_response_rejected"
-# No result for the play, or no list, within the library's command timeout.
+# No result for the play within the library's result wait, or no list within its request
+# timeout.
 EXC_QUICK_RESPONSE_NO_ANSWER: Final = "quick_response_no_answer"
 # The station could not be reached (session, key or cloud); see its repairs.
 EXC_QUICK_RESPONSE_UNREACHABLE: Final = "quick_response_unreachable"
