@@ -1215,6 +1215,75 @@ async def test_an_entry_set_up_meanwhile_gets_no_answer_and_no_fetch_beside_it(
     await _unload_all(hass)
 
 
+@pytest.mark.parametrize("closed", [True, False], ids=["closed", "kept"])
+@pytest.mark.parametrize("code_first", [False, True], ids=["captcha", "code"])
+async def test_an_answer_waiting_for_the_entry_lock_is_not_sent_for_a_closed_dialog(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    client_events: list[tuple[Any, ...]],
+    caplog: pytest.LogCaptureFixture,
+    code_first: bool,
+    closed: bool,
+) -> None:
+    """The entry sets up or unloads while the answer is submitted, so the step waits for
+    its lock. A dialog closed meanwhile has its client closed then: the answer is never
+    sent. A dialog kept open sends it once the lock frees."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    fake = captcha(monkeypatch, fake_cloud)
+    fake.code_first = code_first
+    result = await entry.start_reauth_flow(hass)
+    result = await _submit(hass, result, {CONF_PASSWORD: NEW_PASSWORD})
+    step = "verify_code" if code_first else "captcha"
+    assert result["step_id"] == step
+    flow_client = len(built_clients) - 1
+    answer = {"verify_code": CODE} if code_first else {"captcha_answer": ANSWER}
+
+    await entry.setup_lock.acquire()
+    try:
+        task = asyncio.ensure_future(
+            hass.config_entries.flow.async_configure(result["flow_id"], answer)
+        )
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert not task.done()
+        if closed:
+            hass.config_entries.flow.async_abort(result["flow_id"])
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert ("close", flow_client) in client_events
+    finally:
+        entry.setup_lock.release()
+
+    answered = ("reauthenticate", flow_client)
+    if closed:
+        with caplog.at_level(logging.WARNING), pytest.raises(UnknownFlow):
+            await task
+        await hass.async_block_till_done()
+        assert [
+            e for e in client_events if e[:2] == answered and e != (*answered, None, None)
+        ] == []
+        assert fake.answers == []
+        assert fake.codes == []
+        assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
+    else:
+        result = await task
+        await hass.async_block_till_done()
+        if code_first:
+            assert result["step_id"] == "captcha"  # the code was taken; the captcha follows
+            assert fake.codes == [CODE]
+            hass.config_entries.flow.async_abort(result["flow_id"])
+            await hass.async_block_till_done()
+        else:
+            assert result["reason"] == "reauth_successful"
+            assert fake.answers == [("cap-1", ANSWER)]
+    assert entry.state is ConfigEntryState.LOADED
+
+    await _unload_all(hass)
+
+
 @pytest.mark.parametrize("code_first", [False, True], ids=["captcha", "code"])
 async def test_removing_the_entry_at_a_reauth_challenge_closes_the_client(
     hass: HomeAssistant,

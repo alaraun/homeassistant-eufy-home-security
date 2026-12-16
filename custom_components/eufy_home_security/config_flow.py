@@ -895,10 +895,15 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         When the dialog closes while ``act`` runs, the client is closed after it, not
         beside it, and the sign-in is undone as on a close at the step; the step then
         ends with ``UnknownFlow``, as Home Assistant ends any step of a removed flow
-        that does not abort.
+        that does not abort. When it closes before ``act`` starts (a reauth or
+        reconfigure step waiting for the entry's setup lock), ``act`` never runs.
         """
 
         async def guarded() -> _Outcome:
+            if self._removed:
+                # Closed while the step waited for the entry's setup lock: the removal
+                # already took and closed the client, so nothing is sent.
+                raise UnknownFlow
             self._acting = True
             try:
                 outcome = await act()
