@@ -647,9 +647,9 @@ async def test_a_flow_left_at_the_captcha_step_closes_the_client_and_forgets_the
         "data:image/svg+xml;base64,PHN2Zz4=",
         "data:text/html;base64,PGI+",
         "data:image/png;base64,",
-        "data:image/png;base64,iVBO RW0=",
-        "data:image/png;base64,iVBORw0=\n",
+        "data:image/png;base64,  \r\n",
         "data:image/png;base64,iVBORw0=)![x](https://example.com/x",
+        "data:image/png;base64,iVBORw0_-",
         "DATA:image/png;base64,iVBORw0=",
     ],
 )
@@ -672,6 +672,66 @@ async def test_a_picture_that_is_no_image_data_uri_is_not_shown(
 
     result = await _new_picture(hass, result)
     _assert_picture_form(result, picture(2), {})
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("separator", ["\r\n", "\n", " "])
+async def test_a_picture_with_line_breaks_is_shown_without_them(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    separator: str,
+) -> None:
+    """Base64 wrapped at 76 columns, as Java encoders write it, decodes the same."""
+    body = "iVBORw0KGgo" * 20
+    wrapped = separator.join(body[i : i + 76] for i in range(0, len(body), 76))
+    fake = captcha(monkeypatch, fake_cloud)
+    fake.images.append(f" data:image/png;base64,{wrapped}{separator}")
+
+    result = await _add(hass)
+    _assert_picture_form(result, f"data:image/png;base64,{body}", {})
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("image", "shape"),
+    [
+        ("data:text/html;base64,PGI+SECRETBODYxyz", "prefix data:text/html;base64"),
+        ("https://example.com/SECRETBODY.png", "prefix none"),
+        ("data:image/png;base64,SECRET BODY%%", "outside base64 True"),
+        ("<img src=x onerror=SECRETBODY>,x", "prefix other"),
+    ],
+)
+async def test_a_refused_picture_logs_its_shape_and_never_its_content(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    caplog: pytest.LogCaptureFixture,
+    image: str,
+    shape: str,
+) -> None:
+    fake = captcha(monkeypatch, fake_cloud)
+    fake.images.append(image)
+
+    with caplog.at_level(logging.DEBUG, logger="custom_components.eufy_home_security"):
+        result = await _add(hass)
+    assert result["step_id"] == "captcha_no_picture"
+
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name.startswith("custom_components.eufy_home_security") and "picture" in r.getMessage()
+    ]
+    assert len(lines) == 1, lines
+    assert f"{len(image)} chars" in lines[0]
+    assert shape in lines[0]
+    assert "SECRET" not in caplog.text
 
     hass.config_entries.flow.async_abort(result["flow_id"])
     await hass.async_block_till_done()

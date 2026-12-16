@@ -171,8 +171,37 @@ CAPTCHA_SCHEMA = vol.Schema(
     }
 )
 
-# The only pictures put into the captcha step's markdown description, matched whole.
+# The only pictures put into the captcha step's markdown description, matched whole
+# after whitespace is removed (base64 wrapped at 76 columns decodes the same).
 _CAPTCHA_IMAGE: Final = re.compile(r"data:image/(png|jpeg|gif);base64,[A-Za-z0-9+/=]+")
+# What a refused picture's log line may name of its data URI prefix.
+_PICTURE_PREFIX: Final = re.compile(r"[A-Za-z0-9/;:+.-]{1,40}")
+_BASE64: Final = re.compile(r"[A-Za-z0-9+/=]*")
+
+
+def _shown_picture(image: str) -> str | None:
+    """``image`` without whitespace when it is a whole image data URI, else None.
+
+    A refused picture is logged at DEBUG by its shape only (length, the data URI prefix
+    when it looks like one, whitespace and characters outside base64), never its content.
+    """
+    compact = "".join(image.split())
+    if _CAPTCHA_IMAGE.fullmatch(compact):
+        return compact
+    head, comma, body = compact.partition(",")
+    if not comma:
+        prefix, body = "none", compact
+    else:
+        prefix = head if _PICTURE_PREFIX.fullmatch(head) else "other"
+    _LOGGER.debug(
+        "eufy's captcha picture is not shown: %d chars, prefix %s, whitespace %s, "
+        "outside base64 %s",
+        len(image),
+        prefix,
+        compact != image,
+        not _BASE64.fullmatch(body),
+    )
+    return None
 
 
 def _whole(unit: UnitOfTime, low: int, high: int) -> NumberSelector:
@@ -935,16 +964,16 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
     def _captcha_form(self, form_errors: dict[str, str]) -> ConfigFlowResult:
         """The captcha form, naming no account.
 
-        The picture goes into the description's markdown image as it is (escaping would
-        break the URI), and only when it is a whole image data URI; any other value
-        shows the same form without it.
+        The picture goes into the description's markdown image without its whitespace
+        and otherwise as it is (escaping would break the URI), and only when it is a
+        whole image data URI; any other value shows the same form without it.
         """
         image = self._pending.captcha_image if self._pending is not None else ""
         placeholders = self._challenge_placeholders()
         step_id = STEP_CAPTCHA_NO_PICTURE
-        if _CAPTCHA_IMAGE.fullmatch(image):
+        if (shown := _shown_picture(image)) is not None:
             step_id = STEP_CAPTCHA
-            placeholders["captcha_image"] = image
+            placeholders["captcha_image"] = shown
         return self.async_show_form(
             step_id=step_id,
             data_schema=CAPTCHA_SCHEMA,
