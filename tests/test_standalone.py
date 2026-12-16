@@ -383,7 +383,8 @@ async def test_a_standalone_of_a_disabled_account_stays_selectable_for_another(
     hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
 ):
     """Only a user's disable leaves a standalone out: a device disabled with its account's
-    entry is served by the other account that lists it."""
+    entry is served by the other account that lists it, and re-enabling that entry does not
+    reload the serving account."""
     entry = await set_up_warm(hass, seed_warm_cache)
     other_email = "other@example.invalid"
     seed_warm_cache(email=other_email)
@@ -405,6 +406,22 @@ async def test_a_standalone_of_a_disabled_account_stays_selectable_for_another(
 
     assert SN in other_entry.runtime_data.eufy.stations
     assert SN in other_entry.runtime_data.coordinators
+
+    # Re-enabling the account clears its device row's CONFIG_ENTRY disable while the
+    # other account serves the standalone: that must not reload the serving account.
+    serving = other_entry.runtime_data.eufy
+    before = len(built_clients)
+    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    enabled = registry.async_get(device.id)
+    assert enabled is not None
+    assert enabled.disabled_by is None
+    assert len(built_clients) == before + 1
+    assert other_entry.runtime_data.eufy is serving
+    assert SN in other_entry.runtime_data.coordinators
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
     assert await hass.config_entries.async_unload(other_entry.entry_id)
     await hass.async_block_till_done()
 

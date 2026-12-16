@@ -265,6 +265,7 @@ async def test_a_disabled_paired_camera_or_homebase_keeps_the_homebase(
     await hass.async_block_till_done()
 
     client = built_clients[-1]
+    assert SYNTHETIC.station_sn in client.stations
     station = client.stations[SYNTHETIC.station_sn]
 
     assert station.connected
