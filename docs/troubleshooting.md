@@ -27,7 +27,9 @@ in `configuration.yaml` (above) for the full request trail.
 
 When eufy asks for a captcha, the dialog shows its picture. If the picture is missing
 or hard to read, turn on **Show another picture** and submit: that is not a sign-in,
-while each answer is.
+while each answer is. When the dialog says it could not show the picture, the debug log
+has a line `eufy's captcha picture is not shown` with the picture's length and format,
+never the picture itself; attach it to an issue.
 
 ## Diagnostics
 

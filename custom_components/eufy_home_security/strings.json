@@ -81,7 +81,7 @@
       "verification_refused": "eufy did not accept the verification code and ended this sign-in. Sign in again to get a new code by e-mail, and enter it once. Repeated failed sign-ins lock the account for 24 hours.",
       "invalid_captcha": "eufy did not accept the characters. Try the new picture.",
       "captcha_missing": "Type the characters from the picture, or turn on Show another picture. Nothing was sent to eufy.",
-      "captcha_expired": "eufy did not take the answer to the last picture and sent this new one. Type the characters from it.",
+      "captcha_expired": "eufy no longer knew the last picture, so Home Assistant fetched a new one. Type the characters from it.",
       "invalid_auth": "eufy rejected the email or password; check both. Repeated failed sign-ins lock the account for 24 hours.",
       "login_limited": "eufy is temporarily refusing sign-ins for this account. Wait before trying again: each attempt restarts the wait, and repeated attempts can lock the account for 24 hours.",
       "session_replaced": "Another app, device or integration signed in with this account and eufy ended the earlier session. Close that other client or wait, then try again.",
