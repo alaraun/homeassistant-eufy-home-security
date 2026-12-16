@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -31,7 +32,7 @@ from eufy_home_security.testing import SYNTHETIC, FakeCloud
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.helpers.selector import BooleanSelector, TextSelector, TextSelectorType
 
 from custom_components.eufy_home_security import runtime
@@ -83,6 +84,9 @@ class Captcha:
         self.code_first = False
         self.code_after = False
         self.solved = False
+        # When set, an answer waits for ``gate`` after setting ``waiting``.
+        self.gate: asyncio.Event | None = None
+        self.waiting = asyncio.Event()
 
     def _next(self) -> tuple[str, str]:
         self.shown += 1
@@ -107,6 +111,9 @@ class Captcha:
         given = str(payload.get("answer") or "")
         if given:
             self.answers.append((str(payload.get("captcha_id") or ""), given))
+            if self.gate is not None:
+                self.waiting.set()
+                await self.gate.wait()
             if self.answer_errors:
                 raise self.answer_errors.pop(0)
             if given != ANSWER or payload.get("captcha_id") != f"cap-{self.shown}":
@@ -637,6 +644,92 @@ async def test_a_flow_left_at_the_captcha_step_closes_the_client_and_forgets_the
     assert cache.password is None
     assert not cache.section("cloud")
     assert hass.config_entries.async_entries(DOMAIN) == []
+
+
+@pytest.mark.parametrize("answered", ["rekey", "signed_in"])
+async def test_a_dialog_closed_while_eufy_answers_fetches_nothing_and_stays_forgotten(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    client_events: list[tuple[Any, ...]],
+    answered: str,
+) -> None:
+    """The client is closed after the answer, not beside it; no picture is fetched and no
+    device list read for a dialog that is gone, and the store stays forgotten."""
+    fake = captcha(monkeypatch, fake_cloud)
+    result = await _add(hass)
+    fake.gate = asyncio.Event()
+    if answered == "rekey":
+        fake.answer_errors.append(CloudApiError(463, "need exchanged key"))
+    task = asyncio.ensure_future(
+        hass.config_entries.flow.async_configure(result["flow_id"], {"captcha_answer": ANSWER})
+    )
+    await fake.waiting.wait()
+
+    try:
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert ("close", 0) not in client_events
+        calls = len(fake_cloud.calls)
+    finally:
+        fake.gate.set()
+    with pytest.raises(UnknownFlow):
+        await task
+    await hass.async_block_till_done()
+
+    assert fake.fetches == 0
+    assert "devices" not in fake_cloud.calls[calls:]
+    assert client_events.count(("close", 0)) == 1
+    cache = await _cached(hass)
+    assert cache.password is None
+    assert not cache.section("cloud")
+    assert hass.config_entries.async_entries(DOMAIN) == []
+
+
+@pytest.mark.parametrize("answered", ["rekey", "signed_in"])
+async def test_a_reauth_closed_while_eufy_answers_sets_the_entry_up_after_it(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    client_events: list[tuple[Any, ...]],
+    answered: str,
+) -> None:
+    entry = await set_up_warm(hass, seed_warm_cache)
+    fake = captcha(monkeypatch, fake_cloud)
+    result = await entry.start_reauth_flow(hass)
+    result = await _submit(hass, result, {CONF_PASSWORD: NEW_PASSWORD})
+    flow_client = len(built_clients) - 1
+    fake.gate = asyncio.Event()
+    if answered == "rekey":
+        fake.answer_errors.append(CloudApiError(463, "need exchanged key"))
+    task = asyncio.ensure_future(
+        hass.config_entries.flow.async_configure(result["flow_id"], {"captcha_answer": ANSWER})
+    )
+    await fake.waiting.wait()
+
+    try:
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert ("close", flow_client) not in client_events
+        assert _state(entry) is ConfigEntryState.NOT_LOADED
+    finally:
+        fake.gate.set()
+    with pytest.raises(UnknownFlow):
+        await task
+    await hass.async_block_till_done()
+
+    assert fake.fetches == 0
+    assert client_events.count(("close", flow_client)) == 1
+    assert entry.state is ConfigEntryState.LOADED
+    cache = await _cached(hass)
+    assert cache.password == (NEW_PASSWORD if answered == "signed_in" else SYNTHETIC.password)
+
+    await _unload_all(hass)
 
 
 @pytest.mark.parametrize(

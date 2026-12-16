@@ -22,7 +22,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_EMAIL, CONF_NAME, CONF_PASSWORD, UnitOfTime
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import section
+from homeassistant.data_entry_flow import UnknownFlow, section
 from homeassistant.generated.countries import COUNTRIES
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -446,6 +446,11 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pending: runtime.PendingVerification | None = None
         self._new_account: str | None = None
         self._new_country = ""
+        # Whether an answer or a picture fetch is running on the held client, and
+        # whether Home Assistant removed the flow (the dialog closed): a removal during
+        # one leaves closing the client to it.
+        self._acting = False
+        self._removed = False
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Log in once and cache the session, then create the entry.
@@ -841,7 +846,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         except LoginChallengeError as err:
             return _asked(pending, err, answered)
         except CloudApiError as err:
-            if captcha_answer is None or not _picture_lapsed(err):
+            if captcha_answer is None or not _picture_lapsed(err) or self._removed:
                 return errors.flow_error_key(err)
             _LOGGER.debug(
                 "eufy refused the captcha answer before reading it (%s %s); fetching a new picture",
@@ -851,7 +856,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self._async_fetch_captcha(pending, ERROR_CAPTCHA_EXPIRED)
         except EufySecurityError as err:
             return errors.flow_error_key(err)
-        if self.source != SOURCE_USER:
+        if self.source != SOURCE_USER or self._removed:
             return None
         try:
             await pending.eufy.async_discover()
@@ -882,10 +887,31 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         return _Ask(STEP_CAPTCHA, {} if error_key is None else {"base": error_key})
 
     async def _async_answer(self, act: Callable[[], Awaitable[_Outcome]]) -> ConfigFlowResult:
-        """Run ``act`` on the held client and show what follows, by source."""
-        if self.source == SOURCE_USER:
-            return await self._async_answer_new_account(act)
-        return await self._async_answer_entry(act)
+        """Run ``act`` on the held client and show what follows, by source.
+
+        When the dialog closes while ``act`` runs, the client is closed after it, not
+        beside it, and the sign-in is undone as on a close at the step; the step then
+        ends with ``UnknownFlow``, as Home Assistant ends any step of a removed flow
+        that does not abort.
+        """
+
+        async def guarded() -> _Outcome:
+            self._acting = True
+            try:
+                outcome = await act()
+            finally:
+                self._acting = False
+            if self._removed:
+                raise UnknownFlow
+            return outcome
+
+        try:
+            if self.source == SOURCE_USER:
+                return await self._async_answer_new_account(guarded)
+            return await self._async_answer_entry(guarded)
+        finally:
+            if self._removed and (held := self._take_held()) is not None:
+                await self._async_abandon(*held, self._new_account)
 
     async def _async_answer_new_account(
         self, act: Callable[[], Awaitable[_Outcome]]
@@ -1002,19 +1028,27 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
 
         Home Assistant calls this whenever the flow ends; after a finished sign-in
         nothing is pending. A new account's store is forgotten (no entry holds it); an
-        entry this flow unloaded is set up again.
+        entry this flow unloaded is set up again. While an answer runs, that step does
+        all this when eufy has answered (``_async_answer``).
         """
+        self._removed = True
+        if self._acting or (held := self._take_held()) is None:
+            return
+        self.hass.async_create_task(
+            self._async_abandon(*held, self._new_account),
+            f"{DOMAIN} close an unfinished sign-in challenge",
+        )
+
+    def _take_held(self) -> tuple[runtime.PendingVerification, ConfigEntry | None] | None:
+        """The held sign-in, now released by the flow, and the entry this flow unloaded."""
         pending, self._pending = self._pending, None
         if pending is None:
-            return
+            return None
         entry: ConfigEntry | None = None
         if self.source != SOURCE_USER and self._unloaded_entry:
             entry = self._flow_entry()
             self._unloaded_entry = False
-        self.hass.async_create_task(
-            self._async_abandon(pending, entry, self._new_account),
-            f"{DOMAIN} close an unfinished sign-in challenge",
-        )
+        return pending, entry
 
     async def _async_abandon(
         self,
