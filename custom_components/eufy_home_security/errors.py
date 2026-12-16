@@ -93,6 +93,7 @@ from eufy_home_security import (
     redact_serial,
 )
 from eufy_home_security.cloud.const import LOGIN_BUDGET, LOGIN_BUDGET_WINDOW_SECONDS, scope_country
+from eufy_home_security.detection_delivery import table_mode
 from eufy_home_security.devices import Support, product_name
 
 from . import detections
@@ -2366,12 +2367,33 @@ def _is_disarmed(mode: GuardMode | int | None) -> bool:
         return False
 
 
-def _held_back(station: Station) -> tuple[list[DetectionDeliveryReport], StationConfig | None]:
+def _undecided(report: DetectionDeliveryReport, config: StationConfig) -> bool:
+    """Whether ``report`` is unknown for want of a reading a later check gets: the mode
+    in force, its table, or the device's entry in that table (a station read in part).
+    A mode without per-device actions (Geofencing) and Off or Disarmed decide."""
+    if report.delivery is not DetectionDelivery.UNKNOWN:
+        return False
+    if report.mode is None:
+        return True
+    if _is_disarmed(report.mode):
+        return False
+    table_of = table_mode(report.mode)
+    if table_of is None:
+        return False
+    table = config.mode_tables.get(table_of)
+    return table is None or table.device(report.device_sn) is None
+
+
+def _held_back(
+    station: Station,
+) -> tuple[list[DetectionDeliveryReport], bool, StationConfig | None]:
     """The reports of ``station``'s devices with detection entities that the armed
-    mode in force holds back, in paired order, and the configuration they were read
-    with. Each report's reason is logged at debug."""
+    mode in force holds back, in paired order; whether any of those devices is
+    :func:`_undecided`; and the configuration they were read with. Each report's reason
+    is logged at debug."""
     config = station.config
     held: list[DetectionDeliveryReport] = []
+    undecided = False
     for serial, kind in detections.paired_device_kinds(station).items():
         if not detections.has_detection_entities(kind):
             continue
@@ -2385,7 +2407,9 @@ def _held_back(station: Station) -> tuple[list[DetectionDeliveryReport], Station
         )
         if report.delivery is DetectionDelivery.NOT_SENT_IN_MODE and not _is_disarmed(report.mode):
             held.append(report)
-    return held, config
+        elif config is not None and _undecided(report, config):
+            undecided = True
+    return held, undecided, config
 
 
 def sync_mode_holds_detections_issue(
@@ -2403,8 +2427,11 @@ def sync_mode_holds_detections_issue(
     check deletes the station's issues of every other mode: an ignore given in one mode
     never silences another, and is lost once its mode leaves (Home Assistant drops the
     dismissal of a deleted issue). An ignore outlives a reload or restart while its mode
-    stays in force (:func:`delete_reload_scoped_issues` keeps it), and a station whose
-    configuration is not known yet keeps its issues until a check can read it.
+    stays in force (:func:`delete_reload_scoped_issues` keeps it). A station not read in
+    full keeps its issues until a check can decide: no configuration yet, or one of its
+    devices :func:`_undecided` while the station has an issue (without one, the devices
+    known held back are named, so a device that stays unknown, such as one on a channel
+    the cloud lists for several devices, never blocks the repair).
     Placeholders: the station, the mode in force, the devices, and the armed modes that
     send any of them in the station's order; with none, the ``_nowhere`` text, which
     names no mode.
@@ -2430,9 +2457,16 @@ def sync_mode_holds_detections_issue(
                 redact_serial(station.serial),
             )
             continue
-        held, config = _held_back(station)
-        if config is None:
-            # Not read yet: its issues stay for the check once it is.
+        held, undecided, config = _held_back(station)
+        prefix = mode_holds_detections_issue_prefix(entry.entry_id, device.id)
+        registry = ir.async_get(hass)
+        if config is None or (
+            undecided
+            and any(
+                domain == DOMAIN and other.startswith(prefix) for domain, other in registry.issues
+            )
+        ):
+            # Not read in full yet: its issues stay for the check once it is.
             continue
         mode = held[0].mode if held else None
         issue_id = (
@@ -2440,10 +2474,9 @@ def sync_mode_holds_detections_issue(
             if mode is None
             else mode_holds_detections_issue_id(entry.entry_id, device.id, mode)
         )
-        prefix = mode_holds_detections_issue_prefix(entry.entry_id, device.id)
         stale = [
             other
-            for domain, other in ir.async_get(hass).issues
+            for domain, other in registry.issues
             if domain == DOMAIN and other.startswith(prefix) and other != issue_id
         ]
         for other in stale:
