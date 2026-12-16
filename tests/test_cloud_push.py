@@ -379,7 +379,7 @@ async def test_diagnostics_show_the_push_state_and_its_failure_type(
 
 
 def _push_needed(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
-    return ir.async_get(hass).async_get_issue(DOMAIN, f"{ISSUE_PUSH_NEEDED}_{entry.entry_id}")
+    return errors.case_issue(hass, errors.push_needed_issue_base(entry.entry_id))
 
 
 async def test_a_homebase_3_with_push_off_raises_no_push_needed_issue(

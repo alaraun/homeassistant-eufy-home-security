@@ -121,9 +121,13 @@ async def _set_up_invited(
 
 
 def _issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
-    return ir.async_get(hass).async_get_issue(
-        DOMAIN, errors.pending_invites_issue_id(entry.entry_id)
-    )
+    return errors.case_issue(hass, errors.pending_invites_issue_base(entry.entry_id))
+
+
+def _issue_id(hass: HomeAssistant, entry: MockConfigEntry) -> str:
+    issue = _issue(hass, entry)
+    assert issue is not None
+    return issue.issue_id
 
 
 def _accepts(cloud: FakeCloud) -> list[str]:
@@ -143,9 +147,7 @@ async def _open_fix(
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(
-        DOMAIN, data={"issue_id": errors.pending_invites_issue_id(entry.entry_id)}
-    )
+    result = await manager.async_init(DOMAIN, data={"issue_id": _issue_id(hass, entry)})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] in ("accept", "accept_code")
     return manager, result["flow_id"], result
@@ -876,9 +878,7 @@ async def test_an_invitation_accepted_meanwhile_opens_on_loading_the_devices(
     manager = repairs_flow_manager(hass)
     assert manager is not None
 
-    result = await manager.async_init(
-        DOMAIN, data={"issue_id": errors.pending_invites_issue_id(entry.entry_id)}
-    )
+    result = await manager.async_init(DOMAIN, data={"issue_id": _issue_id(hass, entry)})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
     assert result["description_placeholders"] == {

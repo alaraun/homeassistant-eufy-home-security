@@ -73,6 +73,7 @@ _HOME_ACTION: Final = 1225
 _NOTIFY: Final = "9"
 _RECORD: Final = "1"
 _KEYPAD_SN: Final = "T8960P0000000001"
+_CAMERA: Final = (SYNTHETIC.camera_sn,)
 
 
 def _hold_back_in_home(station: FakeStation) -> None:
@@ -722,10 +723,12 @@ async def test_unload_deletes_the_issue_of_every_mode(hass: HomeAssistant) -> No
     other = MockConfigEntry(domain=DOMAIN, title="Other")
     other.add_to_hass(hass)
     ids = [
-        errors.mode_holds_detections_issue_id(entry.entry_id, station.id, mode)
+        errors.mode_holds_detections_issue_id(entry.entry_id, station.id, mode, _CAMERA)
         for mode in (GuardMode.HOME, GuardMode.CUSTOM_1, 99)
     ]
-    kept = errors.mode_holds_detections_issue_id(other.entry_id, station.id, GuardMode.HOME)
+    kept = errors.mode_holds_detections_issue_id(
+        other.entry_id, station.id, GuardMode.HOME, _CAMERA
+    )
     for issue_id in (*ids, kept):
         ir.async_create_issue(
             hass,
@@ -997,6 +1000,46 @@ async def test_an_ignore_survives_a_restart_whose_setup_does_not_know_the_mode(
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_a_camera_held_back_later_in_the_same_mode_shows_again(
+    hass: HomeAssistant,
+) -> None:
+    """The ignore covers the cameras it was given for: a second camera held back in the
+    same mode, after a restart, is a new issue that shows, the ignored one gone; back to
+    the first camera alone, it shows again too."""
+    cam2 = "T8113P0000000002"
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, cam2)
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+    first = _issue(hass, entry)
+    assert first is not None
+    ir.async_ignore_issue(hass, DOMAIN, first.issue_id, True)
+    errors.delete_reload_scoped_issues(hass, entry)
+    await _restart_issue_registry(hass)
+    both = _GradedStation(
+        SYNTHETIC.station_sn,
+        {
+            serial: _report(serial, DetectionDelivery.NOT_SENT_IN_MODE)
+            for serial in (SYNTHETIC.camera_sn, cam2)
+        },
+    )
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [both])  # type: ignore[list-item]
+
+    grown = _issue(hass, entry)
+    assert grown is not None
+    assert grown.issue_id != first.issue_id
+    assert grown.dismissed_version is None
+    assert cam2[-4:] in (grown.translation_placeholders or {})["devices"]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, first.issue_id) is None
+    ir.async_ignore_issue(hass, DOMAIN, grown.issue_id, True)
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+
+    shrunk = _issue(hass, entry)
+    assert shrunk is not None
+    assert shrunk.issue_id == first.issue_id
+    assert shrunk.dismissed_version is None
+
+
 async def test_removing_the_entry_deletes_an_ignored_issue(
     hass: HomeAssistant,
     fake_station: FakeStation,
@@ -1032,10 +1075,12 @@ async def test_with_the_repair_option_off_no_issue_is_raised_and_old_ones_go(
     other = MockConfigEntry(domain=DOMAIN, title="Other")
     other.add_to_hass(hass)
     ids = [
-        errors.mode_holds_detections_issue_id(entry.entry_id, station.id, mode)
+        errors.mode_holds_detections_issue_id(entry.entry_id, station.id, mode, _CAMERA)
         for mode in (GuardMode.HOME, GuardMode.CUSTOM_1)
     ]
-    kept = errors.mode_holds_detections_issue_id(other.entry_id, station.id, GuardMode.HOME)
+    kept = errors.mode_holds_detections_issue_id(
+        other.entry_id, station.id, GuardMode.HOME, _CAMERA
+    )
     for issue_id in (*ids, kept):
         ir.async_create_issue(
             hass,

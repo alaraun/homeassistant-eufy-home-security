@@ -131,9 +131,7 @@ def media_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
 
 
 def _skip_issue(hass: HomeAssistant, entry_id: str, key: str) -> ir.IssueEntry | None:
-    return ir.async_get(hass).async_get_issue(
-        DOMAIN, errors.skipped_devices_issue_id(entry_id, key)
-    )
+    return errors.case_issue(hass, errors.skipped_devices_issue_base(entry_id, key))
 
 
 async def test_with_the_option_on_the_station_gets_its_panel_and_cameras_without_video(

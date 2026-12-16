@@ -26,7 +26,6 @@ from homeassistant.components.repairs import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -420,9 +419,7 @@ class PushNeededFix(RepairsFlow):
         reload."""
         if user_input is None:
             entry = self.hass.config_entries.async_get_entry(self._entry_id)
-            issue = ir.async_get(self.hass).async_get_issue(
-                DOMAIN, errors.push_needed_issue_id(self._entry_id)
-            )
+            issue = errors.case_issue(self.hass, errors.push_needed_issue_base(self._entry_id))
             placeholders = (issue.translation_placeholders if issue is not None else None) or {}
             return self.async_show_form(
                 step_id="confirm",

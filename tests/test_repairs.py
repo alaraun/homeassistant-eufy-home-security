@@ -35,6 +35,7 @@ from conftest import (
 from eufy_home_security import (
     AuthenticationError,
     CipherUnavailableError,
+    CloudInvite,
     CloudProblem,
     CommunicationError,
     ConnectionChanged,
@@ -52,6 +53,7 @@ from eufy_home_security import (
     redact_serial,
 )
 from eufy_home_security import client as client_module
+from eufy_home_security.devices import Evidence, Support
 from eufy_home_security.testing import (
     SYNTHETIC,
     FakeCloud,
@@ -1220,9 +1222,7 @@ _VACUUM_SN: Final = "T2266P1000000001"
 
 
 def _skip_issue(hass: HomeAssistant, entry: MockConfigEntry, key: str) -> ir.IssueEntry | None:
-    return ir.async_get(hass).async_get_issue(
-        DOMAIN, errors.skipped_devices_issue_id(entry.entry_id, key)
-    )
+    return errors.case_issue(hass, errors.skipped_devices_issue_base(entry.entry_id, key))
 
 
 def _skip_placeholders(entry: MockConfigEntry, *labels: str) -> dict[str, str]:
@@ -1342,11 +1342,13 @@ async def test_a_station_reached_only_over_webrtc_is_a_repair_with_its_cameras(
     assert issue.translation_placeholders == _skip_placeholders(
         entry, redact_serial(_WEBRTC_STATION_SN), redact_serial(_WEBRTC_CAMERA_SN)
     )
+    shown = _skip_issue(hass, entry, key)
+    assert shown is not None
     assert [
         issue_id
         for domain, issue_id in ir.async_get(hass).issues
-        if domain == DOMAIN and issue_id.endswith(entry.entry_id)
-    ] == [errors.skipped_devices_issue_id(entry.entry_id, key)]
+        if domain == DOMAIN and entry.entry_id in issue_id
+    ] == [shown.issue_id]
 
     await _unload(hass, entry)
     assert _skip_issue(hass, entry, key) is None
@@ -1379,11 +1381,13 @@ async def test_with_the_webrtc_option_on_a_station_still_left_out_keeps_its_repa
     assert issue.translation_placeholders == _skip_placeholders(
         entry, redact_serial(_WEBRTC_STATION_SN), redact_serial(_WEBRTC_CAMERA_SN)
     )
+    shown = _skip_issue(hass, entry, "station_webrtc_unavailable")
+    assert shown is not None
     assert [
         issue_id
         for domain, issue_id in ir.async_get(hass).issues
-        if domain == DOMAIN and issue_id.endswith(entry.entry_id)
-    ] == [errors.skipped_devices_issue_id(entry.entry_id, "station_webrtc_unavailable")]
+        if domain == DOMAIN and entry.entry_id in issue_id
+    ] == [shown.issue_id]
 
     await _unload(hass, entry)
     assert _skip_issue(hass, entry, "station_webrtc_unavailable") is None
@@ -1476,7 +1480,7 @@ _SKIP_ISSUE_KEYS: Final = (
 def _reload_scoped_issue_id(key: str, entry_id: str) -> str:
     """The id of the entry's reload-scoped issue of ``key``, for a device ``dev``."""
     if key in _SKIP_ISSUE_KEYS:
-        return errors.skipped_devices_issue_id(entry_id, key)
+        return errors.case_issue_id(errors.skipped_devices_issue_base(entry_id, key), ["dev"])
     per_device = {
         "account_id_mismatch": errors.account_id_mismatch_issue_id,
         "cipher_unavailable": errors.cipher_unavailable_issue_id,
@@ -1489,12 +1493,16 @@ def _reload_scoped_issue_id(key: str, entry_id: str) -> str:
     if key in per_device:
         return per_device[key](entry_id, "dev")
     if key == "mode_holds_detections":
-        return errors.mode_holds_detections_issue_id(entry_id, "dev", GuardMode.HOME)
+        return errors.mode_holds_detections_issue_id(entry_id, "dev", GuardMode.HOME, ["sn"])
+    cases = {
+        "pending_invites": errors.pending_invites_issue_base,
+        "push_needed": errors.push_needed_issue_base,
+    }
+    if key in cases:
+        return errors.case_issue_id(cases[key](entry_id), ["x"])
     per_entry = {
         "no_devices": errors.no_devices_issue_id,
-        "pending_invites": errors.pending_invites_issue_id,
         "login_limited": errors.login_limited_issue_id,
-        "push_needed": errors.push_needed_issue_id,
     }
     return per_entry[key](entry_id)
 
@@ -1561,6 +1569,150 @@ async def test_the_reload_cleanup_deletes_an_ignored_mismatch_or_sign_in_refusal
     errors.delete_reload_scoped_issues(hass, entry)
 
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+# The issue kinds whose id carries their case (errors.case_issue_id): the id of an
+# earlier version, without one, by kind.
+def _old_case_id(key: str, entry_id: str) -> str:
+    if key in _SKIP_ISSUE_KEYS:
+        return errors.skipped_devices_issue_base(entry_id, key)
+    if key == "mode_holds_detections":
+        return f"{errors.mode_holds_detections_issue_prefix(entry_id, 'dev')}{int(GuardMode.HOME)}"
+    if key == "pending_invites":
+        return errors.pending_invites_issue_base(entry_id)
+    assert key == "push_needed"
+    return errors.push_needed_issue_base(entry_id)
+
+
+_OLD_CASE_KINDS: Final = (
+    "pending_invites",
+    "push_needed",
+    "mode_holds_detections",
+    *_SKIP_ISSUE_KEYS,
+)
+
+
+@pytest.mark.parametrize("key", _OLD_CASE_KINDS)
+async def test_the_reload_cleanup_deletes_an_ignored_issue_of_an_earlier_version(
+    hass: HomeAssistant, key: str
+) -> None:
+    """An id without its case is from before ids carried one: it goes, ignored or not, so
+    the next check raises the case under its own id; one with its case stays."""
+    entry = MockConfigEntry(domain=DOMAIN, title="t", unique_id="u")
+    entry.add_to_hass(hass)
+    old = _old_case_id(key, entry.entry_id)
+    new = _reload_scoped_issue_id(key, entry.entry_id)
+    _create_ignored(hass, old)
+    _create_ignored(hass, new)
+
+    errors.delete_reload_scoped_issues(hass, entry)
+
+    assert ir.async_get(hass).async_get_issue(DOMAIN, old) is None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, new) is not None
+
+
+def test_a_case_id_names_its_members_in_any_order() -> None:
+    base = "kind_entry"
+    same = errors.case_issue_id(base, ["b", "a"])
+    assert same == errors.case_issue_id(base, ["a", "b"])
+    assert re.fullmatch(r"kind_entry_[0-9a-f]{8}", same)
+    assert errors.case_issue_id(base, ["a"]) != same
+    assert errors.case_issue_id(base, ["a", "b", "c"]) != same
+
+
+async def _restart_issue_registry(hass: HomeAssistant) -> None:
+    """Store the issue registry and load it again, as a Home Assistant start does."""
+    registry = ir.async_get(hass)
+    await registry._store.async_save(registry._data_to_save())
+    await ir.async_load(hass)
+
+
+@dataclasses.dataclass
+class _PushStation:
+    """A station stand-in whose one camera's detections are not verified locally."""
+
+    serial: str
+
+    @property
+    def devices(self) -> list[Any]:
+        return [SimpleNamespace(device_sn=SYNTHETIC.camera_sn)]
+
+    def local_detections_for(self, device_sn: str) -> Evidence:
+        return Evidence(Support.UNKNOWN, "not seen")
+
+
+def _sync_skipped(hass: HomeAssistant, entry: MockConfigEntry, members: list[str]) -> None:
+    errors.sync_skipped_devices_issues(
+        hass, entry, [SkippedDevice(f"T8010***000{m}", "bad_did") for m in members]
+    )
+
+
+def _sync_invites(hass: HomeAssistant, entry: MockConfigEntry, members: list[str]) -> None:
+    invites = [
+        CloudInvite(
+            kind="house", region="EU", invite_id=int(m), house_id=f"h{m}", house_name="Home"
+        )
+        for m in members
+    ]
+    errors.sync_pending_invites_issue(hass, entry, invites)
+
+
+def _sync_push_needed(hass: HomeAssistant, entry: MockConfigEntry, members: list[str]) -> None:
+    stations = [_PushStation(f"T8010P000000000{m}") for m in members]
+    errors.sync_push_needed_issue(hass, entry, stations, cloud_push=False)  # type: ignore[arg-type]
+
+
+_CASE_SYNCS: Final = {
+    "station_p2p_id_unsupported": (
+        _sync_skipped,
+        lambda entry_id: errors.skipped_devices_issue_base(entry_id, "station_p2p_id_unsupported"),
+    ),
+    "pending_invites": (_sync_invites, errors.pending_invites_issue_base),
+    "push_needed": (_sync_push_needed, errors.push_needed_issue_base),
+}
+
+
+@pytest.mark.parametrize("kind", list(_CASE_SYNCS))
+async def test_an_ignore_holds_for_its_case_and_a_changed_case_shows_again(
+    hass: HomeAssistant, kind: str
+) -> None:
+    """The same members keep the ignore across a restart; one more, or one fewer, is a
+    new case under a new id that shows, the old one gone; none withdraws it."""
+    sync, base_of = _CASE_SYNCS[kind]
+    entry = MockConfigEntry(domain=DOMAIN, title="t", unique_id="u")
+    entry.add_to_hass(hass)
+    base = base_of(entry.entry_id)
+
+    def issues() -> list[ir.IssueEntry]:
+        return [
+            issue
+            for (domain, issue_id), issue in ir.async_get(hass).issues.items()
+            if domain == DOMAIN and issue_id.startswith(base)
+        ]
+
+    sync(hass, entry, ["1"])
+    (first,) = issues()
+    ir.async_ignore_issue(hass, DOMAIN, first.issue_id, True)
+    errors.delete_reload_scoped_issues(hass, entry)
+    await _restart_issue_registry(hass)
+    sync(hass, entry, ["1"])
+    (same,) = issues()
+    assert same.issue_id == first.issue_id
+    assert same.dismissed_version is not None
+
+    sync(hass, entry, ["1", "2"])
+    (grown,) = issues()
+    assert grown.issue_id != first.issue_id
+    assert grown.dismissed_version is None
+    ir.async_ignore_issue(hass, DOMAIN, grown.issue_id, True)
+
+    sync(hass, entry, ["2"])
+    (shrunk,) = issues()
+    assert shrunk.issue_id not in (first.issue_id, grown.issue_id)
+    assert shrunk.dismissed_version is None
+
+    sync(hass, entry, [])
+    assert issues() == []
 
 
 @pytest.mark.parametrize(
@@ -1658,11 +1810,13 @@ async def test_a_device_whose_serial_cannot_name_it_is_a_repair_and_a_non_statio
         entry, redact_serial(_ODD_CAMERA_SN)
     )
     assert _skip_issue(hass, entry, "station_p2p_id_unsupported") is None
+    shown = _skip_issue(hass, entry, "device_serial_unsupported")
+    assert shown is not None
     assert [
         issue_id
         for domain, issue_id in ir.async_get(hass).issues
-        if domain == DOMAIN and issue_id.endswith(entry.entry_id)
-    ] == [errors.skipped_devices_issue_id(entry.entry_id, "device_serial_unsupported")]
+        if domain == DOMAIN and entry.entry_id in issue_id
+    ] == [shown.issue_id]
 
     await _unload(hass, entry)
     assert _skip_issue(hass, entry, "device_serial_unsupported") is None
