@@ -24,7 +24,23 @@ jobs:
       issues: write # release PR labels
       pull-requests: write # the release PR
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      # Full history: the guard reads the merge commits release-please would tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Main needs an unreleased library commit while .github/library-ref exists: the
+      # release PR stays updated (while no merged release PR awaits its tag), but nothing
+      # is tagged. A merged release PR whose merge commit carries the ref fails the guard,
+      # and release-please does not run.
+      - name: Library ref guard
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/library_ref.py release-guard
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          skip-github-release: ${{ steps.guard.outputs.ref_set != 'false' }}
 
   github-release:
     if: github.ref_type == 'tag'
@@ -41,6 +57,11 @@ jobs:
         run: |
           version=$(jq -r .version custom_components/eufy_home_security/manifest.json)
           test "v$version" = "$TAG" || { echo "tag $TAG != manifest.json version $version"; exit 1; }
+      - name: The tagged commit needs no unreleased library
+        run: |
+          if [ -e .github/library-ref ]; then
+            echo "the tagged commit carries .github/library-ref"; exit 1
+          fi
       - name: Release notes from CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
