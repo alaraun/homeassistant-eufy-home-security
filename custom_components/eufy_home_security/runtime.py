@@ -19,8 +19,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from ipaddress import IPv4Network
 from typing import TYPE_CHECKING, Any
 
@@ -39,9 +39,11 @@ from eufy_home_security import (
     CloudInvite,
     EufySecurity,
     EufySecurityError,
+    LoginChallengeError,
     LoginNeed,
     MissingDependencyError,
     RateLimitedError,
+    Reach,
     StationClaims,
 )
 from eufy_home_security.mqtt.account import EufyMqttAccount
@@ -232,6 +234,7 @@ def build_client(
     password: str | None,
     *,
     claims: StationClaims | None = None,
+    stations: Callable[[CloudDevice], Reach | None] | None = None,
     max_sessions: int = DEFAULT_STATION_SESSIONS,
     scan_regions: bool = False,
     country: str | Sequence[str] = "",
@@ -247,8 +250,10 @@ def build_client(
     where the library uses the password its last successful login cached.
     ``claims`` is passed only by entry setup: a short-lived flow instance must not
     claim stations, because releasing a claim on close could reload another
-    account's entry. No station inclusion map and no shared install
-    state. ``max_sessions`` is every station's session budget
+    account's entry. No shared install state. ``stations`` is the entry's
+    disabled-device selection policy; a short-lived flow client keeps the
+    library default.
+    ``max_sessions`` is every station's session budget
     (:func:`session_budget`); a flow's short-lived client keeps the library default.
     ``scan_regions`` makes every device-list fetch ask every cloud region (the
     entry's option); a flow's client keeps the library default. ``country`` is the
@@ -256,8 +261,9 @@ def build_client(
     sends Home Assistant's time zone, as the eufy app sends the phone's.
     ``local_networks`` are this host's networks (:func:`async_local_networks`), passed
     only by entry setup; ``None`` leaves the library to read the host's interfaces.
-    ``rtc`` builds the stations the eufy app reaches only over WebRTC (the entry's
-    experimental option); a flow's client keeps the library default.
+    ``rtc`` builds the stations, cameras, doorbells and locks on their own included, that
+    the eufy app reaches only over WebRTC (the entry's experimental option); a flow's
+    client keeps the library default.
     """
     return EufySecurity(
         async_get_clientsession(hass),
@@ -265,6 +271,7 @@ def build_client(
         password,
         store=cache_store(hass, email),
         claims=claims,
+        stations=stations,
         max_sessions=max_sessions,
         scan_regions=scan_regions,
         country=country,
@@ -351,14 +358,17 @@ async def async_login_with_saved_password(eufy: EufySecurity, *, take_over: bool
 
 @dataclass
 class PendingVerification:
-    """A sign-in waiting for the user's two-step verification code.
+    """A sign-in waiting for the user's answer to eufy's challenge: the two-step
+    verification code or a captcha.
 
     Holds the client that met the challenge, open between the flow's steps: the library
     sends the answer to the region whose login asked, and only that instance knows it.
     ``reauthenticate_with`` is a typed password the flow is checking (answered through
     ``async_reauthenticate``); None answers through ``async_login`` with the password
     the client already holds (the typed one of a new account, else the saved one).
-    ``take_over`` is the flow's take-over choice for this sign-in.
+    ``take_over`` is the flow's take-over choice for this sign-in. ``captcha_id`` and
+    ``captcha_image`` (a data URI, never logged) are the picture a captcha answer goes
+    to; empty for a code.
     """
 
     eufy: EufySecurity
@@ -366,23 +376,67 @@ class PendingVerification:
     code_requested: bool
     reauthenticate_with: str | None
     take_over: bool
+    captcha_id: str = ""
+    captcha_image: str = field(default="", repr=False)
 
-    async def async_answer(self, verify_code: str) -> None:
-        """One sign-in carrying ``verify_code``; the library's error is raised as it is.
+    @classmethod
+    def for_challenge(
+        cls,
+        eufy: EufySecurity,
+        challenge: LoginChallengeError,
+        *,
+        reauthenticate_with: str | None,
+        take_over: bool,
+    ) -> PendingVerification:
+        """The sign-in ``challenge`` holds open on ``eufy``."""
+        pending = cls(eufy, "", False, reauthenticate_with, take_over)
+        pending.take(challenge)
+        return pending
 
-        A wrong or expired code raises ``LoginChallengeError`` again.
+    def take(self, challenge: LoginChallengeError) -> None:
+        """Answer ``challenge`` next: its login id, and its picture for a captcha."""
+        self.login_id = challenge.login_id
+        self.code_requested = challenge.code_requested
+        self.captcha_id = challenge.captcha_id
+        self.captcha_image = challenge.captcha_image
+
+    async def async_answer(
+        self, verify_code: str | None = None, *, captcha_answer: str | None = None
+    ) -> None:
+        """One sign-in carrying ``verify_code`` or ``captcha_answer`` (for ``captcha_id``);
+        the library's error is raised as it is.
+
+        A wrong or expired code, and a wrong captcha answer, raise ``LoginChallengeError``
+        again (a wrong captcha answer with a new picture).
         """
+        captcha_id = self.captcha_id if captcha_answer is not None else None
         if self.reauthenticate_with is not None:
             await self.eufy.async_reauthenticate(
                 self.reauthenticate_with,
                 verify_code=verify_code,
+                captcha_id=captcha_id,
+                captcha_answer=captcha_answer,
                 login_id=self.login_id,
                 take_over=self.take_over,
             )
         else:
             await self.eufy.async_login(
-                verify_code=verify_code, login_id=self.login_id, force=self.take_over
+                verify_code=verify_code,
+                captcha_id=captcha_id,
+                captcha_answer=captcha_answer,
+                login_id=self.login_id,
+                force=self.take_over,
             )
+
+    async def async_new_captcha(self) -> None:
+        """Fetch another picture for the captcha, without a sign-in, and answer it next.
+
+        Raises what the library's fetch raises; ``LoginChallengeError`` (``verify_code``)
+        while the challenge's scope waits for an e-mailed code.
+        """
+        captcha = await self.eufy.async_new_captcha(login_id=self.login_id or None)
+        self.captcha_id = captcha.captcha_id
+        self.captcha_image = captcha.captcha_image
 
     async def async_close(self) -> None:
         """Close the held client, which saves the account store."""

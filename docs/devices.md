@@ -95,7 +95,7 @@ are offered, but none is tested:
 | T8213 | Video Doorbell Dual S330 | **Detection radar mode** (Standard or Advanced) and nine radar distance selects, 1-5 each: **Detection radar sensitivity standard** (every angle at once) in Standard, **Detection radar sensitivity advanced angle a** to **h** (one per angle) in Advanced, each unavailable in the other mode; a mode change resets the distances, as in the eufy app. **Watch view mode** (the two cameras' live-view layout: picture-in-picture in a corner, split view or mirror) replaces **View mode**: an existing **View mode** entity becomes **Watch view mode** at the next start, with its entity id, history and automations; every option it had keeps its name, **Mirror Mode** is added |
 | T8203 | Video Doorbell Dual (Wired) | as other doorbells; live video and **Capture live image** on its own, and behind a HomeBase where the library sends its open (declared; live view on its own reported working by users, in a form close to the library's). A live view that pauses keeps running until 28 s without a picture ([usage.md](usage.md#live-video)) |
 | T8506 | Smart Lock C220, on its own | a **Lock**, with lock and unlock over its own connection; its short connection reply is read as the eufy app reads it. One whose serial's 7th character is 8 goes through eufy's broker, which serves it no connection: both refused ([usage.md](usage.md#locks)) |
-| T8172E | eufyCam S4 or eufyCam Solo S4 (by serial or product code) | camera with battery, the **Light** light, a **Siren** and settings; behind a HomeBase pan/tilt, presets and zoom ([below](#pan-tilt-presets-and-zoom)), and live video, behind a HomeBase Mini (T8025) only with the WebRTC stations option and without **Capture live image** ([below](#other-models)); on its own no live video |
+| T8172E | eufyCam S4 or eufyCam Solo S4 (by serial or product code) | camera with battery, the **Light** light, a **Siren** and settings; behind a HomeBase pan/tilt, presets and zoom ([below](#pan-tilt-presets-and-zoom)), and live video, behind a HomeBase Mini (T8025) only with the WebRTC stations option and without **Capture live image** ([below](#other-models)); on its own the eufy app reaches it only over WebRTC, so it is served only with the [WebRTC stations](usage.md#webrtc-stations) option, without video |
 | T8352, T8354 | baby cameras | camera entities with **Sound** and **Crying** sensors ([below](#sound-and-crying-sensors)); their cloud pushes reach them, codes with another meaning (safety zone, temperature alarm) go to the bus event ([usage.md](usage.md#baby-and-pet-cameras)). The library has seen a T8354's sound push |
 | T8360, T7200, T7203 | baby camera, pet cameras | camera entities, no **Sound** or **Crying** sensor (no bundled settings data); a pet camera's dog detections turn on **Pet**, its pet-only codes (moving, barking, diary, temperature alarm) go to the bus event ([usage.md](usage.md#baby-and-pet-cameras)) |
 
@@ -150,13 +150,14 @@ app, not tested, except the T8170 [above](#tested-models):
 | pan/tilt only | T8401, T8410, T8411, T8414 |
 | presets only | T8423 |
 
-A camera the eufy app sends every command to over WebRTC (such as some standalone T8170
-from firmware 3.4.0.0) gets none of these; their entities from an earlier setup are
-removed when the integration starts or reloads (a firmware update takes effect after a
-reload, which follows by itself within the hour of eufy's device list naming the new
-firmware). A camera with presets but no live video (such as a T8172 behind a HomeBase
-mini) gets the preset entities without **Capture preset n** buttons, and its **Preset n
-image** entities stay empty: a preset picture is taken from live video.
+A camera the eufy app sends every command to over WebRTC (such as a T8170 on its own
+from firmware 3.4.0.0, served only with the [WebRTC stations](usage.md#webrtc-stations)
+option) gets none of these; their entities from an earlier setup are removed when the
+integration starts or reloads (a firmware update takes effect after a reload, which
+follows by itself within the hour of eufy's device list naming the new firmware). A
+camera with presets but no live video (such as a T8172 behind a HomeBase mini) gets the
+preset entities without **Capture preset n** buttons, and its **Preset n image**
+entities stay empty: a preset picture is taken from live video.
 
 A T8173 cannot save a view as a preset, and a T8419, T8423 or T8W11 cannot change its
 default preset (their eufy app handlers have no such action). The station matters
@@ -168,7 +169,8 @@ T8170 (tested). Whether a camera zooms in dual view follows the eufy app too
 does, declared (eufy app); not tested on an S4. The T8174 and T8180 (3× and 5× in the eufy
 app) get pan/tilt, presets and zoom only behind a HomeBase where the eufy app reaches them
 over P2P (decided per station and firmware, as for live video); on their own the eufy app
-reaches them over WebRTC, which the library does not implement for these commands.
+reaches them only over WebRTC ([WebRTC stations](usage.md#webrtc-stations)), where the
+library sends none of these commands.
 
 ### Sound and crying sensors
 

@@ -17,7 +17,7 @@
       },
       "reauth_confirm": {
         "title": "Enter the eufy password again",
-        "description": "eufy no longer accepts the saved sign-in for {account}: the password was rejected, none is saved, or eufy asks for a two-step verification code. Enter the current password, and Home Assistant signs in to eufy once to check it.",
+        "description": "eufy no longer accepts the saved sign-in for {account}: the password was rejected, none is saved, or eufy asks for a two-step verification code or a captcha. Enter the current password, and Home Assistant signs in to eufy once to check it.",
         "data": {
           "password": "Password"
         },
@@ -48,13 +48,40 @@
         "data_description": {
           "verify_code": "The code from eufy's e-mail. Use the newest one if several arrived."
         }
+      },
+      "captcha": {
+        "title": "Type the characters from the picture",
+        "description": "eufy asks for a captcha to finish this sign-in. Type the characters you see in the picture. Each answer counts as a sign-in, and eufy allows only a few. If the characters are hard to read, turn on **Show another picture** and submit instead: a new picture does not count.\n\n![captcha]({captcha_image})",
+        "data": {
+          "captcha_answer": "Characters",
+          "new_captcha": "Show another picture"
+        },
+        "data_description": {
+          "captcha_answer": "The characters in the picture. Spaces are ignored.",
+          "new_captcha": "Get a new picture instead of sending an answer."
+        }
+      },
+      "captcha_no_picture": {
+        "title": "Type the characters from the picture",
+        "description": "eufy asks for a captcha to finish this sign-in, but Home Assistant could not show the picture eufy sent. Turn on **Show another picture** and submit to get a new one. A new picture does not count as a sign-in.",
+        "data": {
+          "captcha_answer": "Characters",
+          "new_captcha": "Show another picture"
+        },
+        "data_description": {
+          "captcha_answer": "The characters in the picture. Spaces are ignored.",
+          "new_captcha": "Get a new picture instead of sending an answer."
+        }
       }
     },
     "error": {
       "invalid_email": "That is not an email address. Check it and try again; nothing was sent to eufy.",
-      "login_challenge": "eufy wants a captcha for this sign-in. Sign in once in the eufy app on your phone, then try again here.",
+      "login_challenge": "eufy asks for a check at sign-in that this version of the integration cannot show. Each try is a sign-in, so update the integration before you try again.",
       "invalid_verify_code": "eufy did not accept the code. Enter the newest code from eufy's e-mail; a new one may be on its way.",
       "verification_refused": "eufy did not accept the verification code and ended this sign-in. Sign in again to get a new code by e-mail, and enter it once. Repeated failed sign-ins lock the account for 24 hours.",
+      "invalid_captcha": "eufy did not accept the characters. Try the new picture.",
+      "captcha_missing": "Type the characters from the picture, or turn on Show another picture. Nothing was sent to eufy.",
+      "captcha_expired": "eufy no longer knew the last picture, so Home Assistant fetched a new one. Type the characters from it.",
       "invalid_auth": "eufy rejected the email or password; check both. Repeated failed sign-ins lock the account for 24 hours.",
       "login_limited": "eufy is temporarily refusing sign-ins for this account. Wait before trying again: each attempt restarts the wait, and repeated attempts can lock the account for 24 hours.",
       "session_replaced": "Another app, device or integration signed in with this account and eufy ended the earlier session. Close that other client or wait, then try again.",
@@ -183,7 +210,7 @@
               "webrtc_stations": "Stations and live view over WebRTC"
             },
             "data_description": {
-              "webrtc_stations": "Off by default. Two things the eufy app does over WebRTC. Stations: adds a HomeBase Professional S1, an NVR or another station the eufy app reaches only over WebRTC, with its devices; you get guard mode, settings, storage and events, but no video from them (no live view, recordings or HD event images). Live view: opens the live view of most cameras the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini (such as some Video Doorbell S4, T8217, T8223 or T8224), with Capture live image from a live call, as the live view. Not tested on hardware, so turn it off if the station or the live view misbehaves."
+              "webrtc_stations": "Off by default. Two things the eufy app does over WebRTC. Stations: adds a HomeBase Professional S1, an NVR, another station, or a camera, doorbell or lock on its own (such as a eufyCam S4, eufyCam E52, SoloCam E50 or Video Doorbell S4) that the eufy app reaches only over WebRTC, with its devices; you get guard mode, settings, storage and events where the device has them, but no video from them (no live view, recordings or HD event images). Live view: opens the live view of most cameras the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini (such as some Video Doorbell S4, T8217, T8223 or T8224), with Capture live image from a live call, as the live view. Not tested on hardware, so turn it off if the station or the live view misbehaves."
             }
           }
         }
@@ -402,16 +429,16 @@
       }
     },
     "station_webrtc_only": {
-      "title": "eufy station needs WebRTC for {account}",
-      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). Its entry in eufy's device list lacks the details Home Assistant needs to connect over WebRTC, so it and its devices are left out, except a Wi-Fi lock paired to the station, which the integration serves over eufy's MQTT broker and does not list here; the account's other stations work as usual. This repair is checked again on every reload and on Refresh device list."
+      "title": "eufy device needs WebRTC for {account}",
+      "description": "The eufy account {account_markdown} lists a camera, doorbell, lock or station the eufy app reaches only over WebRTC: {devices} (with any devices paired to it). Its entry in eufy's device list lacks the details Home Assistant needs to connect over WebRTC, so it and its paired devices are left out, except a Wi-Fi lock paired to a station, which the integration serves over eufy's MQTT broker and does not list here; the account's other devices work as usual. This repair is checked again on every reload and on Refresh device list."
     },
     "station_webrtc_option": {
-      "title": "eufy station needs an experimental option for {account}",
-      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). Home Assistant leaves them out, except a Wi-Fi lock paired to the station, which it serves over eufy's MQTT broker. To add them, turn on the option Stations and live view over WebRTC (the integration → Configure). They then get guard mode, settings and events, but no video. The option is experimental and not tested on hardware."
+      "title": "eufy device needs an experimental option for {account}",
+      "description": "The eufy account {account_markdown} lists a camera, doorbell, lock or station the eufy app reaches only over WebRTC: {devices} (with any devices paired to it). Home Assistant leaves them out, except a Wi-Fi lock paired to a station, which it serves over eufy's MQTT broker. To add them, turn on the option Stations and live view over WebRTC (the integration → Configure). They then get guard mode, settings and events where the device has them, but no video. The option is experimental and not tested on hardware."
     },
     "station_webrtc_unavailable": {
-      "title": "eufy WebRTC station still missing for {account}",
-      "description": "The eufy account {account_markdown} lists a station the eufy app reaches only over WebRTC: {devices} (with its paired devices). The option Stations and live view over WebRTC is on, but Home Assistant could not load the WebRTC part of the eufy library (the aioice package), so they are still left out, except a Wi-Fi lock paired to the station, which is served over eufy's MQTT broker. Restart Home Assistant, which installs a missing aioice. If this repair stays, open an issue with the diagnostics download."
+      "title": "eufy WebRTC device still missing for {account}",
+      "description": "The eufy account {account_markdown} lists a camera, doorbell, lock or station the eufy app reaches only over WebRTC: {devices} (with any devices paired to it). The option Stations and live view over WebRTC is on, but Home Assistant could not load the WebRTC part of the eufy library (the aioice package), so they are still left out, except a Wi-Fi lock paired to a station, which is served over eufy's MQTT broker. Restart Home Assistant, which installs a missing aioice. If this repair stays, open an issue with the diagnostics download."
     },
     "station_p2p_id_unsupported": {
       "title": "eufy station not supported for {account}",

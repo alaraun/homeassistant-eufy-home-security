@@ -29,12 +29,11 @@ from conftest import (
 )
 from eufy_home_security import EufySecurity, ImageSource, Station
 from eufy_home_security.p2p import session as session_module
+from eufy_home_security.p2p.session import core as session_core
 from eufy_home_security.station import (
     FRESH_KEYFRAME_WINDOW,
     FULL_RESOLUTION_TIMEOUT,
     LENS_READ_TIMEOUT,
-    PTZ_BUSY_ATTEMPTS,
-    PTZ_BUSY_DELAY,
 )
 from eufy_home_security.testing import FakeStation
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
@@ -198,7 +197,7 @@ async def test_only_a_full_resolution_capture_gets_the_librarys_hold_on_top_of_t
 
 def test_the_capture_cap_adds_the_librarys_full_resolution_hold_only_when_asked() -> None:
     """At the real constants: the plain live image cap, plus the library's longest hold."""
-    assert snapshots.capture_timeout(False) == LIVE_IMAGE_TIMEOUT_SECONDS == 92
+    assert snapshots.capture_timeout(False) == LIVE_IMAGE_TIMEOUT_SECONDS == 89
     assert snapshots.capture_timeout(True) == LIVE_IMAGE_TIMEOUT_SECONDS + FULL_RESOLUTION_TIMEOUT
 
 
@@ -221,12 +220,11 @@ def _live_open() -> float:
 
 def _preset_reread() -> float:
     """The library's preset re-read of a pan/tilt camera's live image, on that stream
-    before its stop (no stop pending): every attempt's busy answer at the command bound,
-    with the pauses between them."""
-    return (
-        PTZ_BUSY_ATTEMPTS * session_module.COMMAND_TIMEOUT
-        + (PTZ_BUSY_ATTEMPTS - 1) * PTZ_BUSY_DELAY
-    )
+    before its stop (no stop pending): the request timeout from the call, which covers a
+    busy answer within the resend window and its resend's result wait."""
+    resend = session_core.RESULT_RESEND_WINDOW + session_module.COMMAND_RESULT_TIMEOUT
+    assert resend <= session_module.REQUEST_TIMEOUT
+    return session_module.REQUEST_TIMEOUT
 
 
 def test_the_live_cap_covers_the_librarys_stop_receipt_and_first_frame_waits() -> None:

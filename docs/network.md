@@ -17,12 +17,13 @@
   and there is no relay. Checked with standalone cameras: a mains camera on another
   subnet behind a router and a battery camera at another site; a HomeBase off the LAN
   is not tested.
-- A station the eufy app reaches only over WebRTC (the experimental
-  [WebRTC stations](usage.md#webrtc-stations) option) is reached through eufy's WebRTC
-  signaling server, as the eufy app does, and then over a direct or relayed connection
-  the two sides agree on. It needs a working eufy session and the internet. The same
-  holds for the live view and live image of a camera the eufy app streams over WebRTC
-  behind a HomeBase 3 or HomeBase Mini, with that option on. Not tested on hardware.
+- A station, or a camera, doorbell or lock on its own, that the eufy app reaches only
+  over WebRTC (the experimental [WebRTC stations](usage.md#webrtc-stations) option) is
+  reached through eufy's WebRTC signaling server, as the eufy app does, and then over a
+  direct or relayed connection the two sides agree on. It needs a working eufy session
+  and the internet. The same holds for the live view and live image of a camera the eufy
+  app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, with that option on. Not
+  tested on hardware.
 - **Home Assistant Container**: use `network_mode: host`. A bridge network does not
   see the LAN broadcast: its stations then connect through eufy's servers, slower and
   only while the internet is up.
@@ -135,6 +136,11 @@ location /api/hls/ {
   after eufy ended it. A wrong code is asked again; when eufy refuses the answer and
   ends that sign-in, the dialog goes back to the password: signing in again e-mails a
   new code.
+- eufy sometimes asks for a captcha at sign-in. The setup, re-authentication and
+  **Reconfigure** dialogs then show the picture and a field for the characters; a wrong
+  answer shows a new picture. Each answer is a sign-in; **Show another picture** gets a
+  new one without a sign-in. Solving a captcha in the eufy app does not help Home
+  Assistant's sign-in.
 
 ## eufy sign-in country
 

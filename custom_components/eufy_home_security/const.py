@@ -123,9 +123,10 @@ CONF_COUNTRY: Final = "country"
 # region: a home shared from an account in another country is listed only under that
 # country. A change reloads the entry and asks every login scope once.
 CONF_EXTRA_COUNTRIES: Final = "extra_countries"
-# Off by default, experimental: builds the stations the eufy app reaches only over WebRTC
-# (the library's ``rtc``; guard mode, settings and events, no media). Off leaves them
-# skipped with a repair. A change reloads the entry.
+# Off by default, experimental: builds the stations the eufy app reaches only over WebRTC,
+# cameras, doorbells and locks on their own included (the library's ``rtc``; guard mode,
+# settings and events, no media). Off leaves them skipped with a repair. A change reloads
+# the entry.
 CONF_WEBRTC_STATIONS: Final = "webrtc_stations"
 # The wait before a failed first push start is tried again, doubling up to the cap.
 # The library restarts a listener that has listened once by itself.
@@ -267,6 +268,13 @@ STEP_RECONFIGURE: Final = "reconfigure"
 # The code of eufy's two-step verification, after any of the steps above signed in.
 STEP_VERIFY_CODE: Final = "verify_code"
 CONF_VERIFY_CODE: Final = "verify_code"
+# eufy's captcha, when any of the steps above meets it: the picture, or (when the
+# picture is not an image data URI) the same form without it.
+STEP_CAPTCHA: Final = "captcha"
+STEP_CAPTCHA_NO_PICTURE: Final = "captcha_no_picture"
+CONF_CAPTCHA_ANSWER: Final = "captcha_answer"
+# Fetch another picture instead of answering (no sign-in).
+CONF_NEW_CAPTCHA: Final = "new_captcha"
 
 # Config-flow form errors (config.error in strings.json). Each string is a remedy.
 ERROR_INVALID_EMAIL: Final = "invalid_email"
@@ -282,6 +290,13 @@ ERROR_INVALID_VERIFY_CODE: Final = "invalid_verify_code"
 ERROR_VERIFICATION_REFUSED: Final = "verification_refused"
 # eufy accepted the sign-in, then refused the session even after one more sign-in.
 ERROR_SESSION_REJECTED: Final = "session_rejected"
+# eufy did not take the captcha answer (code 100033) and sent a new picture.
+ERROR_INVALID_CAPTCHA: Final = "invalid_captcha"
+# The captcha form was submitted with no characters and no request for a new picture.
+ERROR_CAPTCHA_MISSING: Final = "captcha_missing"
+# eufy no longer knew the key identity the picture came under (a re-key refusal of the
+# answer); the form shows a new picture the flow fetched.
+ERROR_CAPTCHA_EXPIRED: Final = "captcha_expired"
 
 # Translated exceptions (the top-level "exceptions" key of strings.json).
 EXC_AUTH_FAILED: Final = "auth_failed"
@@ -343,7 +358,7 @@ EXC_PRESET_IMAGE_UNSUPPORTED: Final = "preset_image_unsupported"
 # A default-preset write the camera refused with -502, its "set anyway?" question.
 # Never answered with confirm on the user's behalf.
 EXC_DEFAULT_PRESET_NEEDS_CONFIRMATION: Final = "default_preset_needs_confirmation"
-# A pan/tilt step the camera refused: it was still moving after the library's retries.
+# A pan/tilt step the camera refused: it was still moving after the library's one resend.
 EXC_PAN_TILT_NOT_APPLIED: Final = "pan_tilt_not_applied"
 EXC_PAN_TILT_UNSUPPORTED: Final = "pan_tilt_unsupported"
 # The zoom action on a pan/tilt camera whose model has no zoom.
@@ -405,10 +420,11 @@ EXC_SIREN_REPEAT_ACTIVE: Final = "siren_repeat_active"
 # A repeated alarm test duration outside the library's range; nothing was sent.
 EXC_SIREN_REPEAT_DURATION_INVALID: Final = "siren_repeat_duration_invalid"
 # Seconds a lock or unlock may take in all, connect and send included: the library's cap on
-# the whole call (``timeout=``), within which its own waits keep the eufy app's values (over
-# MQTT 15 s for the broker to take the command, 20 s for the lock's answer, 30 s for its
-# state; over a station 50 s after the send).
-LOCK_COMMAND_TIMEOUT_SECONDS: Final = 75.0
+# the whole call (``timeout=``), within which its own waits keep the eufy app's values. Over
+# a station: a pending live stop's receipt 20, the command's result 20 (a busy result is
+# resent at once only within 10 s of the call, inside the stop wait), the lock's answer 20,
+# its state 30 = 90. Over MQTT: the broker's take 15, answer 20, state 30 = 65.
+LOCK_COMMAND_TIMEOUT_SECONDS: Final = 95.0
 # Seconds a lock waits for another entry's entity holding its unique id before a WARNING;
 # a hand-over ends with the losing entry's unload, within Home Assistant's 10 s unload wait.
 LOCK_HELD_WARNING_SECONDS: Final = 120
@@ -490,13 +506,14 @@ ISSUE_NO_DEVICES: Final = "no_devices"
 ISSUE_PENDING_INVITES: Final = "pending_invites"
 # eufy lists a station whose P2P id local connections do not accept; it is left out.
 ISSUE_STATION_P2P_ID_UNSUPPORTED: Final = "station_p2p_id_unsupported"
-# eufy lists a station the eufy app reaches only over WebRTC whose device-list entry lacks
-# what the WebRTC link needs; it and its devices are left out.
+# eufy lists a station, or a camera, doorbell or lock on its own, that the eufy app reaches
+# only over WebRTC, whose device-list entry lacks what the WebRTC link needs; it and its
+# devices are left out.
 ISSUE_STATION_WEBRTC_ONLY: Final = "station_webrtc_only"
-# Such a station the experimental WebRTC option would serve; left out while it is off.
+# Such a device the experimental WebRTC option would serve; left out while it is off.
 ISSUE_STATION_WEBRTC_OPTION: Final = "station_webrtc_option"
-# Such a station still left out with the option on: the library could not load its
-# WebRTC part.
+# Such a device still left out with the option on: the library could not load its WebRTC
+# part.
 ISSUE_STATION_WEBRTC_UNAVAILABLE: Final = "station_webrtc_unavailable"
 # eufy lists a device whose serial is not letters and digits; it is left out.
 ISSUE_DEVICE_SERIAL_UNSUPPORTED: Final = "device_serial_unsupported"
@@ -612,19 +629,21 @@ ATTR_PRESET: Final = "preset"
 ATTR_PRESET_INDEX: Final = "preset_index"
 # A HA-side cap on one whole preset job (Station.async_preset_image), above the library's
 # worst case, term by term: the go-to's wait for a pending live stop's receipt (20 s,
-# MEDIA_STOP_RECEIPT_WAIT) and its answer (6 s, COMMAND_TIMEOUT); on a multi-camera open
-# behind a HomeBase 3 (T8172, T8172E, T8174) the lens read (3 s, LENS_READ_TIMEOUT, plus
-# 1 s PARAM_SETTLE); the drain (5 s, MEDIA_DRAIN_MAX) and the first frame (25 s,
-# MEDIA_LIVE_FIRST_FRAME_TIMEOUT; the 7 s settle falls inside it); the preset re-read on
-# that stream before its stop, four attempts of 6 s each when every busy answer comes at
-# the command bound, 3 s apart (24 + 9 s): 93 s in all. The library bounds each step
-# itself; this only caps the whole.
-PRESET_CAPTURE_TIMEOUT_SECONDS: Final = 97
+# MEDIA_STOP_RECEIPT_WAIT) and its result (20 s from the send, COMMAND_RESULT_TIMEOUT; a
+# busy answer is resent only within 10 s of the call, RESULT_RESEND_WINDOW, the stop wait
+# included, so a resend ends earlier); on a multi-camera open behind a HomeBase 3 (T8172,
+# T8172E, T8174) the lens read (3 s, LENS_READ_TIMEOUT, plus 1 s PARAM_SETTLE); the drain
+# (5 s, MEDIA_DRAIN_MAX) and the first frame (25 s, MEDIA_LIVE_FIRST_FRAME_TIMEOUT; the 7 s
+# settle falls inside it); the preset re-read on that stream before its stop (30 s from its
+# call, REQUEST_TIMEOUT, which covers a busy answer and its resend's result wait): 104 s
+# in all. The library bounds each step itself; this only caps the whole.
+PRESET_CAPTURE_TIMEOUT_SECONDS: Final = 109
 # A HA-side cap on one slot read (Station.async_refresh_presets), above the library's
 # worst case: its wait for a pending live stop's receipt (20 s, before any command on the
-# connection), then the query, four attempts of 6 s each when every busy answer comes at
-# the command bound, 3 s apart (24 + 9 s): 53 s in all.
-PRESET_REFRESH_TIMEOUT_SECONDS: Final = 57
+# connection), then the query's result (20 s from the send); the notify that answers it is
+# waited until 30 s from the call (REQUEST_TIMEOUT) or the result, whichever is later, and
+# a busy resend falls within 10 s of the call: 40 s in all.
+PRESET_REFRESH_TIMEOUT_SECONDS: Final = 44
 # The account service device's name. A plain name, not a translation key: device-name
 # translations resolve from a cache that may be cold at setup (device_registry.py).
 ACCOUNT_DEVICE_NAME: Final = "eufy account"
@@ -648,10 +667,10 @@ TRIGGER_FRAME_TIMEOUT_SECONDS: Final = 45
 LIVE_SNAPSHOT_TIMEOUT_SECONDS: Final = 59
 # A live image (Station.async_camera_image and async_event_image, LIVE): the live
 # keyframe's 54.5 s, then on a pan/tilt camera the library's preset re-read on that
-# stream before its stop, four attempts of 6 s each when every busy answer comes at the
-# command bound, 3 s apart (24 + 9 s): 87.5 s in all. A full-resolution image adds the
+# stream before its stop (30 s from its call, REQUEST_TIMEOUT, which covers a busy answer
+# and its resend's result wait): 84.5 s in all. A full-resolution image adds the
 # library's hold (snapshots.capture_timeout).
-LIVE_IMAGE_TIMEOUT_SECONDS: Final = 92
+LIVE_IMAGE_TIMEOUT_SECONDS: Final = 89
 # A live image of a camera the library streams on a WebRTC live call (Station.async_camera_image,
 # LIVE; no full resolution there), above the sum of the steps the library bounds. One call: the
 # answer (60 s, ANSWER_TIMEOUT), ICE (20 s, ICE_TIMEOUT), the open (15 s, LIVE_OPEN_TIMEOUT)
@@ -786,7 +805,8 @@ EXC_QUICK_RESPONSE_DEVICE_UNKNOWN: Final = "quick_response_device_unknown"
 EXC_QUICK_RESPONSE_ID_INVALID: Final = "quick_response_id_invalid"
 # The station refused the play or the list query (its code).
 EXC_QUICK_RESPONSE_REJECTED: Final = "quick_response_rejected"
-# No result for the play, or no list, within the library's command timeout.
+# No result for the play within the library's result wait, or no list within its request
+# timeout.
 EXC_QUICK_RESPONSE_NO_ANSWER: Final = "quick_response_no_answer"
 # The station could not be reached (session, key or cloud); see its repairs.
 EXC_QUICK_RESPONSE_UNREACHABLE: Final = "quick_response_unreachable"
