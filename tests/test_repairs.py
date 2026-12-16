@@ -41,6 +41,7 @@ from eufy_home_security import (
     CredentialsRefreshed,
     DisconnectCause,
     EufySecurity,
+    GuardMode,
     KeyRejectedCause,
     KeyRejectedError,
     LoginLimitedError,
@@ -1470,6 +1471,96 @@ _SKIP_ISSUE_KEYS: Final = (
     "station_webrtc_option",
     "station_webrtc_unavailable",
 )
+
+
+def _reload_scoped_issue_id(key: str, entry_id: str) -> str:
+    """The id of the entry's reload-scoped issue of ``key``, for a device ``dev``."""
+    if key in _SKIP_ISSUE_KEYS:
+        return errors.skipped_devices_issue_id(entry_id, key)
+    per_device = {
+        "account_id_mismatch": errors.account_id_mismatch_issue_id,
+        "cipher_unavailable": errors.cipher_unavailable_issue_id,
+        "cipher_key_missing": errors.cipher_key_missing_issue_id,
+        "key_unusable": errors.key_unusable_issue_id,
+        "connection_unsupported": errors.connection_unsupported_issue_id,
+        "recordings_pin_protected": errors.recordings_pin_protected_issue_id,
+        "pictures_video_encrypted": errors.pictures_video_encrypted_issue_id,
+    }
+    if key in per_device:
+        return per_device[key](entry_id, "dev")
+    if key == "mode_holds_detections":
+        return errors.mode_holds_detections_issue_id(entry_id, "dev", GuardMode.HOME)
+    per_entry = {
+        "no_devices": errors.no_devices_issue_id,
+        "pending_invites": errors.pending_invites_issue_id,
+        "login_limited": errors.login_limited_issue_id,
+        "push_needed": errors.push_needed_issue_id,
+    }
+    return per_entry[key](entry_id)
+
+
+# Reload-scoped issues the integration withdraws once their condition clears: an ignore
+# outlives an unload and the next setup.
+_KEEPS_IGNORE: Final = (
+    "cipher_unavailable",
+    "cipher_key_missing",
+    "key_unusable",
+    "connection_unsupported",
+    "no_devices",
+    "pending_invites",
+    "push_needed",
+    "mode_holds_detections",
+    "recordings_pin_protected",
+    "pictures_video_encrypted",
+    *_SKIP_ISSUE_KEYS,
+)
+
+
+def _create_ignored(hass: HomeAssistant, issue_id: str) -> None:
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="no_devices",
+    )
+    ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
+
+
+@pytest.mark.parametrize("key", _KEEPS_IGNORE)
+async def test_the_reload_cleanup_keeps_an_ignored_issue_until_the_entry_is_removed(
+    hass: HomeAssistant, key: str
+) -> None:
+    """Unload and every setup attempt keep it, ignored; entry removal deletes it."""
+    entry = MockConfigEntry(domain=DOMAIN, title="t", unique_id="u")
+    entry.add_to_hass(hass)
+    issue_id = _reload_scoped_issue_id(key, entry.entry_id)
+    _create_ignored(hass, issue_id)
+
+    errors.delete_reload_scoped_issues(hass, entry)
+    kept = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    assert kept is not None
+    assert kept.dismissed_version is not None
+
+    errors.delete_reload_scoped_issues(hass, entry, keep_ignored=False)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize("key", ["account_id_mismatch", "login_limited"])
+async def test_the_reload_cleanup_deletes_an_ignored_mismatch_or_sign_in_refusal(
+    hass: HomeAssistant, key: str
+) -> None:
+    """Only a new setup withdraws a mismatch, and a sign-in refusal's timer goes with the
+    unload: kept, either would silence a later one."""
+    entry = MockConfigEntry(domain=DOMAIN, title="t", unique_id="u")
+    entry.add_to_hass(hass)
+    issue_id = _reload_scoped_issue_id(key, entry.entry_id)
+    _create_ignored(hass, issue_id)
+
+    errors.delete_reload_scoped_issues(hass, entry)
+
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
 
 
 @pytest.mark.parametrize(

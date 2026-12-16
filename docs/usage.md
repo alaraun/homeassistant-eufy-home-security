@@ -489,8 +489,8 @@ its last one. Detection images always use the first keyframe.
 Event pictures protected by the eufy app's **Video Encryption** (Local Advanced
 Encryption) cannot be shown: the camera keeps its previous image, and a repair names
 the camera. It is withdrawn when a later event picture of that camera is shown, and
-after a reload or restart. To have new event pictures shown, turn Local Advanced
-Encryption off in the eufy app; **Capture live image** still works.
+after a reload or restart unless you ignored it. To have new event pictures shown, turn
+Local Advanced Encryption off in the eufy app; **Capture live image** still works.
 
 A detection after a button press replaces the button's image; a press after a
 detection keeps its image when that detection's HD image comes later (a HomeBase 2's,
@@ -594,10 +594,11 @@ from then on is copied into the event history as an MP4:
   in the eufy app (**Settings > Security > Media Content Encryption**). Recordings made
   while it was on stay encrypted and play only in the eufy app. The always-on Local
   Storage Encryption does not matter. Reported with a HomeBase 2 and a Video Doorbell
-  S330 (T8213); recordings end-to-end encrypted under the owner's cloud key are
-  decoded (based on the eufy app's behaviour, not tested on hardware). The repair goes
-  once a later recording of that camera is copied (the encryption is off again), or with
-  the next reload or restart, and comes back only for a new such recording.
+  S330 (T8213); recordings end-to-end encrypted under the owner's cloud key are decoded
+  (based on the eufy app's behaviour, not tested on hardware). The repair goes once a
+  later recording of that camera is copied (the encryption is off again), or, unless
+  you ignored it, with the next reload or restart, and comes back only for a new such
+  recording.
 - The HomeBase is asked for one day of recordings at a time, oldest first. A day it
   does not list within a minute is asked again on the next pass; the days before it
   stay copied.

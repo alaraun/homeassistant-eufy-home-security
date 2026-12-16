@@ -25,6 +25,7 @@ from conftest import (
     entity_id_for,
     set_guard_mode,
     set_up_warm,
+    setup_entry,
     state_of,
     wait_until,
 )
@@ -35,6 +36,7 @@ from eufy_home_security import (
     EventSource,
     GuardMode,
     GuardModeChanged,
+    Station,
     StationConfigChanged,
     entity_unique_id,
     guard_mode_label,
@@ -734,6 +736,136 @@ async def test_unload_deletes_the_issue_of_every_mode(hass: HomeAssistant) -> No
 
     left = [issue_id for (domain, issue_id) in ir.async_get(hass).issues if domain == DOMAIN]
     assert left == [kept]
+
+
+async def _restart_issue_registry(hass: HomeAssistant) -> None:
+    """Store the issue registry and load it again, as a Home Assistant start does: a
+    non-persistent issue comes back inactive, with its dismissal."""
+    registry = ir.async_get(hass)
+    await registry._store.async_save(registry._data_to_save())
+    await ir.async_load(hass)
+
+
+async def _restart_or_reload(hass: HomeAssistant, entry: MockConfigEntry, how: str) -> None:
+    if how == "reload":
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        return
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _restart_issue_registry(hass)
+    assert await setup_entry(hass, entry)
+
+
+@pytest.mark.parametrize("how", ["restart", "reload"])
+async def test_an_ignore_survives_a_restart_or_reload_while_the_mode_holds_the_camera_back(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    how: str,
+) -> None:
+    """The same mode in force and the camera still held back: the repair is shown
+    again, still ignored."""
+    _hold_back_in_home(fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+
+    await _restart_or_reload(hass, entry, how)
+
+    again = _issue(hass, entry)
+    assert again is not None
+    assert again.issue_id == issue.issue_id
+    assert again.dismissed_version is not None, "the ignore was lost"
+    assert again.active
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("how", ["restart", "reload"])
+async def test_an_ignored_issue_goes_at_a_restart_or_reload_once_the_camera_sends(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    how: str,
+) -> None:
+    """Notification turned on while Home Assistant was away: the next setup deletes the
+    ignored issue, so a later hold-back shows again."""
+    _hold_back_in_home(fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    fake_station.params[0][_HOME_ACTION] = _NOTIFY
+
+    await _restart_or_reload(hass, entry, how)
+
+    assert _issue(hass, entry) is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_an_ignore_survives_a_restart_that_reads_the_station_after_setup(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The station's configuration not known yet when setup checks: the ignored issue
+    stays, and the check once it is known shows it again, still ignored."""
+    _hold_back_in_home(fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _restart_issue_registry(hass)
+
+    with monkeypatch.context() as patch:
+        # As the library answers before the station's state has arrived.
+        patch.setattr(Station, "config", property(lambda self: None))
+        patch.setattr(
+            Station,
+            "detection_delivery",
+            lambda self, serial, *, mode=None, config=None: DetectionDeliveryReport(
+                device_sn=serial,
+                delivery=DetectionDelivery.UNKNOWN,
+                mode=mode,
+                action=None,
+                sending_modes=(),
+                reason="the station's configuration is not known yet",
+            ),
+        )
+        assert await setup_entry(hass, entry)
+        kept = _issue(hass, entry)
+        assert kept is not None, "the ignored issue went before the station was read"
+        assert kept.dismissed_version is not None
+    router = entry.runtime_data.router
+    router.handle(_config_changed("mode_tables"))
+    await hass.async_block_till_done()
+
+    again = _issue(hass, entry)
+    assert again is not None
+    assert again.active
+    assert again.dismissed_version is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_removing_the_entry_deletes_an_ignored_issue(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    _hold_back_in_home(fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue.issue_id) is None
 
 
 async def test_with_the_repair_option_off_no_issue_is_raised_and_old_ones_go(

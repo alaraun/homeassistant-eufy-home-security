@@ -1516,7 +1516,8 @@ def raise_key_unusable_issue(hass: HomeAssistant, entry: ConfigEntry[Any], seria
     eufy serves no key for the station's connection method, and the same on every
     fetch, so the library fetches nothing again and no fix flow is offered. Not fixable and not
     persistent; the id is per device. Cleared when the station connects, and with
-    every setup attempt, which decides afresh. A "fetched the key again" notice of the
+    every setup attempt, which decides afresh, unless ignored (an ignore outlives it,
+    :func:`delete_reload_scoped_issues`). A "fetched the key again" notice of the
     station goes: that fetch brought no usable key.
     """
     device = _station_device(hass, entry, serial)
@@ -1551,8 +1552,9 @@ def raise_connection_unsupported_issue(
 
     No key fetch, sign-in, reset or retry changes the reply, so no fix flow is offered.
     Not fixable and not persistent; the id is per device. Cleared when the station
-    connects (a firmware that answers in a readable form), and with every setup attempt.
-    The reply's ``length`` and ``version`` are placeholders, for a report.
+    connects (a firmware that answers in a readable form), and with every setup attempt
+    unless ignored (:func:`delete_reload_scoped_issues`). The reply's ``length`` and
+    ``version`` are placeholders, for a report.
     """
     device = _station_device(hass, entry, serial)
     if device is None:
@@ -1637,7 +1639,8 @@ def raise_cipher_unavailable_issue(
     at most once an hour per client, so no fix flow is offered: the share or the
     station's binding needs the owner. Not fixable and not persistent; the id is per
     device, so a repeat changes nothing. Cleared when the station connects, and with
-    the entry's unload, since a reload asks the cloud once more.
+    the entry's unload unless ignored, since a reload asks the cloud once more
+    (:func:`delete_reload_scoped_issues`).
     """
     device = _station_device(hass, entry, serial)
     if device is None:
@@ -1671,7 +1674,7 @@ def raise_cipher_key_missing_issue(
 
     ``CipherKeyMissingError``: records for the cipher the station named, none holding a
     key. As :func:`raise_cipher_unavailable_issue`: not fixable, not persistent, one per
-    device, cleared when the station connects and with the entry's unload.
+    device, cleared when the station connects and with the entry's unload unless ignored.
     """
     device = _station_device(hass, entry, serial)
     if device is None:
@@ -1793,8 +1796,9 @@ def raise_recordings_pin_protected_issue(
     The remedy is in the eufy app, so not fixable; a WARNING, not persistent, one per
     camera's device. Raised again by each such recording the sync gives up; withdrawn when
     a later recording of the camera is stored (:func:`delete_recordings_pin_protected_issue`)
-    and with the entry's unload and every setup attempt (:func:`delete_reload_scoped_issues`);
-    the recordings given up before do not raise it again.
+    and, unless ignored, with the entry's unload and every setup attempt
+    (:func:`delete_reload_scoped_issues`); the recordings given up before do not raise it
+    again.
     """
     device = _station_device(hass, entry, device_sn)
     if device is None:
@@ -1845,8 +1849,9 @@ def raise_pictures_video_encrypted_issue(
 
     The remedy is in the eufy app, so not fixable; a WARNING, not persistent, one per
     camera's device. Raised again by each such picture; withdrawn when a later event picture
-    of the camera is shown (:func:`delete_pictures_video_encrypted_issue`) and with the
-    entry's unload and every setup attempt (:func:`delete_reload_scoped_issues`).
+    of the camera is shown (:func:`delete_pictures_video_encrypted_issue`) and, unless
+    ignored, with the entry's unload and every setup attempt
+    (:func:`delete_reload_scoped_issues`).
     """
     device = _station_device(hass, entry, device_sn)
     if device is None:
@@ -1883,7 +1888,9 @@ def delete_pictures_video_encrypted_issue(
         )
 
 
-def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
+def delete_reload_scoped_issues(
+    hass: HomeAssistant, entry: ConfigEntry[Any], *, keep_ignored: bool = True
+) -> None:
     """Delete the entry's account-id-mismatch, cipher-unavailable, cipher-key-missing,
     key-unusable, connection-unsupported, no-devices, pending-invitations, login-limited,
     push-needed, mode-holds-detections, PIN-protected-recordings, Video-Encryption-pictures
@@ -1895,16 +1902,25 @@ def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) ->
     than through the device registry, whose rows can already be gone at removal. A
     later setup then decides afresh from the stations' own stamps and keys and the
     cached device list. Logs nothing.
+
+    With ``keep_ignored`` (unload and setup; entry removal passes False) an ignored issue
+    stays, so the ignore outlives a reload or restart (Home Assistant drops the dismissal
+    of a deleted issue): the next check raises it again, still ignored, or withdraws it
+    once its condition has cleared. The account-id-mismatch and login-limited issues go
+    even when ignored: only a new setup withdraws the first, and the unload stops the
+    timer that withdraws the second.
     """
-    prefixes = (
+    always = (
         account_id_mismatch_issue_id(entry.entry_id, ""),
+        login_limited_issue_id(entry.entry_id),
+    )
+    prefixes = (
         cipher_unavailable_issue_id(entry.entry_id, ""),
         cipher_key_missing_issue_id(entry.entry_id, ""),
         key_unusable_issue_id(entry.entry_id, ""),
         connection_unsupported_issue_id(entry.entry_id, ""),
         no_devices_issue_id(entry.entry_id),
         pending_invites_issue_id(entry.entry_id),
-        login_limited_issue_id(entry.entry_id),
         push_needed_issue_id(entry.entry_id),
         mode_holds_detections_issue_prefix(entry.entry_id),
         recordings_pin_protected_issue_id(entry.entry_id, ""),
@@ -1914,8 +1930,15 @@ def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) ->
     cancel_login_limited_expiry(hass, entry.entry_id)
     stale = [
         issue_id
-        for domain, issue_id in ir.async_get(hass).issues
-        if domain == DOMAIN and issue_id.startswith(prefixes)
+        for (domain, issue_id), issue in ir.async_get(hass).issues.items()
+        if domain == DOMAIN
+        and (
+            issue_id.startswith(always)
+            or (
+                issue_id.startswith(prefixes)
+                and not (keep_ignored and issue.dismissed_version is not None)
+            )
+        )
     ]
     for issue_id in stale:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
@@ -2379,9 +2402,12 @@ def sync_mode_holds_detections_issue(
     for a mode kept silent on purpose. The issue id carries the mode in force, and each
     check deletes the station's issues of every other mode: an ignore given in one mode
     never silences another, and is lost once its mode leaves (Home Assistant drops the
-    dismissal of a deleted issue). Placeholders: the station, the mode in force,
-    the devices, and the armed modes that send any of them in the station's order; with
-    none, the ``_nowhere`` text, which names no mode.
+    dismissal of a deleted issue). An ignore outlives a reload or restart while its mode
+    stays in force (:func:`delete_reload_scoped_issues` keeps it), and a station whose
+    configuration is not known yet keeps its issues until a check can read it.
+    Placeholders: the station, the mode in force, the devices, and the armed modes that
+    send any of them in the station's order; with none, the ``_nowhere`` text, which
+    names no mode.
 
     With the entry's ``CONF_MODE_HOLDS_DETECTIONS_REPAIR`` option off, the entry's issues of
     every station and mode are deleted, ignored ones too, and none is raised.
@@ -2405,6 +2431,9 @@ def sync_mode_holds_detections_issue(
             )
             continue
         held, config = _held_back(station)
+        if config is None:
+            # Not read yet: its issues stay for the check once it is.
+            continue
         mode = held[0].mode if held else None
         issue_id = (
             None
