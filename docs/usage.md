@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR) with its devices: guard mode, settings, storage and events, no video. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, no video. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -152,10 +152,11 @@ does not reload it automatically.
   uses for it: through the lock's HomeBase or its own station session (T8501, T8502,
   T8503, T8506, T8520, T8530, and T8531, T8532, T85M0, T85M1, T85V0 behind a HomeBase),
   or over eufy's MQTT broker (a T8531, T8532, T85M0, T85M1 or T85V0 that is its own
-  station, and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0, T85F1, T85L0,
-  T85L1, T85P0, T85P1). The library also sends to a T85F2 or T85F3, which get no lock
-  entity yet (the library reads no lock state for them). Declared from the eufy app, not
-  tested on hardware.
+  station, apart from a T8532 or T85M1 from firmware 2.0.0.0, which is a [WebRTC
+  station](#webrtc-stations); and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0,
+  T85F1, T85L0, T85L1, T85P0, T85P1). The library also sends to a T85F2 or T85F3, which
+  get no lock entity yet (the library reads no lock state for them). Declared from the
+  eufy app, not tested on hardware.
 - The MQTT broker connection is opened only for an account with such a lock: one per
   account entry, following each **Refresh device list**, closed when the entry unloads.
   The integration's requirement includes the library's MQTT client
@@ -829,11 +830,12 @@ hardware.
   battery, signal, camera and buttons.
 - It is reached on demand when its model is on the eufy app's on-demand list (such as
   the T8170, the SoloCam C20 or a 4G Starlight Camera) or is marked as a battery device
-  (such as the SoloCam E50, the Solar Wall Light Cam S120 or most battery doorbells).
-  Other models keep a connection: models not marked as battery devices, such as the
-  wired doorbells, the Wall Light Cam S100 or the eufyCam C31, and battery models
-  without bundled settings, such as the Battery Doorbell 8212 or the eufyCam E52. The
-  points below are for one reached on demand.
+  (such as the Solar Wall Light Cam S120 or most battery doorbells). Other models keep a
+  connection: models not marked as battery devices, such as the wired doorbells, the
+  Wall Light Cam S100 or the eufyCam C31, and battery models without bundled settings,
+  such as the Battery Doorbell 8212. A camera or doorbell the eufy app reaches only over
+  WebRTC (such as the SoloCam E50 or eufyCam E52) is served as in [WebRTC
+  stations](#webrtc-stations). The points below are for one reached on demand.
 - Home Assistant keeps no connection to it, so it sleeps. Guard mode, battery and
   signal come from eufy's cloud and can be up to an hour old.
 - Arming, every button, every capture and each detection's picture wake it (about
@@ -853,12 +855,27 @@ Experimental: declared from the eufy app, not tested on hardware.
 
 - The eufy app reaches some stations only over WebRTC: the HomeBase Professional S1
   (T9000), the Network Video Recorder S4 (T8N00) and E5 (T7000) and the MindBase
-  (T8040). With the option **Stations and live view over WebRTC** off (the default), such
-  a station and its devices are left out, and the repair **eufy station needs an
-  experimental option** names them.
-- With it on, they get the entities of any station and its devices: the alarm panel (arm
-  Home, arm Away and disarm), settings, storage and events. Custom modes and schedules are
-  shown, not set, as for every station.
+  (T8040). It reaches some cameras, doorbells and locks on their own (without a
+  HomeBase) the same way: the eufyCam S4 (T8172, T8172E), eufyCam E52 (T8174), SoloCam
+  E50 (T8180), Window Camera E10 (T8404), TrackLight Cam S1 (T8L60), the Video Doorbells
+  S4 (T8215), C45 (T8217), C31 (T8223) and C30 (T8224), a SoloCam S340 (T8170) from
+  firmware 3.4.0.0 unless the 7th character of its serial is 2, and the Smart Lock E38
+  (T8532) and S4 Max (T85M1) from firmware 2.0.0.0. With the option **Stations and live
+  view over WebRTC** off (the default), such a device and the devices paired to it are
+  left out, and the repair **eufy device needs an experimental option** names them.
+- One of these cameras, doorbells or locks on its own that an earlier release served
+  over its local connection is left out until the option is on; the repair names it.
+- With the option on, they get the entities of any station and its devices: the alarm
+  panel (arm Home, arm Away and disarm), settings, storage (not on a device reached on
+  demand) and events. Custom modes and schedules are shown, not set, as for every
+  station.
+- A battery camera or doorbell on its own and a lock on its own are reached on demand,
+  as one over the local connection is
+  ([above](#standalone-battery-cameras-and-doorbells)): the link comes up for an
+  operation and closes once it was idle for the model's keep-alive time, 60 s on a
+  T8174, T8180, T8532 or T85M1, 300 s on a T8172, T8172E, T8217 or T8L60, and within 5 s
+  on a T8170, T8215, T8223 or T8224. The Window Camera E10 keeps its link. None of these
+  cameras gets pan/tilt, preset or zoom entities.
 - No video: no live view, no recordings or event videos, no HD event images (those come
   from the recording). Its cameras offer no stream and get no **Capture live image**
   button. **Refresh event image** shows the newest event's thumbnail whatever **Event
@@ -871,7 +888,7 @@ Experimental: declared from the eufy app, not tested on hardware.
 - Storage entities as for any station. A MindBase (T8040) reports no wear, health or
   formatting state, so it gets its disk's and eMMC's size, used and free space and its
   disk's temperature only.
-- With the option on and the station still left out, the repair **eufy WebRTC station
+- With the option on and the device still left out, the repair **eufy WebRTC device
   still missing** says what to do; see
   [troubleshooting.md](troubleshooting.md#repair-issues).
 - Turn the option off if such a station misbehaves; the reload leaves it out again.

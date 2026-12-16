@@ -5,10 +5,11 @@ import base64
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
+from typing import Any, Final
 
 import pytest
 from conftest import (
@@ -44,6 +45,7 @@ from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
 from eufy_home_security.p2p.session import core as session_core
 from eufy_home_security.station import LENS_READ_TIMEOUT, PRESET_SETTLE_SECONDS
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
+from eufy_home_security.testing.rtc import LICENSE, FakeRtcStation
 from homeassistant.components.image import async_get_image
 from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -68,6 +70,7 @@ from custom_components.eufy_home_security import (
     streaming,
 )
 from custom_components.eufy_home_security.const import (
+    CONF_WEBRTC_STATIONS,
     DOMAIN,
     PRESET_CAPTURE_TIMEOUT_SECONDS,
     PRESET_REFRESH_TIMEOUT_SECONDS,
@@ -3516,6 +3519,38 @@ def _no_ptz_capability(monkeypatch: pytest.MonkeyPatch, capability: Capability) 
     monkeypatch.setattr(Station, "ptz_support", support)
 
 
+# A T8170 firmware the eufy app reaches the camera on only over WebRTC (its serial's 7th
+# character is not 2).
+_WEBRTC_FIRMWARE: Final = "3.4.0.0"
+
+
+def _rtc_inputs() -> dict[str, Any]:
+    """The device-list fields a station's WebRTC link needs."""
+    return {"p2p_license": LICENSE, "signaling_servers": ["127.0.0.1"], "webrtc_sdk_version": "1.0"}
+
+
+def _rtc_options(server: FakeRtcStation) -> dict[str, Any]:
+    """The library's test seam that points the WebRTC link at the loopback fake."""
+    return {
+        "_rtc_options": {
+            "ice_factory": server.ice_factory,
+            "signaling_port": server.port,
+            "tcp_ports": (server.tcp_port,),
+        }
+    }
+
+
+@pytest.fixture
+async def fake_rtc() -> AsyncIterator[FakeRtcStation]:
+    """The camera's loopback WebRTC link, for a firmware the eufy app reaches it on so."""
+    server = FakeRtcStation(serial=SN)
+    server.station.params = {48: {1224: "1", 1101: "61", 1142: "-27"}, 255: {1216: "Solo"}}
+    await server.start()
+    yield server
+    await server.close()
+    assert server.refused == []
+
+
 @pytest.mark.parametrize(
     ("firmware", "unknown", "forgotten"),
     [
@@ -3527,7 +3562,7 @@ def _no_ptz_capability(monkeypatch: pytest.MonkeyPatch, capability: Capability) 
         ),
         ("3.3.9.9", Capability.PTZ_CONTROL, _STEP_ROWS),
         ("3.3.9.9", Capability.PTZ_ZOOM, {("number", "live_zoom")}),
-        ("3.4.0.0", None, set(_PTZ_ROWS)),
+        (_WEBRTC_FIRMWARE, None, set(_PTZ_ROWS)),
     ],
     ids=["over-p2p", "no-live-stream", "no-pan-tilt-control", "no-zoom", "over-webrtc"],
 )
@@ -3536,22 +3571,30 @@ async def test_setup_forgets_the_pan_tilt_rows_the_platforms_no_longer_build(
     fake_cloud,
     seed_warm_cache,
     built_clients,
+    client_options,
     fake_station,
+    fake_rtc,
     monkeypatch,
     firmware: str,
     unknown: str | Capability | None,
     forgotten: set[tuple[str, str]],
 ):
     """An earlier setup's pan/tilt and preset rows are removed where the grade they rest
-    on reads unknown: a firmware the eufy app streams over WebRTC, no live stream, no
-    pan/tilt control, no zoom. Rows of another entry and other rows of the camera stay."""
+    on reads unknown: a firmware the eufy app reaches the camera on only over WebRTC (then
+    served with the WebRTC stations option), no live stream, no pan/tilt control, no zoom.
+    Rows of another entry and other rows of the camera stay."""
     fake_cloud.devices[0]["main_sw_version"] = firmware
+    options = {}
+    if firmware == _WEBRTC_FIRMWARE:
+        fake_cloud.devices[0] |= _rtc_inputs()
+        client_options.update(_rtc_options(fake_rtc))
+        options = {CONF_WEBRTC_STATIONS: True}
     if unknown == "live":
         _no_live_stream(monkeypatch)
     elif isinstance(unknown, Capability):
         _no_ptz_capability(monkeypatch, unknown)
     seed_warm_cache()
-    entry = add_entry(hass)
+    entry = add_entry(hass, options=options)
     other = MockConfigEntry(domain=DOMAIN, unique_id="other@example.invalid")
     other.add_to_hass(hass)
     registry = er.async_get(hass)

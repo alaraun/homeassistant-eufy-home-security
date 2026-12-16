@@ -123,9 +123,10 @@ CONF_COUNTRY: Final = "country"
 # region: a home shared from an account in another country is listed only under that
 # country. A change reloads the entry and asks every login scope once.
 CONF_EXTRA_COUNTRIES: Final = "extra_countries"
-# Off by default, experimental: builds the stations the eufy app reaches only over WebRTC
-# (the library's ``rtc``; guard mode, settings and events, no media). Off leaves them
-# skipped with a repair. A change reloads the entry.
+# Off by default, experimental: builds the stations the eufy app reaches only over WebRTC,
+# cameras, doorbells and locks on their own included (the library's ``rtc``; guard mode,
+# settings and events, no media). Off leaves them skipped with a repair. A change reloads
+# the entry.
 CONF_WEBRTC_STATIONS: Final = "webrtc_stations"
 # The wait before a failed first push start is tried again, doubling up to the cap.
 # The library restarts a listener that has listened once by itself.
