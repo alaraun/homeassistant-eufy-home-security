@@ -32,6 +32,20 @@ sit in nine collapsible sections.
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
 
+## Disabling standalone devices
+
+If a standalone camera is not needed in Home Assistant, disable its device under
+**Settings → Devices & services → Devices**. The affected account entry reloads
+and no longer attempts to connect to that camera, while retaining its device and
+entity registry entries. This also applies to cameras shared between eufy accounts.
+
+The reload may briefly interrupt other devices served by the same account.
+Disabling an individual camera paired with a HomeBase does not stop the HomeBase's
+connection.
+
+Re-enable the device to use it again. Reload the integration if Home Assistant
+does not reload it automatically.
+
 ## Alarm panel
 
 - Arm Home, arm Away and disarm go to the HomeBase directly, over its P2P session; the
