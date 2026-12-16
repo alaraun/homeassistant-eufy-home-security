@@ -80,7 +80,8 @@ stays the same. A repair that lists cameras, stations, devices or invitations sh
 again once that list changes, an entry added or one gone; any repair shows again after
 it cleared and comes back (Home Assistant forgets an ignore once the repair is
 withdrawn). An ignored repair of a device no longer in the account is kept, hidden,
-until the integration entry is removed.
+until the integration entry is removed; one of a standalone device disabled in Home
+Assistant, until the device is enabled again.
 
 | Issue | Meaning | Fix |
 |---|---|---|
