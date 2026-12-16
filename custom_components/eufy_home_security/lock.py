@@ -27,12 +27,13 @@ where its ``lock_control`` says the lock is writable; elsewhere they raise
 ``errors.lock_not_writable`` with the library's reason and send nothing. A command runs as
 a background task of the entry and the service call waits for it: it ends once the lock
 reports the asked state, or with the library's error. The library caps the whole call,
-connect and send included, at ``LOCK_COMMAND_TIMEOUT_SECONDS`` (75 s) and keeps the eufy
-app's waits within it (20 s for the lock's answer, 30 s for its state), so an automation
-step waits up to 75 s. A second lock or unlock of the same lock while a command runs is
-refused before anything is sent. A caller that stops waiting leaves the command running.
-The shown state is always the lock's reading, never the call's return. The entry's unload
-cancels a waiting command, as it does every background task of the entry.
+connect and send included, at ``LOCK_COMMAND_TIMEOUT_SECONDS`` (95 s) and keeps the eufy
+app's waits within it (20 s for the station's result, 20 s for the lock's answer, 30 s for
+its state), so an automation step waits up to 95 s. A second lock or unlock of the same
+lock while a command runs is refused before anything is sent. A caller that stops waiting
+leaves the command running. The shown state is always the lock's reading, never the call's
+return. The entry's unload cancels a waiting command, as it does every background task of
+the entry.
 
 States map as the library's guide suggests: passage mode shows unlocked, privacy mode
 locked, a bolt stopped between its positions or a reported fault jammed; initial,

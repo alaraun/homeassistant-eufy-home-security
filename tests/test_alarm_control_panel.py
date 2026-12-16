@@ -54,6 +54,7 @@ from eufy_home_security import (
     UnsupportedError,
 )
 from eufy_home_security.p2p import FrameType
+from eufy_home_security.p2p import session as session_module
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from homeassistant.components.alarm_control_panel import ATTR_CODE_FORMAT
 from homeassistant.components.alarm_control_panel import DOMAIN as ALARM_DOMAIN
@@ -248,6 +249,36 @@ async def test_the_panel_shows_arming_or_disarming_until_the_applied_mode(
     await call_panel(hass, SERVICE_ALARM_DISARM, entity_id)
     await hass.async_block_till_done()
     assert states == ["disarming", "disarmed"]
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_an_arm_answered_after_the_reply_wait_is_applied_without_a_read_back(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The arm's receipt and result come after the library's reply wait but inside its
+    result wait (both shortened here): the result answers the arm, the panel shows the
+    applied mode, and the mode is not read back."""
+    monkeypatch.setattr(session_module, "COMMAND_TIMEOUT", 0.2)
+    monkeypatch.setattr(session_module, "COMMAND_RESULT_TIMEOUT", 3.0)
+    fake_station.mode_reports = False
+    fake_station.arm_result_delay = 0.5
+    entry = await set_up_warm(hass, seed_warm_cache)
+    entity_id = panel_entity_id(hass)
+    queries = fake_station.param_queries
+    states = record_states(hass, entity_id)
+
+    await call_panel(hass, SERVICE_ALARM_ARM_HOME, entity_id)
+    await hass.async_block_till_done()
+
+    assert states == ["arming", "armed_home"]
+    assert fake_station.guard_mode == GuardMode.HOME
+    assert fake_station.param_queries == queries
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

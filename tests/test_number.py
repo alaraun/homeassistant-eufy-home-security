@@ -512,6 +512,47 @@ async def test_two_number_writes_in_a_row_end_at_the_last_value(
     await hass.async_block_till_done()
 
 
+class _BusyFirst(dict[int, int]):
+    """A scalar refusal table that answers the first scalar asked about busy (code 1)."""
+
+    busy = True
+
+    def get(self, key: int, default: int | None = None) -> int | None:  # type: ignore[override]
+        if self.busy:
+            self.busy = False
+            return 1
+        return default
+
+
+async def test_a_second_number_write_behind_a_busy_first_one_ends_at_the_second_value(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A slider moved twice quickly, the first write answered busy: the library sends that
+    write once more before the second, so the station and the entity end at the second."""
+    seed_setting(fake_station, _CLIP_LENGTH, 30)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    entity_id = entity_id_for(hass, NUMBER_DOMAIN, SYNTHETIC.camera_sn, _CLIP_LENGTH)
+    sent_before = len(fake_station.ecb_received)
+    fake_station.refused_scalars = _BusyFirst()
+
+    first = hass.async_create_task(set_number(hass, entity_id, 20))
+    await asyncio.sleep(0)
+    await set_number(hass, entity_id, 40)
+    await first
+    await hass.async_block_till_done()
+
+    writes = fake_station.ecb_received[sent_before:]
+    assert [value for _type, _channel, value in writes] == [20, 20, 40]
+    assert fake_station.params[_CAMERA_CHANNEL][setting_param(_CLIP_LENGTH)] == "40"
+    assert state_of(hass, entity_id) == "40"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_writing_a_number_the_value_it_already_holds_leaves_it_at_that_value(
     hass: HomeAssistant,
     fake_station: FakeStation,

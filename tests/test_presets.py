@@ -5,10 +5,11 @@ import base64
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
+from typing import Any, Final
 
 import pytest
 from conftest import (
@@ -41,13 +42,10 @@ from eufy_home_security import (
 from eufy_home_security.devices import Capability, Evidence, Support
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
-from eufy_home_security.station import (
-    LENS_READ_TIMEOUT,
-    PRESET_SETTLE_SECONDS,
-    PTZ_BUSY_ATTEMPTS,
-    PTZ_BUSY_DELAY,
-)
+from eufy_home_security.p2p.session import core as session_core
+from eufy_home_security.station import LENS_READ_TIMEOUT, PRESET_SETTLE_SECONDS
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
+from eufy_home_security.testing.rtc import LICENSE, FakeRtcStation
 from homeassistant.components.image import async_get_image
 from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -72,6 +70,7 @@ from custom_components.eufy_home_security import (
     streaming,
 )
 from custom_components.eufy_home_security.const import (
+    CONF_WEBRTC_STATIONS,
     DOMAIN,
     PRESET_CAPTURE_TIMEOUT_SECONDS,
     PRESET_REFRESH_TIMEOUT_SECONDS,
@@ -200,20 +199,32 @@ async def test_a_cold_cache_gives_a_ptz_camera_only_the_refresh_presets_button(
 CAP_MARGIN = 5.0
 
 
-def _slot_query() -> float:
-    """The library's worst case for one slot query: every attempt's busy answer at the
-    command bound, with the pauses between them."""
-    return (
-        PTZ_BUSY_ATTEMPTS * session_module.COMMAND_TIMEOUT
-        + (PTZ_BUSY_ATTEMPTS - 1) * PTZ_BUSY_DELAY
-    )
+def _after_a_live_stop() -> float:
+    """The library's worst case for a preset recipe sent while a live stop is pending: the
+    stop's receipt wait, then the recipe's result wait from its send. A busy answer is sent
+    once more only within the resend window of the call, which the stop wait is part of, and
+    a notify-answered recipe's request timeout also runs from the call: both end inside it."""
+    stop = session_module.MEDIA_STOP_RECEIPT_WAIT
+    result = session_module.COMMAND_RESULT_TIMEOUT
+    assert session_core.RESULT_RESEND_WINDOW <= stop
+    assert session_module.REQUEST_TIMEOUT <= stop + result
+    return stop + result
+
+
+def _reread() -> float:
+    """The library's worst case for the preset re-read on a running stream (no stop
+    pending): the request timeout from the call, which covers a busy answer within the
+    resend window and its resend's result wait."""
+    resend = session_core.RESULT_RESEND_WINDOW + session_module.COMMAND_RESULT_TIMEOUT
+    assert resend <= session_module.REQUEST_TIMEOUT
+    return session_module.REQUEST_TIMEOUT
 
 
 def test_the_slot_read_cap_covers_the_librarys_stop_receipt_wait_and_query() -> None:
     """At the real constants: the library's wait for a pending live stop's receipt and
-    one slot query, its busy retries included, fit under the cap, a few seconds below it."""
-    assert PRESET_REFRESH_TIMEOUT_SECONDS == 57
-    bound = session_module.MEDIA_STOP_RECEIPT_WAIT + _slot_query()
+    one slot query, its busy resend included, fit under the cap, a few seconds below it."""
+    assert PRESET_REFRESH_TIMEOUT_SECONDS == 44
+    bound = _after_a_live_stop()
     assert 0 < PRESET_REFRESH_TIMEOUT_SECONDS - bound <= CAP_MARGIN
 
 
@@ -221,20 +232,67 @@ def test_the_preset_capture_cap_covers_the_stop_receipt_wait_and_the_reread() ->
     """At the real constants: the go-to after a pending live stop, on a multi-camera open
     behind a HomeBase 3 the lens read (its timeout and the parameter settle), the preset
     stream's drain and first frame (the settle falls inside it), then the preset re-read
-    on that stream (no stop pending), its busy retries included, fit under the cap, a few
+    on that stream (no stop pending), busy resends included, fit under the cap, a few
     seconds below it."""
-    assert PRESET_CAPTURE_TIMEOUT_SECONDS == 97
+    assert PRESET_CAPTURE_TIMEOUT_SECONDS == 109
     assert PRESET_SETTLE_SECONDS <= session_module.MEDIA_LIVE_FIRST_FRAME_TIMEOUT
     bound = (
-        session_module.MEDIA_STOP_RECEIPT_WAIT
-        + session_module.COMMAND_TIMEOUT
+        _after_a_live_stop()
         + LENS_READ_TIMEOUT
         + session_module.PARAM_SETTLE
         + session_module.MEDIA_DRAIN_MAX
         + session_module.MEDIA_LIVE_FIRST_FRAME_TIMEOUT
-        + _slot_query()
+        + _reread()
     )
     assert 0 < PRESET_CAPTURE_TIMEOUT_SECONDS - bound <= CAP_MARGIN
+
+
+@pytest.mark.parametrize("job", ["capture", "refresh"])
+async def test_each_preset_job_is_cut_at_its_own_cap(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    fast_settle,
+    monkeypatch,
+    caplog,
+    job: str,
+):
+    """A preset capture is bounded by PRESET_CAPTURE_TIMEOUT_SECONDS and a slot read by
+    PRESET_REFRESH_TIMEOUT_SECONDS: a library call that never returns ends at its own cap."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    refresh = entity_id_for(hass, "button", SN, "refresh_presets")
+    await hass.services.async_call("button", "press", {"entity_id": refresh}, blocking=True)
+    registry = er.async_get(hass)
+    await wait_until(
+        lambda: registry.async_get_entity_id("image", DOMAIN, f"{SN}_preset_2_image") is not None
+    )
+    await hass.async_block_till_done()
+
+    async def never(*_args: object, **_kwargs: object) -> None:
+        await asyncio.Event().wait()
+
+    short, long = 0.2, 30.0
+    capture = job == "capture"
+    monkeypatch.setattr(presets, "PRESET_CAPTURE_TIMEOUT_SECONDS", short if capture else long)
+    monkeypatch.setattr(presets, "PRESET_REFRESH_TIMEOUT_SECONDS", long if capture else short)
+    monkeypatch.setattr(
+        Station, "async_preset_image" if capture else "async_refresh_presets", never
+    )
+    caplog.set_level(logging.DEBUG, logger="custom_components.eufy_home_security")
+    target = entity_id_for(hass, "button", SN, "preset_1_capture") if capture else refresh
+    await hass.services.async_call("button", "press", {"entity_id": target}, blocking=True)
+    needle = "Preset 1 of" if capture else "Refresh presets of"
+    await wait_until(
+        lambda: any(
+            needle in r.getMessage() and "failed" in r.getMessage() for r in caplog.records
+        ),
+        timeout=3,
+    )
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
 
 
 async def test_refresh_presets_reads_the_slots_once_and_adds_the_entities(
@@ -354,6 +412,49 @@ async def test_a_capture_press_shows_the_preset_image(
     assert state_of(hass, entity_id_for(hass, "image", SN, "preset_2_image")) == "unknown"
 
     assert entry.runtime_data.presets.image_for(SN, 1) is not None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_busy_go_to_is_sent_once_more_at_once_and_the_capture_lands(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station, fast_settle
+):
+    """A camera still moving answers the go-to with code 1: the library sends it once more at
+    once, the second answer stands, and the preset image is captured."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await hass.services.async_call(
+        "button",
+        "press",
+        {"entity_id": entity_id_for(hass, "button", SN, "refresh_presets")},
+        blocking=True,
+    )
+    registry = er.async_get(hass)
+    await wait_until(
+        lambda: registry.async_get_entity_id("image", DOMAIN, f"{SN}_preset_2_image") is not None
+    )
+    await hass.async_block_till_done()
+    image_1 = entity_id_for(hass, "image", SN, "preset_1_image")
+    button_1 = entity_id_for(hass, "button", SN, "preset_1_capture")
+
+    answered: list[float] = []
+    codes = iter([1])
+
+    def busy_once() -> int:
+        answered.append(time.monotonic())
+        return next(codes, 0)
+
+    fake_station.doorbell_receipt_code = busy_once
+    await hass.services.async_call("button", "press", {"entity_id": button_1}, blocking=True)
+    await wait_until(lambda: state_of(hass, image_1) != "unknown", timeout=15)
+    await hass.async_block_till_done()
+
+    gotos = [p for p in fake_station.doorbell_payloads if p.get("commandType") == 6035]
+    assert [p["data"]["value"] for p in gotos] == [1, 1]
+    assert fake_station.preset_gotos == [1]  # only the resend was taken
+    assert answered[1] - answered[0] < 1.0  # at once, no pause before the resend
+    img = await async_get_image(hass, image_1)
+    assert img.content.startswith(FOUR_K_JPEG_PREFIX)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -3466,6 +3567,42 @@ def _no_ptz_capability(monkeypatch: pytest.MonkeyPatch, capability: Capability) 
     monkeypatch.setattr(Station, "ptz_support", support)
 
 
+# A T8170 firmware the eufy app reaches the camera on only over WebRTC (its serial's 7th
+# character is not 2).
+_WEBRTC_FIRMWARE: Final = "3.4.0.0"
+
+
+def _rtc_inputs() -> dict[str, Any]:
+    """The device-list fields a station's WebRTC link needs."""
+    return {"p2p_license": LICENSE, "signaling_servers": ["127.0.0.1"], "webrtc_sdk_version": "1.0"}
+
+
+def _rtc_options(server: FakeRtcStation) -> dict[str, Any]:
+    """The library's test seam that points the WebRTC link at the loopback fake."""
+    return {
+        "_rtc_options": {
+            "ice_factory": server.ice_factory,
+            "signaling_port": server.port,
+            "tcp_ports": (server.tcp_port,),
+        }
+    }
+
+
+@pytest.fixture
+async def fake_rtc(request: pytest.FixtureRequest) -> AsyncIterator[FakeRtcStation | None]:
+    """The camera's loopback WebRTC link, started only for a firmware the eufy app reaches
+    it on so (the test's ``firmware``)."""
+    if request.getfixturevalue("firmware") != _WEBRTC_FIRMWARE:
+        yield None
+        return
+    server = FakeRtcStation(serial=SN)
+    server.station.params = {48: {1224: "1", 1101: "61", 1142: "-27"}, 255: {1216: "Solo"}}
+    await server.start()
+    yield server
+    await server.close()
+    assert server.refused == []
+
+
 @pytest.mark.parametrize(
     ("firmware", "unknown", "forgotten"),
     [
@@ -3477,7 +3614,7 @@ def _no_ptz_capability(monkeypatch: pytest.MonkeyPatch, capability: Capability) 
         ),
         ("3.3.9.9", Capability.PTZ_CONTROL, _STEP_ROWS),
         ("3.3.9.9", Capability.PTZ_ZOOM, {("number", "live_zoom")}),
-        ("3.4.0.0", None, set(_PTZ_ROWS)),
+        (_WEBRTC_FIRMWARE, None, set(_PTZ_ROWS)),
     ],
     ids=["over-p2p", "no-live-stream", "no-pan-tilt-control", "no-zoom", "over-webrtc"],
 )
@@ -3486,22 +3623,30 @@ async def test_setup_forgets_the_pan_tilt_rows_the_platforms_no_longer_build(
     fake_cloud,
     seed_warm_cache,
     built_clients,
+    client_options,
     fake_station,
+    fake_rtc,
     monkeypatch,
     firmware: str,
     unknown: str | Capability | None,
     forgotten: set[tuple[str, str]],
 ):
     """An earlier setup's pan/tilt and preset rows are removed where the grade they rest
-    on reads unknown: a firmware the eufy app streams over WebRTC, no live stream, no
-    pan/tilt control, no zoom. Rows of another entry and other rows of the camera stay."""
+    on reads unknown: a firmware the eufy app reaches the camera on only over WebRTC (then
+    served with the WebRTC stations option), no live stream, no pan/tilt control, no zoom.
+    Rows of another entry and other rows of the camera stay."""
     fake_cloud.devices[0]["main_sw_version"] = firmware
+    options = {}
+    if fake_rtc is not None:
+        fake_cloud.devices[0] |= _rtc_inputs()
+        client_options.update(_rtc_options(fake_rtc))
+        options = {CONF_WEBRTC_STATIONS: True}
     if unknown == "live":
         _no_live_stream(monkeypatch)
     elif isinstance(unknown, Capability):
         _no_ptz_capability(monkeypatch, unknown)
     seed_warm_cache()
-    entry = add_entry(hass)
+    entry = add_entry(hass, options=options)
     other = MockConfigEntry(domain=DOMAIN, unique_id="other@example.invalid")
     other.add_to_hass(hass)
     registry = er.async_get(hass)

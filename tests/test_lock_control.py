@@ -44,6 +44,9 @@ from eufy_home_security.lock_commands.control import (
     LOCK_PUBLISH_TIMEOUT,
     NOT_SELECTED_FOR_MQTT,
 )
+from eufy_home_security.p2p import session as session_module
+from eufy_home_security.p2p.session import core as session_core
+from eufy_home_security.p2p.xzyh import FrameType
 from eufy_home_security.station import lock_control as lock_control_module
 from eufy_home_security.testing import FakeCloud, FakeLock, FakeStation, camera_device
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
@@ -723,12 +726,26 @@ async def test_the_librarys_bound_ends_an_unanswered_command_as_a_timeout(
         assert len(fake_lock.received) == sent
 
 
-def test_the_command_bound_covers_the_librarys_waits_on_both_paths() -> None:
-    """Over MQTT: the broker's take (a connect included), the lock's answer and its state;
-    the station path's answer and state waits are within that, with room for its connect
-    and the lock's key."""
-    mqtt = LOCK_PUBLISH_TIMEOUT + LOCK_ANSWER_TIMEOUT + LOCK_CONFIRM_TIMEOUT
-    assert LOCK_COMMAND_TIMEOUT_SECONDS > mqtt > LOCK_ANSWER_TIMEOUT + LOCK_CONFIRM_TIMEOUT
+# How far above the library's worst case a lock command's cap may sit: more is a cap that
+# no longer tracks the library's waits.
+CAP_MARGIN: Final = 5.0
+
+
+def test_the_command_cap_covers_the_librarys_waits_on_both_paths() -> None:
+    """At the real constants, over a station: the wait for a pending live stop's receipt,
+    the command's channel-0 result, the lock's answer and its state fit under the cap, a
+    few seconds below it. A busy result resent at once (only within the resend window,
+    which ends inside the stop wait) and the MQTT path (the broker's take, the answer, the
+    state) are shorter. The session's connect and the lock's key, held after the first
+    fetch, add nothing on a station that is up."""
+    assert LOCK_COMMAND_TIMEOUT_SECONDS == 95
+    stop = session_module.MEDIA_STOP_RECEIPT_WAIT
+    result = session_module.result_timeout(FrameType.CMD_TRANSFER)
+    assert session_module.COMMAND_TIMEOUT <= result
+    assert session_core.RESULT_RESEND_WINDOW <= stop
+    bound = stop + result + LOCK_ANSWER_TIMEOUT + LOCK_CONFIRM_TIMEOUT
+    assert LOCK_PUBLISH_TIMEOUT + LOCK_ANSWER_TIMEOUT + LOCK_CONFIRM_TIMEOUT <= bound
+    assert 0 < LOCK_COMMAND_TIMEOUT_SECONDS - bound <= CAP_MARGIN
 
 
 async def test_a_caller_that_stops_waiting_leaves_the_command_running(

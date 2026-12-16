@@ -260,8 +260,9 @@ def build_client(
     sends Home Assistant's time zone, as the eufy app sends the phone's.
     ``local_networks`` are this host's networks (:func:`async_local_networks`), passed
     only by entry setup; ``None`` leaves the library to read the host's interfaces.
-    ``rtc`` builds the stations the eufy app reaches only over WebRTC (the entry's
-    experimental option); a flow's client keeps the library default.
+    ``rtc`` builds the stations, cameras, doorbells and locks on their own included, that
+    the eufy app reaches only over WebRTC (the entry's experimental option); a flow's
+    client keeps the library default.
     """
     return EufySecurity(
         async_get_clientsession(hass),

@@ -17,12 +17,13 @@
   and there is no relay. Checked with standalone cameras: a mains camera on another
   subnet behind a router and a battery camera at another site; a HomeBase off the LAN
   is not tested.
-- A station the eufy app reaches only over WebRTC (the experimental
-  [WebRTC stations](usage.md#webrtc-stations) option) is reached through eufy's WebRTC
-  signaling server, as the eufy app does, and then over a direct or relayed connection
-  the two sides agree on. It needs a working eufy session and the internet. The same
-  holds for the live view and live image of a camera the eufy app streams over WebRTC
-  behind a HomeBase 3 or HomeBase Mini, with that option on. Not tested on hardware.
+- A station, or a camera, doorbell or lock on its own, that the eufy app reaches only
+  over WebRTC (the experimental [WebRTC stations](usage.md#webrtc-stations) option) is
+  reached through eufy's WebRTC signaling server, as the eufy app does, and then over a
+  direct or relayed connection the two sides agree on. It needs a working eufy session
+  and the internet. The same holds for the live view and live image of a camera the eufy
+  app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, with that option on. Not
+  tested on hardware.
 - **Home Assistant Container**: use `network_mode: host`. A bridge network does not
   see the LAN broadcast: its stations then connect through eufy's servers, slower and
   only while the internet is up.
