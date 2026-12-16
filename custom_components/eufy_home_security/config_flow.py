@@ -1040,13 +1040,18 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     def _take_held(self) -> tuple[runtime.PendingVerification, ConfigEntry | None] | None:
-        """The held sign-in, now released by the flow, and the entry this flow unloaded."""
+        """The held sign-in, now released by the flow, and the entry this flow unloaded.
+
+        The entry is looked up, not required: Home Assistant removes an entry before it
+        aborts the entry's reauth flow, and the client must be closed then too.
+        """
         pending, self._pending = self._pending, None
         if pending is None:
             return None
         entry: ConfigEntry | None = None
-        if self.source != SOURCE_USER and self._unloaded_entry:
-            entry = self._flow_entry()
+        entry_id = self.context.get("entry_id")
+        if self.source != SOURCE_USER and self._unloaded_entry and entry_id:
+            entry = self.hass.config_entries.async_get_entry(entry_id)
             self._unloaded_entry = False
         return pending, entry
 

@@ -1125,6 +1125,39 @@ async def test_an_entry_set_up_meanwhile_gets_no_answer_and_no_fetch_beside_it(
     await _unload_all(hass)
 
 
+@pytest.mark.parametrize("code_first", [False, True], ids=["captcha", "code"])
+async def test_removing_the_entry_at_a_reauth_challenge_closes_the_client(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    client_events: list[tuple[Any, ...]],
+    caplog: pytest.LogCaptureFixture,
+    code_first: bool,
+) -> None:
+    """Home Assistant removes the entry, then aborts its reauth flow: the flow's client
+    is closed with no error, and nothing is set up for the removed entry."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    fake = captcha(monkeypatch, fake_cloud)
+    fake.code_first = code_first
+    result = await entry.start_reauth_flow(hass)
+    result = await _submit(hass, result, {CONF_PASSWORD: NEW_PASSWORD})
+    assert result["step_id"] == ("verify_code" if code_first else "captcha")
+    flow_client = len(built_clients) - 1
+    built = len(built_clients)
+
+    with caplog.at_level(logging.WARNING):
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert ("close", flow_client) in client_events
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert hass.config_entries.flow.async_progress() == []
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    assert len(built_clients) == built
+
+
 async def test_the_captcha_step_reached_without_a_challenge_goes_to_the_first_step(
     hass: HomeAssistant, fake_cloud: FakeCloud, built_clients: list[EufySecurity]
 ) -> None:
