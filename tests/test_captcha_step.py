@@ -879,10 +879,13 @@ async def test_a_picture_with_line_breaks_is_shown_without_them(
 @pytest.mark.parametrize(
     ("image", "shape"),
     [
-        ("data:text/html;base64,PGI+SECRETBODYxyz", "prefix data:text/html;base64"),
-        ("https://example.com/SECRETBODY.png", "prefix none"),
-        ("data:image/png;base64,SECRET BODY%%", "outside base64 True"),
-        ("<img src=x onerror=SECRETBODY>,x", "prefix other"),
+        (
+            "data:text/html;base64,PGI+SECRETBODYxyz",
+            "prefix data:text/html;base64, whitespace False, outside base64 False",
+        ),
+        ("https://example.com/SECRETBODY.png", "prefix none, whitespace False"),
+        ("data:image/png;base64,SECRET BODY%%", "whitespace True, outside base64 True"),
+        ("<img src=x onerror=SECRETBODY>,x", "prefix other, whitespace True"),
     ],
 )
 async def test_a_refused_picture_logs_its_shape_and_never_its_content(
