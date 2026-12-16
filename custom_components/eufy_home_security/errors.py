@@ -20,11 +20,14 @@ reports names a paired device's target with the device's name in front
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import ip_address
+from itertools import combinations
 from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.const import CONF_EMAIL
@@ -93,6 +96,7 @@ from eufy_home_security import (
     redact_serial,
 )
 from eufy_home_security.cloud.const import LOGIN_BUDGET, LOGIN_BUDGET_WINDOW_SECONDS, scope_country
+from eufy_home_security.detection_delivery import table_mode
 from eufy_home_security.devices import Support, product_name
 
 from . import detections
@@ -1516,7 +1520,8 @@ def raise_key_unusable_issue(hass: HomeAssistant, entry: ConfigEntry[Any], seria
     eufy serves no key for the station's connection method, and the same on every
     fetch, so the library fetches nothing again and no fix flow is offered. Not fixable and not
     persistent; the id is per device. Cleared when the station connects, and with
-    every setup attempt, which decides afresh. A "fetched the key again" notice of the
+    every setup attempt, which decides afresh, unless ignored (an ignore outlives it,
+    :func:`delete_reload_scoped_issues`). A "fetched the key again" notice of the
     station goes: that fetch brought no usable key.
     """
     device = _station_device(hass, entry, serial)
@@ -1551,8 +1556,9 @@ def raise_connection_unsupported_issue(
 
     No key fetch, sign-in, reset or retry changes the reply, so no fix flow is offered.
     Not fixable and not persistent; the id is per device. Cleared when the station
-    connects (a firmware that answers in a readable form), and with every setup attempt.
-    The reply's ``length`` and ``version`` are placeholders, for a report.
+    connects (a firmware that answers in a readable form), and with every setup attempt
+    unless ignored (:func:`delete_reload_scoped_issues`). The reply's ``length`` and
+    ``version`` are placeholders, for a report.
     """
     device = _station_device(hass, entry, serial)
     if device is None:
@@ -1637,7 +1643,8 @@ def raise_cipher_unavailable_issue(
     at most once an hour per client, so no fix flow is offered: the share or the
     station's binding needs the owner. Not fixable and not persistent; the id is per
     device, so a repeat changes nothing. Cleared when the station connects, and with
-    the entry's unload, since a reload asks the cloud once more.
+    the entry's unload unless ignored, since a reload asks the cloud once more
+    (:func:`delete_reload_scoped_issues`).
     """
     device = _station_device(hass, entry, serial)
     if device is None:
@@ -1671,7 +1678,7 @@ def raise_cipher_key_missing_issue(
 
     ``CipherKeyMissingError``: records for the cipher the station named, none holding a
     key. As :func:`raise_cipher_unavailable_issue`: not fixable, not persistent, one per
-    device, cleared when the station connects and with the entry's unload.
+    device, cleared when the station connects and with the entry's unload unless ignored.
     """
     device = _station_device(hass, entry, serial)
     if device is None:
@@ -1793,8 +1800,9 @@ def raise_recordings_pin_protected_issue(
     The remedy is in the eufy app, so not fixable; a WARNING, not persistent, one per
     camera's device. Raised again by each such recording the sync gives up; withdrawn when
     a later recording of the camera is stored (:func:`delete_recordings_pin_protected_issue`)
-    and with the entry's unload and every setup attempt (:func:`delete_reload_scoped_issues`);
-    the recordings given up before do not raise it again.
+    and, unless ignored, with the entry's unload and every setup attempt
+    (:func:`delete_reload_scoped_issues`); the recordings given up before do not raise it
+    again.
     """
     device = _station_device(hass, entry, device_sn)
     if device is None:
@@ -1845,8 +1853,9 @@ def raise_pictures_video_encrypted_issue(
 
     The remedy is in the eufy app, so not fixable; a WARNING, not persistent, one per
     camera's device. Raised again by each such picture; withdrawn when a later event picture
-    of the camera is shown (:func:`delete_pictures_video_encrypted_issue`) and with the
-    entry's unload and every setup attempt (:func:`delete_reload_scoped_issues`).
+    of the camera is shown (:func:`delete_pictures_video_encrypted_issue`) and, unless
+    ignored, with the entry's unload and every setup attempt
+    (:func:`delete_reload_scoped_issues`).
     """
     device = _station_device(hass, entry, device_sn)
     if device is None:
@@ -1883,7 +1892,43 @@ def delete_pictures_video_encrypted_issue(
         )
 
 
-def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
+_CASE_DIGEST: Final = re.compile(r"_[0-9a-f]{8}$")
+
+
+def case_issue_id(base: str, members: Iterable[str]) -> str:
+    """``base`` with the digest of the case's ``members``: 8 hex of the sha256 of them,
+    sorted. Home Assistant keeps an ignore for an issue id whatever else changes, so the
+    id names the case: the same members keep their ignore across restarts, and any
+    change (one added or one gone) is a new id that shows again. ``members`` are
+    redacted forms only: a diagnostics download lists the id, and a digest of a raw
+    serial falls to a search over the part its redacted form hides."""
+    joined = "\n".join(sorted(members))
+    return f"{base}_{hashlib.sha256(joined.encode()).hexdigest()[:8]}"
+
+
+def case_issue(hass: HomeAssistant, base: str) -> ir.IssueEntry | None:
+    """The issue of ``base`` in the registry, whatever its case digest; None without one."""
+    for (domain, issue_id), issue in ir.async_get(hass).issues.items():
+        if domain == DOMAIN and issue_id.startswith(f"{base}_") and _CASE_DIGEST.search(issue_id):
+            return issue
+    return None
+
+
+def _replace_case_issues(hass: HomeAssistant, prefix: str, issue_id: str | None) -> None:
+    """Delete the issues whose id starts with ``prefix`` other than ``issue_id``, ignored
+    ones too: the user has not seen the case they now stand for."""
+    stale = [
+        other
+        for domain, other in ir.async_get(hass).issues
+        if domain == DOMAIN and other.startswith(prefix) and other != issue_id
+    ]
+    for other in stale:
+        ir.async_delete_issue(hass, DOMAIN, other)
+
+
+def delete_reload_scoped_issues(
+    hass: HomeAssistant, entry: ConfigEntry[Any], *, keep_ignored: bool = True
+) -> None:
     """Delete the entry's account-id-mismatch, cipher-unavailable, cipher-key-missing,
     key-unusable, connection-unsupported, no-devices, pending-invitations, login-limited,
     push-needed, mode-holds-detections, PIN-protected-recordings, Video-Encryption-pictures
@@ -1895,27 +1940,54 @@ def delete_reload_scoped_issues(hass: HomeAssistant, entry: ConfigEntry[Any]) ->
     than through the device registry, whose rows can already be gone at removal. A
     later setup then decides afresh from the stations' own stamps and keys and the
     cached device list. Logs nothing.
+
+    With ``keep_ignored`` (unload and setup; entry removal passes False) an ignored issue
+    stays, so the ignore outlives a reload or restart (Home Assistant drops the dismissal
+    of a deleted issue): the next check raises it again, still ignored, or withdraws it
+    once its condition has cleared. The account-id-mismatch and login-limited issues go
+    even when ignored: only a new setup withdraws the first, and the unload stops the
+    timer that withdraws the second. So does an ignored issue of a kind whose id carries
+    its case (:func:`case_issue_id`) in an id without one, from an earlier version.
     """
-    prefixes = (
+    always = (
         account_id_mismatch_issue_id(entry.entry_id, ""),
+        login_limited_issue_id(entry.entry_id),
+    )
+    prefixes = (
         cipher_unavailable_issue_id(entry.entry_id, ""),
         cipher_key_missing_issue_id(entry.entry_id, ""),
         key_unusable_issue_id(entry.entry_id, ""),
         connection_unsupported_issue_id(entry.entry_id, ""),
         no_devices_issue_id(entry.entry_id),
-        pending_invites_issue_id(entry.entry_id),
-        login_limited_issue_id(entry.entry_id),
-        push_needed_issue_id(entry.entry_id),
+        pending_invites_issue_base(entry.entry_id),
+        push_needed_issue_base(entry.entry_id),
         mode_holds_detections_issue_prefix(entry.entry_id),
         recordings_pin_protected_issue_id(entry.entry_id, ""),
         pictures_video_encrypted_issue_id(entry.entry_id, ""),
-        *(skipped_devices_issue_id(entry.entry_id, key) for key in _SKIP_ISSUE_KEYS),
+        *(skipped_devices_issue_base(entry.entry_id, key) for key in _SKIP_ISSUE_KEYS),
+    )
+    cases = (
+        pending_invites_issue_base(entry.entry_id),
+        push_needed_issue_base(entry.entry_id),
+        mode_holds_detections_issue_prefix(entry.entry_id),
+        *(skipped_devices_issue_base(entry.entry_id, key) for key in _SKIP_ISSUE_KEYS),
     )
     cancel_login_limited_expiry(hass, entry.entry_id)
     stale = [
         issue_id
-        for domain, issue_id in ir.async_get(hass).issues
-        if domain == DOMAIN and issue_id.startswith(prefixes)
+        for (domain, issue_id), issue in ir.async_get(hass).issues.items()
+        if domain == DOMAIN
+        and (
+            issue_id.startswith(always)
+            or (
+                issue_id.startswith(prefixes)
+                and not (
+                    keep_ignored
+                    and issue.dismissed_version is not None
+                    and (not issue_id.startswith(cases) or _CASE_DIGEST.search(issue_id))
+                )
+            )
+        )
     ]
     for issue_id in stale:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
@@ -1979,8 +2051,9 @@ _SKIP_ISSUE_KEYS: Final[tuple[str, ...]] = tuple(
 )
 
 
-def skipped_devices_issue_id(entry_id: str, key: str) -> str:
-    """The account's issue of translation key ``key`` for skipped devices: one per entry."""
+def skipped_devices_issue_base(entry_id: str, key: str) -> str:
+    """The base of the account's issue id of translation key ``key`` for skipped devices,
+    one per entry; :func:`case_issue_id` adds the devices."""
     return f"{key}_{entry_id}"
 
 
@@ -1996,17 +2069,19 @@ def sync_skipped_devices_issues(
     Assistant or the eufy app makes local connections accept such a device. The
     placeholders are the account's label as it is for the title, and escaped for the
     markdown description with the devices' serials as the library redacts them (model
-    prefix, ``***`` and the last four characters).
+    prefix, ``***`` and the last four characters). The id carries those serials
+    (:func:`case_issue_id`): an ignore covers the devices it was given for.
     """
     skipped = tuple(skipped)
     webrtc_on = entry.options.get(CONF_WEBRTC_STATIONS, False) is True
     keys = _SKIP_ISSUES_WEBRTC_ON if webrtc_on else _SKIP_ISSUES
     account = account_label(entry)
     for key in _SKIP_ISSUE_KEYS:
-        issue_id = skipped_devices_issue_id(entry.entry_id, key)
+        base = skipped_devices_issue_base(entry.entry_id, key)
         labels = [device.device_sn_redacted for device in skipped if keys.get(device.reason) == key]
-        if not labels:
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
+        issue_id = case_issue_id(base, labels) if labels else None
+        _replace_case_issues(hass, base, issue_id)
+        if issue_id is None:
             continue
         ir.async_create_issue(
             hass,
@@ -2025,9 +2100,26 @@ def sync_skipped_devices_issues(
         )
 
 
-def pending_invites_issue_id(entry_id: str) -> str:
-    """The account's pending-invitations issue: one per entry."""
+def pending_invites_issue_base(entry_id: str) -> str:
+    """The base of the account's pending-invitations issue id, one per entry;
+    :func:`case_issue_id` adds the invitations."""
     return f"{ISSUE_PENDING_INVITES}_{entry_id}"
+
+
+def _invite_identity(invite: CloudInvite) -> str:
+    """What identifies an invitation across listings, in redacted forms only (the issue id
+    reaches a diagnostics download): its region and kind, and the home (the last 4 of its
+    id) or the device (model and last 4 of its serial) it shares. eufy's numeric
+    invitation ids are short enough that their redacted form keeps only their length, so
+    two invitations for the same home share one identity, and one Ignore."""
+    invite_id = "" if invite.invite_id is None else redact(invite.invite_id)
+    if invite.house_id:
+        shared = redact(invite.house_id)
+    elif invite.device_sn:
+        shared = redact_serial(invite.device_sn)
+    else:
+        shared = ""
+    return f"{invite.region}/{invite.kind}/{invite_id}/{shared}"
 
 
 def invite_text(invite: CloudInvite) -> str:
@@ -2088,13 +2180,16 @@ def sync_pending_invites_issue(
     accepted in the eufy app (``repairs.PendingInvitesFix``). The ``invites``
     placeholder names what the issue was raised for (the text shows only the
     account; the fix reads the invitations afresh). Not persistent, so the home names
-    and inviters it holds are never stored or put in a diagnostics download.
+    and inviters it holds are never stored or put in a diagnostics download. The id
+    carries the invitations (:func:`case_issue_id`): an ignore covers those it was given
+    for, and a new one shows again.
     """
     if invites is None:
         return
-    issue_id = pending_invites_issue_id(entry.entry_id)
-    if not invites:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    base = pending_invites_issue_base(entry.entry_id)
+    issue_id = case_issue_id(base, map(_invite_identity, invites)) if invites else None
+    _replace_case_issues(hass, base, issue_id)
+    if issue_id is None:
         return
     ir.async_create_issue(
         hass,
@@ -2142,8 +2237,9 @@ def sync_push_issue(hass: HomeAssistant, entry: ConfigEntry[Any], *, running: bo
     )
 
 
-def push_needed_issue_id(entry_id: str) -> str:
-    """The account's push-needed issue: one per entry."""
+def push_needed_issue_base(entry_id: str) -> str:
+    """The base of the account's push-needed issue id, one per entry;
+    :func:`case_issue_id` adds the stations."""
     return f"{ISSUE_PUSH_NEEDED}_{entry_id}"
 
 
@@ -2161,9 +2257,12 @@ def sync_push_needed_issue(
     detections arrive only through cloud push (library guide). Fixable: the fix switches
     the option on. Not persistent; the placeholders are the account's label and the
     stations' device names. The library's reason text is logged at debug, never shown.
+    The id carries the stations' redacted serials (:func:`case_issue_id`): an ignore covers
+    the stations it was given for.
     """
-    issue_id = push_needed_issue_id(entry.entry_id)
+    base = push_needed_issue_base(entry.entry_id)
     needing: list[str] = []
+    serials: list[str] = []
     if not cloud_push:
         for station in stations:
             unverified = False
@@ -2185,8 +2284,10 @@ def sync_push_needed_issue(
             device = _station_device(hass, entry, station.serial)
             label = station_label(device) if device is not None else ""
             needing.append(label or redact_serial(station.serial))
-    if not needing:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
+            serials.append(redact_serial(station.serial))
+    issue_id = case_issue_id(base, serials) if serials else None
+    _replace_case_issues(hass, base, issue_id)
+    if issue_id is None:
         return
     ir.async_create_issue(
         hass,
@@ -2329,10 +2430,17 @@ def mode_holds_detections_issue_prefix(entry_id: str, device_id: str = "") -> st
     return f"{ISSUE_MODE_HOLDS_DETECTIONS}_{entry_id}_{station}"
 
 
-def mode_holds_detections_issue_id(entry_id: str, device_id: str, mode: GuardMode | int) -> str:
-    """A station's mode-holds-detections issue for one mode, by the station's
-    device-registry id and the mode's code: an ignore covers that mode only."""
-    return f"{mode_holds_detections_issue_prefix(entry_id, device_id)}{int(mode)}"
+def mode_holds_detections_issue_id(
+    entry_id: str, device_id: str, mode: GuardMode | int, devices: Iterable[str]
+) -> str:
+    """A station's mode-holds-detections issue for one mode and the serials of the
+    devices it holds back, by the station's device-registry id and the mode's code: an
+    ignore covers that mode and those devices only (:func:`case_issue_id`). The digest is
+    of the redacted serials, as a diagnostics download shows them beside the id."""
+    return case_issue_id(
+        f"{mode_holds_detections_issue_prefix(entry_id, device_id)}{int(mode)}",
+        map(redact_serial, devices),
+    )
 
 
 def _is_disarmed(mode: GuardMode | int | None) -> bool:
@@ -2343,12 +2451,52 @@ def _is_disarmed(mode: GuardMode | int | None) -> bool:
         return False
 
 
-def _held_back(station: Station) -> tuple[list[DetectionDeliveryReport], StationConfig | None]:
-    """The reports of ``station``'s devices with detection entities that the armed
-    mode in force holds back, in paired order, and the configuration they were read
-    with. Each report's reason is logged at debug."""
+# More devices undecided at once than this keep the station's issue of the mode in force
+# as it is rather than trying each subset of them (2**n ids): a station read in part, not
+# a lasting unknown.
+_MAX_UNDECIDED: Final = 10
+
+
+def _undecided(report: DetectionDeliveryReport, config: StationConfig) -> str | None:
+    """Why ``report`` is unknown for want of a reading a later check gets: ``"station"``
+    for the mode in force or its table (the same for every device of the station),
+    ``"device"`` for the device's entry in that table; None when it is decided. A mode
+    without per-device actions (Geofencing) and Off or Disarmed decide."""
+    if report.delivery is not DetectionDelivery.UNKNOWN:
+        return None
+    if report.mode is None:
+        return "station"
+    if _is_disarmed(report.mode):
+        return None
+    table_of = table_mode(report.mode)
+    if table_of is None:
+        return None
+    table = config.mode_tables.get(table_of)
+    if table is None:
+        return "station"
+    return "device" if table.device(report.device_sn) is None else None
+
+
+@dataclass(frozen=True, slots=True)
+class _Graded:
+    """A station's devices with detection entities, as one check reads them."""
+
+    config: StationConfig | None
+    held: list[DetectionDeliveryReport]
+    """Those the armed mode in force holds back, in paired order."""
+    undecided: list[DetectionDeliveryReport]
+    """Those whose entry in the mode's table is not reported (:func:`_undecided`)."""
+    station_unknown: bool
+    """The mode in force or its table is not reported yet."""
+
+
+def _held_back(station: Station) -> _Graded:
+    """Grade ``station``'s devices with detection entities. Each report's reason is
+    logged at debug."""
     config = station.config
     held: list[DetectionDeliveryReport] = []
+    undecided: list[DetectionDeliveryReport] = []
+    station_unknown = False
     for serial, kind in detections.paired_device_kinds(station).items():
         if not detections.has_detection_entities(kind):
             continue
@@ -2362,7 +2510,39 @@ def _held_back(station: Station) -> tuple[list[DetectionDeliveryReport], Station
         )
         if report.delivery is DetectionDelivery.NOT_SENT_IN_MODE and not _is_disarmed(report.mode):
             held.append(report)
-    return held, config
+        elif config is not None:
+            why = _undecided(report, config)
+            station_unknown = station_unknown or why == "station"
+            if why == "device":
+                undecided.append(report)
+    return _Graded(config, held, undecided, station_unknown)
+
+
+def _may_still_hold(
+    existing: Iterable[str],
+    base: tuple[str, str, GuardMode | int],
+    graded: _Graded,
+) -> bool:
+    """Whether one of the station's ``existing`` issue ids can still be the case in force:
+    the devices known held back plus some of the undecided ones, in the mode in force
+    (``base``: the entry id, the station's device id, the mode). An issue of another mode
+    never matches; one of the mode in force does whenever more devices than
+    :data:`_MAX_UNDECIDED` are undecided."""
+    entry_id, device_id, mode = base
+    in_force = f"{mode_holds_detections_issue_prefix(entry_id, device_id)}{int(mode)}_"
+    ids = {issue_id for issue_id in existing if issue_id.startswith(in_force)}
+    if not ids:
+        return False
+    if len(graded.undecided) > _MAX_UNDECIDED:
+        return True
+    held = [report.device_sn for report in graded.held]
+    unknown = [report.device_sn for report in graded.undecided]
+    for size in range(len(unknown) + 1):
+        for extra in combinations(unknown, size):
+            devices = [*held, *extra]
+            if devices and mode_holds_detections_issue_id(*base, devices) in ids:
+                return True
+    return False
 
 
 def sync_mode_holds_detections_issue(
@@ -2376,12 +2556,22 @@ def sync_mode_holds_detections_issue(
     by the guard mode). Off and Disarmed name no device: a station that sends nothing
     while disarmed is no fault. One issue per station, deleted when it names no device;
     a warning, not fixable (the remedy is in the eufy app), not persistent, and ignorable
-    for a mode kept silent on purpose. The issue id carries the mode in force, and each
-    check deletes the station's issues of every other mode: an ignore given in one mode
-    never silences another, and is lost once its mode leaves (Home Assistant drops the
-    dismissal of a deleted issue). Placeholders: the station, the mode in force,
-    the devices, and the armed modes that send any of them in the station's order; with
-    none, the ``_nowhere`` text, which names no mode.
+    for a mode kept silent on purpose. The issue id carries the mode in force and the
+    devices held back (:func:`mode_holds_detections_issue_id`), and each check deletes the
+    station's issues of every other mode or set of devices: an ignore covers the mode and
+    devices it was given for, and is lost once its mode leaves or the set changes (Home
+    Assistant drops the dismissal of a deleted issue), so a device held back later shows
+    again. An ignore outlives a reload or restart while that case holds
+    (:func:`delete_reload_scoped_issues` keeps it). A station not read in
+    full keeps its issues until a check can decide: no configuration yet, the mode in
+    force or its table not reported, or an issue that the devices known held back plus
+    some of those without an entry in the table (:func:`_may_still_hold`) can still
+    match. Otherwise the devices known held back decide, so a device that stays unknown,
+    such as one on a channel the cloud lists for several devices, never freezes the
+    repair: it is raised, replaced or withdrawn as for a station read in full.
+    Placeholders: the station, the mode in force, the devices, and the armed modes that
+    send any of them in the station's order; with none, the ``_nowhere`` text, which
+    names no mode.
 
     With the entry's ``CONF_MODE_HOLDS_DETECTIONS_REPAIR`` option off, the entry's issues of
     every station and mode are deleted, ignored ones too, and none is raised.
@@ -2404,21 +2594,38 @@ def sync_mode_holds_detections_issue(
                 redact_serial(station.serial),
             )
             continue
-        held, config = _held_back(station)
+        graded = _held_back(station)
+        config, held = graded.config, graded.held
+        if config is None or graded.station_unknown:
+            # Not read yet: its issues stay for the check once it is.
+            continue
+        prefix = mode_holds_detections_issue_prefix(entry.entry_id, device.id)
+        existing = [
+            other
+            for domain, other in ir.async_get(hass).issues
+            if domain == DOMAIN and other.startswith(prefix)
+        ]
+        in_force = next(
+            (report.mode for report in (*held, *graded.undecided) if report.mode is not None),
+            None,
+        )
+        if (
+            graded.undecided
+            and existing
+            and in_force is not None
+            and _may_still_hold(existing, (entry.entry_id, device.id, in_force), graded)
+        ):
+            # An issue that may still be the case once the undecided devices are read.
+            continue
         mode = held[0].mode if held else None
         issue_id = (
             None
             if mode is None
-            else mode_holds_detections_issue_id(entry.entry_id, device.id, mode)
+            else mode_holds_detections_issue_id(
+                entry.entry_id, device.id, mode, (report.device_sn for report in held)
+            )
         )
-        prefix = mode_holds_detections_issue_prefix(entry.entry_id, device.id)
-        stale = [
-            other
-            for domain, other in ir.async_get(hass).issues
-            if domain == DOMAIN and other.startswith(prefix) and other != issue_id
-        ]
-        for other in stale:
-            ir.async_delete_issue(hass, DOMAIN, other)
+        _replace_case_issues(hass, prefix, issue_id)
         if issue_id is None:
             continue
         # NOT_SENT_IN_MODE is read from a configuration, for a known mode.

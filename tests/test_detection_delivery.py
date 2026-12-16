@@ -25,6 +25,7 @@ from conftest import (
     entity_id_for,
     set_guard_mode,
     set_up_warm,
+    setup_entry,
     state_of,
     wait_until,
 )
@@ -35,6 +36,7 @@ from eufy_home_security import (
     EventSource,
     GuardMode,
     GuardModeChanged,
+    Station,
     StationConfigChanged,
     entity_unique_id,
     guard_mode_label,
@@ -71,6 +73,7 @@ _HOME_ACTION: Final = 1225
 _NOTIFY: Final = "9"
 _RECORD: Final = "1"
 _KEYPAD_SN: Final = "T8960P0000000001"
+_CAMERA: Final = (SYNTHETIC.camera_sn,)
 
 
 def _hold_back_in_home(station: FakeStation) -> None:
@@ -578,6 +581,8 @@ async def test_a_disarmed_mode_in_force_names_nobody(
 async def test_a_device_not_held_back_deletes_the_issue(
     hass: HomeAssistant, delivery: DetectionDelivery
 ) -> None:
+    """Unknown with the device's entry in the mode's table reported (as for a channel the
+    cloud lists for several devices) is a decision too."""
     entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn)
     held = _GradedStation(
         SYNTHETIC.station_sn,
@@ -587,7 +592,9 @@ async def test_a_device_not_held_back_deletes_the_issue(
     assert _issue(hass, entry) is not None
 
     graded = _GradedStation(
-        SYNTHETIC.station_sn, {SYNTHETIC.camera_sn: _report(SYNTHETIC.camera_sn, delivery)}
+        SYNTHETIC.station_sn,
+        {SYNTHETIC.camera_sn: _report(SYNTHETIC.camera_sn, delivery)},
+        config=_Config(mode_tables={GuardMode.HOME: _Table({SYNTHETIC.camera_sn: object()})}),
     )
     errors.sync_mode_holds_detections_issue(hass, entry, [graded])  # type: ignore[list-item]
 
@@ -716,10 +723,12 @@ async def test_unload_deletes_the_issue_of_every_mode(hass: HomeAssistant) -> No
     other = MockConfigEntry(domain=DOMAIN, title="Other")
     other.add_to_hass(hass)
     ids = [
-        errors.mode_holds_detections_issue_id(entry.entry_id, station.id, mode)
+        errors.mode_holds_detections_issue_id(entry.entry_id, station.id, mode, _CAMERA)
         for mode in (GuardMode.HOME, GuardMode.CUSTOM_1, 99)
     ]
-    kept = errors.mode_holds_detections_issue_id(other.entry_id, station.id, GuardMode.HOME)
+    kept = errors.mode_holds_detections_issue_id(
+        other.entry_id, station.id, GuardMode.HOME, _CAMERA
+    )
     for issue_id in (*ids, kept):
         ir.async_create_issue(
             hass,
@@ -734,6 +743,469 @@ async def test_unload_deletes_the_issue_of_every_mode(hass: HomeAssistant) -> No
 
     left = [issue_id for (domain, issue_id) in ir.async_get(hass).issues if domain == DOMAIN]
     assert left == [kept]
+
+
+async def _restart_issue_registry(hass: HomeAssistant) -> None:
+    """Store the issue registry and load it again, as a Home Assistant start does: a
+    non-persistent issue comes back inactive, with its dismissal."""
+    registry = ir.async_get(hass)
+    await registry._store.async_save(registry._data_to_save())
+    await ir.async_load(hass)
+
+
+async def _restart_or_reload(hass: HomeAssistant, entry: MockConfigEntry, how: str) -> None:
+    if how == "reload":
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        return
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _restart_issue_registry(hass)
+    assert await setup_entry(hass, entry)
+
+
+@pytest.mark.parametrize("how", ["restart", "reload"])
+async def test_an_ignore_survives_a_restart_or_reload_while_the_mode_holds_the_camera_back(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    how: str,
+) -> None:
+    """The same mode in force and the camera still held back: the repair is shown
+    again, still ignored."""
+    _hold_back_in_home(fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+
+    await _restart_or_reload(hass, entry, how)
+
+    again = _issue(hass, entry)
+    assert again is not None
+    assert again.issue_id == issue.issue_id
+    assert again.dismissed_version is not None, "the ignore was lost"
+    assert again.active
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("how", ["restart", "reload"])
+async def test_an_ignored_issue_goes_at_a_restart_or_reload_once_the_camera_sends(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    how: str,
+) -> None:
+    """Notification turned on while Home Assistant was away: the next setup deletes the
+    ignored issue, so a later hold-back shows again."""
+    _hold_back_in_home(fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    fake_station.params[0][_HOME_ACTION] = _NOTIFY
+
+    await _restart_or_reload(hass, entry, how)
+
+    assert _issue(hass, entry) is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_an_ignore_survives_a_restart_that_reads_the_station_after_setup(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The station's configuration not known yet when setup checks: the ignored issue
+    stays, and the check once it is known shows it again, still ignored."""
+    _hold_back_in_home(fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _restart_issue_registry(hass)
+
+    with monkeypatch.context() as patch:
+        # As the library answers before the station's state has arrived.
+        patch.setattr(Station, "config", property(lambda self: None))
+        patch.setattr(
+            Station,
+            "detection_delivery",
+            lambda self, serial, *, mode=None, config=None: DetectionDeliveryReport(
+                device_sn=serial,
+                delivery=DetectionDelivery.UNKNOWN,
+                mode=mode,
+                action=None,
+                sending_modes=(),
+                reason="the station's configuration is not known yet",
+            ),
+        )
+        assert await setup_entry(hass, entry)
+        kept = _issue(hass, entry)
+        assert kept is not None, "the ignored issue went before the station was read"
+        assert kept.dismissed_version is not None
+    router = entry.runtime_data.router
+    router.handle(_config_changed("mode_tables"))
+    await hass.async_block_till_done()
+
+    again = _issue(hass, entry)
+    assert again is not None
+    assert again.active
+    assert again.dismissed_version is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@dataclass
+class _Table:
+    """A mode table stand-in: the devices it has an entry for."""
+
+    entries: dict[str, object] = field(default_factory=dict)
+
+    def device(self, device_sn: str) -> object | None:
+        return self.entries.get(device_sn)
+
+
+def _graded_unknown(mode: GuardMode | None, config: _Config | None = None) -> _GradedStation:
+    """The camera graded unknown in ``mode``."""
+    return _GradedStation(
+        SYNTHETIC.station_sn,
+        {SYNTHETIC.camera_sn: _report(SYNTHETIC.camera_sn, DetectionDelivery.UNKNOWN, mode)},
+        config=config or _Config(),
+    )
+
+
+def _ignored_held_in_home(hass: HomeAssistant) -> tuple[MockConfigEntry, ir.IssueEntry]:
+    """The camera held back in Home, its issue ignored, then the reload cleanup."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn)
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    errors.delete_reload_scoped_issues(hass, entry)
+    return entry, issue
+
+
+@pytest.mark.parametrize(
+    ("mode", "config"),
+    [
+        (None, _Config()),
+        (GuardMode.HOME, _Config()),
+        (
+            GuardMode.HOME,
+            _Config(mode_tables={GuardMode.HOME: _Table(), GuardMode.AWAY: _Table()}),
+        ),
+    ],
+    ids=["mode_not_known", "table_not_reported", "action_not_reported"],
+)
+async def test_a_check_that_cannot_decide_keeps_the_ignored_issue(
+    hass: HomeAssistant, mode: GuardMode | None, config: _Config
+) -> None:
+    """The configuration is known but the camera's delivery is not, for want of a
+    reading a later check gets: the issue stays, and the next decided check finds it
+    still ignored."""
+    entry, issue = _ignored_held_in_home(hass)
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [_graded_unknown(mode, config)])  # type: ignore[list-item]
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.dismissed_version is not None
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+
+    again = _issue(hass, entry)
+    assert again is not None
+    assert again.issue_id == issue.issue_id
+    assert again.dismissed_version is not None
+
+
+@pytest.mark.parametrize(
+    "mode", [GuardMode.GEOFENCE, GuardMode.DISARMED, GuardMode.OFF], ids=lambda m: m.name
+)
+async def test_a_mode_without_device_actions_or_disarmed_decides_and_deletes(
+    hass: HomeAssistant, mode: GuardMode
+) -> None:
+    """Geofencing has no per-device actions, and Off and Disarmed hold nothing back:
+    unknown there is a decision, so the ignored issue of the mode that left goes."""
+    entry, _ = _ignored_held_in_home(hass)
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [_graded_unknown(mode)])  # type: ignore[list-item]
+
+    assert _issue(hass, entry) is None
+
+
+_CAM3: Final = "T8113P0000000003"
+
+
+def _home_station(**deliveries: DetectionDelivery) -> _GradedStation:
+    """The camera, the indoor camera and a third camera graded in Home, whose table lists
+    the camera and the third one, never the indoor one (a device that stays unknown)."""
+    serials = {"cam": SYNTHETIC.camera_sn, "indoor": _INDOOR_SN, "cam3": _CAM3}
+    table = _Table({SYNTHETIC.camera_sn: 1, _CAM3: 1})
+    return _GradedStation(
+        SYNTHETIC.station_sn,
+        {
+            serials[key]: _report(serials[key], delivery, GuardMode.HOME)
+            for key, delivery in deliveries.items()
+        },
+        config=_Config(mode_tables={GuardMode.HOME: table, GuardMode.AWAY: table}),
+    )
+
+
+async def test_a_cleared_issue_goes_beside_a_device_that_stays_unknown(
+    hass: HomeAssistant,
+) -> None:
+    """The camera sends again; the indoor camera never gets a table entry: the issue
+    named only the camera, which no subset of the unknown one can make again, so it goes."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _INDOOR_SN)
+    held = _home_station(cam=DetectionDelivery.NOT_SENT_IN_MODE, indoor=DetectionDelivery.UNKNOWN)
+    errors.sync_mode_holds_detections_issue(hass, entry, [held])  # type: ignore[list-item]
+    assert _issue(hass, entry) is not None
+
+    sent = _home_station(cam=DetectionDelivery.SENT, indoor=DetectionDelivery.UNKNOWN)
+    errors.sync_mode_holds_detections_issue(hass, entry, [sent])  # type: ignore[list-item]
+
+    assert _issue(hass, entry) is None
+
+
+async def test_a_grown_list_shows_beside_a_device_that_stays_unknown(
+    hass: HomeAssistant,
+) -> None:
+    """Ignored for the camera; the third camera is held back later in the same mode while
+    the indoor one stays unknown: the grown list shows, in session and after restarts."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _INDOOR_SN, _CAM3)
+    first = _home_station(
+        cam=DetectionDelivery.NOT_SENT_IN_MODE,
+        indoor=DetectionDelivery.UNKNOWN,
+        cam3=DetectionDelivery.SENT,
+    )
+    errors.sync_mode_holds_detections_issue(hass, entry, [first])  # type: ignore[list-item]
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    grown = _home_station(
+        cam=DetectionDelivery.NOT_SENT_IN_MODE,
+        indoor=DetectionDelivery.UNKNOWN,
+        cam3=DetectionDelivery.NOT_SENT_IN_MODE,
+    )
+
+    for _ in range(2):
+        errors.sync_mode_holds_detections_issue(hass, entry, [grown])  # type: ignore[list-item]
+        now = _issue(hass, entry)
+        assert now is not None
+        assert now.issue_id != issue.issue_id
+        assert now.dismissed_version is None
+        errors.delete_reload_scoped_issues(hass, entry)
+        await _restart_issue_registry(hass)
+
+
+@pytest.mark.parametrize(
+    ("held", "unknown"),
+    [((), (SYNTHETIC.camera_sn, _CAM3)), ((SYNTHETIC.camera_sn,), (_CAM3,))],
+    ids=["both_unknown", "one_known"],
+)
+async def test_an_ignored_issue_that_the_unknown_devices_can_still_make_stays(
+    hass: HomeAssistant, held: tuple[str, ...], unknown: tuple[str, ...]
+) -> None:
+    """Ignored for the camera alone; a check finds devices without a table entry. While
+    the camera plus some of them can still be the case, the issue stays, ignored."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _CAM3)
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    station = _GradedStation(
+        SYNTHETIC.station_sn,
+        {
+            **{sn: _report(sn, DetectionDelivery.NOT_SENT_IN_MODE) for sn in held},
+            **{sn: _report(sn, DetectionDelivery.UNKNOWN) for sn in unknown},
+        },
+        config=_Config(mode_tables={GuardMode.HOME: _Table(), GuardMode.AWAY: _Table()}),
+    )
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [station])  # type: ignore[list-item]
+
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == issue.issue_id
+    assert kept.dismissed_version is not None
+
+
+async def test_more_unknown_devices_than_the_limit_keep_the_issue(hass: HomeAssistant) -> None:
+    """Eleven devices without a table entry: the station is taken as read in part, and its
+    issue stays without trying each subset."""
+    many = [f"T8113P00000001{n:02d}" for n in range(11)]
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn)
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+    issue = _issue(hass, entry)
+    assert issue is not None
+    station = _GradedStation(
+        SYNTHETIC.station_sn,
+        {sn: _report(sn, DetectionDelivery.UNKNOWN) for sn in many},
+        config=_Config(mode_tables={GuardMode.HOME: _Table(), GuardMode.AWAY: _Table()}),
+    )
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [station])  # type: ignore[list-item]
+
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == issue.issue_id
+
+
+async def test_more_unknown_devices_than_the_limit_do_not_keep_another_modes_issue(
+    hass: HomeAssistant,
+) -> None:
+    """Ignored in Home; Away is in force and eleven devices have no entry in its table:
+    the issue of the mode that left goes, as with fewer undecided devices."""
+    many = [f"T8113P00000001{n:02d}" for n in range(11)]
+    entry, _ = _ignored_held_in_home(hass)
+    station = _GradedStation(
+        SYNTHETIC.station_sn,
+        {sn: _report(sn, DetectionDelivery.UNKNOWN, GuardMode.AWAY) for sn in many},
+        config=_Config(mode_tables={GuardMode.HOME: _Table(), GuardMode.AWAY: _Table()}),
+    )
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [station])  # type: ignore[list-item]
+
+    assert _issue(hass, entry) is None
+
+
+async def test_a_device_that_stays_unknown_does_not_block_a_new_issue(
+    hass: HomeAssistant,
+) -> None:
+    """No issue yet: the camera held back is named although another stays unknown (a
+    channel the cloud lists for several devices never becomes known)."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _INDOOR_SN)
+    station = _home_station(
+        cam=DetectionDelivery.NOT_SENT_IN_MODE, indoor=DetectionDelivery.UNKNOWN
+    )
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [station])  # type: ignore[list-item]
+
+    issue = _issue(hass, entry)
+    assert issue is not None
+    assert (issue.translation_placeholders or {})["devices"] == f"Device {SYNTHETIC.camera_sn[-4:]}"
+
+
+async def test_an_ignore_survives_a_restart_whose_setup_does_not_know_the_mode(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Setup's check finds the mode in force unknown; the check once it is known shows
+    the issue again, still ignored."""
+    _hold_back_in_home(fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _restart_issue_registry(hass)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            Station,
+            "detection_delivery",
+            lambda self, serial, *, mode=None, config=None: DetectionDeliveryReport(
+                device_sn=serial,
+                delivery=DetectionDelivery.UNKNOWN,
+                mode=None,
+                action=None,
+                sending_modes=(),
+                reason="the mode in force is not known",
+            ),
+        )
+        assert await setup_entry(hass, entry)
+        kept = _issue(hass, entry)
+        assert kept is not None
+        assert kept.dismissed_version is not None
+    entry.runtime_data.router.handle(_config_changed("guard_mode"))
+    await hass.async_block_till_done()
+
+    again = _issue(hass, entry)
+    assert again is not None
+    assert again.active
+    assert again.dismissed_version is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_camera_held_back_later_in_the_same_mode_shows_again(
+    hass: HomeAssistant,
+) -> None:
+    """The ignore covers the cameras it was given for: a second camera held back in the
+    same mode, after a restart, is a new issue that shows, the ignored one gone; back to
+    the first camera alone, it shows again too."""
+    cam2 = "T8113P0000000002"
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, cam2)
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+    first = _issue(hass, entry)
+    assert first is not None
+    ir.async_ignore_issue(hass, DOMAIN, first.issue_id, True)
+    errors.delete_reload_scoped_issues(hass, entry)
+    await _restart_issue_registry(hass)
+    both = _GradedStation(
+        SYNTHETIC.station_sn,
+        {
+            serial: _report(serial, DetectionDelivery.NOT_SENT_IN_MODE)
+            for serial in (SYNTHETIC.camera_sn, cam2)
+        },
+    )
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [both])  # type: ignore[list-item]
+
+    grown = _issue(hass, entry)
+    assert grown is not None
+    assert grown.issue_id != first.issue_id
+    assert grown.dismissed_version is None
+    assert cam2[-4:] in (grown.translation_placeholders or {})["devices"]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, first.issue_id) is None
+    ir.async_ignore_issue(hass, DOMAIN, grown.issue_id, True)
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+
+    shrunk = _issue(hass, entry)
+    assert shrunk is not None
+    assert shrunk.issue_id == first.issue_id
+    assert shrunk.dismissed_version is None
+
+
+async def test_the_issue_id_digests_the_redacted_serials(hass: HomeAssistant) -> None:
+    """A diagnostics download lists the id beside the redacted serial: the digest is of
+    that redacted form, so the id adds nothing a search could turn into the serial."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn)
+    station = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, SYNTHETIC.station_sn), entry.entry_id
+    )
+    assert station is not None
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+
+    issue = _issue(hass, entry)
+    assert issue is not None
+    prefix = errors.mode_holds_detections_issue_prefix(entry.entry_id, station.id)
+    assert issue.issue_id == errors.case_issue_id(
+        f"{prefix}{int(GuardMode.HOME)}", [redact_serial(SYNTHETIC.camera_sn)]
+    )
+
+
+async def test_removing_the_entry_deletes_an_ignored_issue(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    _hold_back_in_home(fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue.issue_id) is None
 
 
 async def test_with_the_repair_option_off_no_issue_is_raised_and_old_ones_go(
@@ -754,10 +1226,12 @@ async def test_with_the_repair_option_off_no_issue_is_raised_and_old_ones_go(
     other = MockConfigEntry(domain=DOMAIN, title="Other")
     other.add_to_hass(hass)
     ids = [
-        errors.mode_holds_detections_issue_id(entry.entry_id, station.id, mode)
+        errors.mode_holds_detections_issue_id(entry.entry_id, station.id, mode, _CAMERA)
         for mode in (GuardMode.HOME, GuardMode.CUSTOM_1)
     ]
-    kept = errors.mode_holds_detections_issue_id(other.entry_id, station.id, GuardMode.HOME)
+    kept = errors.mode_holds_detections_issue_id(
+        other.entry_id, station.id, GuardMode.HOME, _CAMERA
+    )
     for issue_id in (*ids, kept):
         ir.async_create_issue(
             hass,

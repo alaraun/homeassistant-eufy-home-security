@@ -62,9 +62,7 @@ _HOUSE_INVITE: Final = {
 
 
 def _invites_issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
-    return ir.async_get(hass).async_get_issue(
-        DOMAIN, errors.pending_invites_issue_id(entry.entry_id)
-    )
+    return errors.case_issue(hass, errors.pending_invites_issue_base(entry.entry_id))
 
 
 async def _unload(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -241,7 +239,7 @@ async def test_an_account_with_a_pending_invitation_gets_a_repair_naming_it(
     assert issue.translation_placeholders["invites"] == f"“{_HOME_NAME}” from {_INVITER}"
     payload = await _get_diagnostics_for_config_entry(hass, hass_client, entry)
     text = json.dumps(payload)
-    assert errors.pending_invites_issue_id(entry.entry_id) in text, "the issue is listed"
+    assert issue.issue_id in text, "the issue is listed"
     assert _HOME_NAME not in text
     assert _INVITER not in text
 
@@ -396,7 +394,9 @@ async def test_the_invitation_fix_rescans_and_sets_up_the_shared_station(
     entry = add_entry(hass)
     assert await setup_entry(hass, entry)
     manager = await _repairs(hass)
-    issue_id = errors.pending_invites_issue_id(entry.entry_id)
+    shown = _invites_issue(hass, entry)
+    assert shown is not None
+    issue_id = shown.issue_id
 
     # The user accepts in the eufy app: the invitation leaves, the devices are listed.
     fake_cloud.house_invites = []
@@ -562,7 +562,9 @@ async def test_finishing_the_fix_with_devices_reads_the_invitations_at_the_reloa
     fake_cloud.house_invites = [dict(_HOUSE_INVITE)]
     await _press(hass, entry)
     manager = await _repairs(hass)
-    issue_id = errors.pending_invites_issue_id(entry.entry_id)
+    shown = _invites_issue(hass, entry)
+    assert shown is not None
+    issue_id = shown.issue_id
     fake_cloud.house_invites = []
     result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
     assert result["step_id"] == "confirm"

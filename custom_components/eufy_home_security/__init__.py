@@ -783,7 +783,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> boo
     """Unload the platforms; the on-unload close shuts the account's client.
 
     A successful unload deletes the entry's account-id-mismatch and cipher-unavailable
-    issues, so a reload re-evaluates each station's stamps and asks for its key again;
+    issues, so a reload re-evaluates each station's stamps and asks for its key again
+    (an ignored cipher-unavailable issue stays, see ``errors.delete_reload_scoped_issues``);
     with the entry disabled, the setting-version reset and LAN-reply-blocked issues too
     (a disabled entry never decides them again).
     A reconnect never clears a mismatch issue: the library reports a mismatch at
@@ -1747,13 +1748,13 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry[Any]) -> No
     (and ``openudid``) through ``async_forget_account``, which never contacts the
     cloud. The store itself is never deleted (library guide, "Keep it").
 
-    Any account-id-mismatch or cipher-unavailable issue goes too: an entry whose
-    setup failed was never unloaded, so nothing else deletes it. So does the
+    Any account-id-mismatch or cipher-unavailable issue goes too, ignored or not: an entry
+    whose setup failed was never unloaded, so nothing else deletes it. So does the
     setting-version reset and LAN-reply-blocked issues, which outlive an unload. The entry's cached
     stills are deleted, and with the last entry the dashboard cards' resources. The
     record of the recordings copied into the history goes too; the files stay.
     """
-    errors.delete_reload_scoped_issues(hass, entry)
+    errors.delete_reload_scoped_issues(hass, entry, keep_ignored=False)
     await still_cache.async_remove_entry_cache(hass, entry.entry_id)
     await recordings.async_remove_store(hass, entry.entry_id)
     if not any(

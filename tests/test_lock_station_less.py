@@ -597,8 +597,8 @@ async def test_a_lock_behind_a_station_only_webrtc_reaches_leaves_the_repair(
 
     assert served_by(entry)[LOCK_SN] == "mqtt"
     assert [d.reason for d in entry.runtime_data.eufy.skipped_devices] == ["webrtc_only"]
-    issue = ir.async_get(hass).async_get_issue(
-        DOMAIN, errors.skipped_devices_issue_id(entry.entry_id, "station_webrtc_only")
+    issue = errors.case_issue(
+        hass, errors.skipped_devices_issue_base(entry.entry_id, "station_webrtc_only")
     )
     assert issue is not None
     assert issue.translation_placeholders is not None
