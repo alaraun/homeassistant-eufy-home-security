@@ -35,6 +35,7 @@ from eufy_home_security import (
     DisconnectCause,
     GuardMode,
     ImageSource,
+    Reach,
     RecordedEventsCounted,
     SecurityEvent,
     SessionReplacedError,
@@ -49,6 +50,7 @@ from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
 from eufy_home_security.push.decode import decode_push
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation, v1_still
 from homeassistant.components.camera import async_get_image, async_get_stream_source
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -61,7 +63,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
 )
 
-from custom_components.eufy_home_security import diagnostics, errors, history, snapshots
+from custom_components.eufy_home_security import diagnostics, errors, history, runtime, snapshots
 from custom_components.eufy_home_security.const import (
     BATTERY_KEY,
     CAMERA_KEY,
@@ -246,8 +248,6 @@ async def test_disabling_a_standalone_with_both_accounts_loaded(
     hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
 ):
     """Disabling a shared station must not hand it to a waiting account."""
-    from custom_components.eufy_home_security import runtime
-
     entry = await set_up_warm(hass, seed_warm_cache)
 
     other_email = "other@example.invalid"
@@ -358,6 +358,92 @@ async def test_disabling_a_standalone_with_both_accounts_loaded(
     await hass.async_block_till_done()
     assert await hass.config_entries.async_unload(holder.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_an_unloaded_entry_ignores_a_disabled_standalone(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
+):
+    """Disabling a standalone device after its entry was unloaded loads nothing."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    registry = dr.async_get(hass)
+    device = registry.async_get_device_by_identifier((DOMAIN, SN), entry.entry_id)
+    assert device is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    before = len(built_clients)
+
+    registry.async_update_device(device.id, disabled_by=dr.DeviceEntryDisabler.USER)
+    await hass.async_block_till_done()
+
+    assert len(built_clients) == before
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_a_standalone_of_a_disabled_account_stays_selectable_for_another(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
+):
+    """Only a user's disable leaves a standalone out: a device disabled with its account's
+    entry is served by the other account that lists it, and re-enabling that entry does not
+    reload the serving account."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    other_email = "other@example.invalid"
+    seed_warm_cache(email=other_email)
+    other_entry = add_entry(hass, email=other_email)
+    assert await setup_entry(hass, other_entry)
+    assert SN in entry.runtime_data.eufy.stations
+    registry = dr.async_get(hass)
+    device = registry.async_get_device_by_identifier((DOMAIN, SN), entry.entry_id)
+    assert device is not None
+
+    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    disabled = registry.async_get(device.id)
+    assert disabled is not None
+    assert disabled.disabled_by is dr.DeviceEntryDisabler.CONFIG_ENTRY
+
+    assert await hass.config_entries.async_reload(other_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert SN in other_entry.runtime_data.eufy.stations
+    assert SN in other_entry.runtime_data.coordinators
+
+    # Re-enabling the account clears its device row's CONFIG_ENTRY disable while the
+    # other account serves the standalone: that must not reload the serving account.
+    serving = other_entry.runtime_data.eufy
+    before = len(built_clients)
+    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    enabled = registry.async_get(device.id)
+    assert enabled is not None
+    assert enabled.disabled_by is None
+    assert len(built_clients) == before + 1
+    assert other_entry.runtime_data.eufy is serving
+    assert SN in other_entry.runtime_data.coordinators
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(other_entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_build_client_hands_the_station_selection_to_the_library(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one construction site passes ``stations`` on, ``None`` by default."""
+    seen: list[dict[str, Any]] = []
+
+    def recording(*args: Any, **kwargs: Any) -> object:
+        del args
+        seen.append(kwargs)
+        return object()
+
+    def select(device: CloudDevice) -> Reach | None:
+        return None
+
+    monkeypatch.setattr(runtime, "EufySecurity", recording)
+    runtime.build_client(hass, SYNTHETIC.email, None, stations=select)
+    runtime.build_client(hass, SYNTHETIC.email, None)
+    assert [kwargs["stations"] for kwargs in seen] == [select, None]
 
 
 async def test_a_standalone_camera_shows_its_unit_product_name(
