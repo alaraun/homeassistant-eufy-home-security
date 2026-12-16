@@ -24,8 +24,10 @@ import hashlib
 import logging
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import ip_address
+from itertools import combinations
 from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.const import CONF_EMAIL
@@ -2436,33 +2438,51 @@ def _is_disarmed(mode: GuardMode | int | None) -> bool:
         return False
 
 
-def _undecided(report: DetectionDeliveryReport, config: StationConfig) -> bool:
-    """Whether ``report`` is unknown for want of a reading a later check gets: the mode
-    in force, its table, or the device's entry in that table (a station read in part).
-    A mode without per-device actions (Geofencing) and Off or Disarmed decide."""
+# More devices undecided at once than this keep the station's issue as it is rather than
+# trying each subset of them (2**n ids): a station read in part, not a lasting unknown.
+_MAX_UNDECIDED: Final = 10
+
+
+def _undecided(report: DetectionDeliveryReport, config: StationConfig) -> str | None:
+    """Why ``report`` is unknown for want of a reading a later check gets: ``"station"``
+    for the mode in force or its table (the same for every device of the station),
+    ``"device"`` for the device's entry in that table; None when it is decided. A mode
+    without per-device actions (Geofencing) and Off or Disarmed decide."""
     if report.delivery is not DetectionDelivery.UNKNOWN:
-        return False
+        return None
     if report.mode is None:
-        return True
+        return "station"
     if _is_disarmed(report.mode):
-        return False
+        return None
     table_of = table_mode(report.mode)
     if table_of is None:
-        return False
+        return None
     table = config.mode_tables.get(table_of)
-    return table is None or table.device(report.device_sn) is None
+    if table is None:
+        return "station"
+    return "device" if table.device(report.device_sn) is None else None
 
 
-def _held_back(
-    station: Station,
-) -> tuple[list[DetectionDeliveryReport], bool, StationConfig | None]:
-    """The reports of ``station``'s devices with detection entities that the armed
-    mode in force holds back, in paired order; whether any of those devices is
-    :func:`_undecided`; and the configuration they were read with. Each report's reason
-    is logged at debug."""
+@dataclass(frozen=True, slots=True)
+class _Graded:
+    """A station's devices with detection entities, as one check reads them."""
+
+    config: StationConfig | None
+    held: list[DetectionDeliveryReport]
+    """Those the armed mode in force holds back, in paired order."""
+    undecided: list[DetectionDeliveryReport]
+    """Those whose entry in the mode's table is not reported (:func:`_undecided`)."""
+    station_unknown: bool
+    """The mode in force or its table is not reported yet."""
+
+
+def _held_back(station: Station) -> _Graded:
+    """Grade ``station``'s devices with detection entities. Each report's reason is
+    logged at debug."""
     config = station.config
     held: list[DetectionDeliveryReport] = []
-    undecided = False
+    undecided: list[DetectionDeliveryReport] = []
+    station_unknown = False
     for serial, kind in detections.paired_device_kinds(station).items():
         if not detections.has_detection_entities(kind):
             continue
@@ -2476,9 +2496,34 @@ def _held_back(
         )
         if report.delivery is DetectionDelivery.NOT_SENT_IN_MODE and not _is_disarmed(report.mode):
             held.append(report)
-        elif config is not None and _undecided(report, config):
-            undecided = True
-    return held, undecided, config
+        elif config is not None:
+            why = _undecided(report, config)
+            station_unknown = station_unknown or why == "station"
+            if why == "device":
+                undecided.append(report)
+    return _Graded(config, held, undecided, station_unknown)
+
+
+def _may_still_hold(
+    existing: Iterable[str],
+    base: tuple[str, str, GuardMode | int],
+    graded: _Graded,
+) -> bool:
+    """Whether one of the station's ``existing`` issue ids can still be the case in force:
+    the devices known held back plus some of the undecided ones, in the mode in force
+    (``base``: the entry id, the station's device id, the mode). More undecided devices
+    than :data:`_MAX_UNDECIDED` count as a match."""
+    if len(graded.undecided) > _MAX_UNDECIDED:
+        return True
+    ids = set(existing)
+    held = [report.device_sn for report in graded.held]
+    unknown = [report.device_sn for report in graded.undecided]
+    for size in range(len(unknown) + 1):
+        for extra in combinations(unknown, size):
+            devices = [*held, *extra]
+            if devices and mode_holds_detections_issue_id(*base, devices) in ids:
+                return True
+    return False
 
 
 def sync_mode_holds_detections_issue(
@@ -2499,10 +2544,12 @@ def sync_mode_holds_detections_issue(
     Assistant drops the dismissal of a deleted issue), so a device held back later shows
     again. An ignore outlives a reload or restart while that case holds
     (:func:`delete_reload_scoped_issues` keeps it). A station not read in
-    full keeps its issues until a check can decide: no configuration yet, or one of its
-    devices :func:`_undecided` while the station has an issue (without one, the devices
-    known held back are named, so a device that stays unknown, such as one on a channel
-    the cloud lists for several devices, never blocks the repair).
+    full keeps its issues until a check can decide: no configuration yet, the mode in
+    force or its table not reported, or an issue that the devices known held back plus
+    some of those without an entry in the table (:func:`_may_still_hold`) can still
+    match. Otherwise the devices known held back decide, so a device that stays unknown,
+    such as one on a channel the cloud lists for several devices, never freezes the
+    repair: it is raised, replaced or withdrawn as for a station read in full.
     Placeholders: the station, the mode in force, the devices, and the armed modes that
     send any of them in the station's order; with none, the ``_nowhere`` text, which
     names no mode.
@@ -2528,16 +2575,28 @@ def sync_mode_holds_detections_issue(
                 redact_serial(station.serial),
             )
             continue
-        held, undecided, config = _held_back(station)
+        graded = _held_back(station)
+        config, held = graded.config, graded.held
+        if config is None or graded.station_unknown:
+            # Not read yet: its issues stay for the check once it is.
+            continue
         prefix = mode_holds_detections_issue_prefix(entry.entry_id, device.id)
-        registry = ir.async_get(hass)
-        if config is None or (
-            undecided
-            and any(
-                domain == DOMAIN and other.startswith(prefix) for domain, other in registry.issues
-            )
+        existing = [
+            other
+            for domain, other in ir.async_get(hass).issues
+            if domain == DOMAIN and other.startswith(prefix)
+        ]
+        in_force = next(
+            (report.mode for report in (*held, *graded.undecided) if report.mode is not None),
+            None,
+        )
+        if (
+            graded.undecided
+            and existing
+            and in_force is not None
+            and _may_still_hold(existing, (entry.entry_id, device.id, in_force), graded)
         ):
-            # Not read in full yet: its issues stay for the check once it is.
+            # An issue that may still be the case once the undecided devices are read.
             continue
         mode = held[0].mode if held else None
         issue_id = (

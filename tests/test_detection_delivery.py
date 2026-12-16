@@ -935,18 +935,132 @@ async def test_a_mode_without_device_actions_or_disarmed_decides_and_deletes(
     assert _issue(hass, entry) is None
 
 
+_CAM3: Final = "T8113P0000000003"
+
+
+def _home_station(**deliveries: DetectionDelivery) -> _GradedStation:
+    """The camera, the indoor camera and a third camera graded in Home, whose table lists
+    the camera and the third one, never the indoor one (a device that stays unknown)."""
+    serials = {"cam": SYNTHETIC.camera_sn, "indoor": _INDOOR_SN, "cam3": _CAM3}
+    table = _Table({SYNTHETIC.camera_sn: 1, _CAM3: 1})
+    return _GradedStation(
+        SYNTHETIC.station_sn,
+        {
+            serials[key]: _report(serials[key], delivery, GuardMode.HOME)
+            for key, delivery in deliveries.items()
+        },
+        config=_Config(mode_tables={GuardMode.HOME: table, GuardMode.AWAY: table}),
+    )
+
+
+async def test_a_cleared_issue_goes_beside_a_device_that_stays_unknown(
+    hass: HomeAssistant,
+) -> None:
+    """The camera sends again; the indoor camera never gets a table entry: the issue
+    named only the camera, which no subset of the unknown one can make again, so it goes."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _INDOOR_SN)
+    held = _home_station(cam=DetectionDelivery.NOT_SENT_IN_MODE, indoor=DetectionDelivery.UNKNOWN)
+    errors.sync_mode_holds_detections_issue(hass, entry, [held])  # type: ignore[list-item]
+    assert _issue(hass, entry) is not None
+
+    sent = _home_station(cam=DetectionDelivery.SENT, indoor=DetectionDelivery.UNKNOWN)
+    errors.sync_mode_holds_detections_issue(hass, entry, [sent])  # type: ignore[list-item]
+
+    assert _issue(hass, entry) is None
+
+
+async def test_a_grown_list_shows_beside_a_device_that_stays_unknown(
+    hass: HomeAssistant,
+) -> None:
+    """Ignored for the camera; the third camera is held back later in the same mode while
+    the indoor one stays unknown: the grown list shows, in session and after restarts."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _INDOOR_SN, _CAM3)
+    first = _home_station(
+        cam=DetectionDelivery.NOT_SENT_IN_MODE,
+        indoor=DetectionDelivery.UNKNOWN,
+        cam3=DetectionDelivery.SENT,
+    )
+    errors.sync_mode_holds_detections_issue(hass, entry, [first])  # type: ignore[list-item]
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    grown = _home_station(
+        cam=DetectionDelivery.NOT_SENT_IN_MODE,
+        indoor=DetectionDelivery.UNKNOWN,
+        cam3=DetectionDelivery.NOT_SENT_IN_MODE,
+    )
+
+    for _ in range(2):
+        errors.sync_mode_holds_detections_issue(hass, entry, [grown])  # type: ignore[list-item]
+        now = _issue(hass, entry)
+        assert now is not None
+        assert now.issue_id != issue.issue_id
+        assert now.dismissed_version is None
+        errors.delete_reload_scoped_issues(hass, entry)
+        await _restart_issue_registry(hass)
+
+
+@pytest.mark.parametrize(
+    ("held", "unknown"),
+    [((), (SYNTHETIC.camera_sn, _CAM3)), ((SYNTHETIC.camera_sn,), (_CAM3,))],
+    ids=["both_unknown", "one_known"],
+)
+async def test_an_ignored_issue_that_the_unknown_devices_can_still_make_stays(
+    hass: HomeAssistant, held: tuple[str, ...], unknown: tuple[str, ...]
+) -> None:
+    """Ignored for the camera alone; a check finds devices without a table entry. While
+    the camera plus some of them can still be the case, the issue stays, ignored."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _CAM3)
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+    issue = _issue(hass, entry)
+    assert issue is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue.issue_id, True)
+    station = _GradedStation(
+        SYNTHETIC.station_sn,
+        {
+            **{sn: _report(sn, DetectionDelivery.NOT_SENT_IN_MODE) for sn in held},
+            **{sn: _report(sn, DetectionDelivery.UNKNOWN) for sn in unknown},
+        },
+        config=_Config(mode_tables={GuardMode.HOME: _Table(), GuardMode.AWAY: _Table()}),
+    )
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [station])  # type: ignore[list-item]
+
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == issue.issue_id
+    assert kept.dismissed_version is not None
+
+
+async def test_more_unknown_devices_than_the_limit_keep_the_issue(hass: HomeAssistant) -> None:
+    """Eleven devices without a table entry: the station is taken as read in part, and its
+    issue stays without trying each subset."""
+    many = [f"T8113P00000001{n:02d}" for n in range(11)]
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn)
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+    issue = _issue(hass, entry)
+    assert issue is not None
+    station = _GradedStation(
+        SYNTHETIC.station_sn,
+        {sn: _report(sn, DetectionDelivery.UNKNOWN) for sn in many},
+        config=_Config(mode_tables={GuardMode.HOME: _Table(), GuardMode.AWAY: _Table()}),
+    )
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [station])  # type: ignore[list-item]
+
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == issue.issue_id
+
+
 async def test_a_device_that_stays_unknown_does_not_block_a_new_issue(
     hass: HomeAssistant,
 ) -> None:
     """No issue yet: the camera held back is named although another stays unknown (a
     channel the cloud lists for several devices never becomes known)."""
     entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn, _INDOOR_SN)
-    station = _GradedStation(
-        SYNTHETIC.station_sn,
-        {
-            SYNTHETIC.camera_sn: _report(SYNTHETIC.camera_sn, DetectionDelivery.NOT_SENT_IN_MODE),
-            _INDOOR_SN: _report(_INDOOR_SN, DetectionDelivery.UNKNOWN),
-        },
+    station = _home_station(
+        cam=DetectionDelivery.NOT_SENT_IN_MODE, indoor=DetectionDelivery.UNKNOWN
     )
 
     errors.sync_mode_holds_detections_issue(hass, entry, [station])  # type: ignore[list-item]
