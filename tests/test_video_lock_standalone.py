@@ -17,6 +17,7 @@ from eufy_home_security.devices import DeviceKind, Evidence, Support, model_for_
 from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
 from eufy_home_security.push.decode import decode_push
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
+from eufy_home_security.testing.quick_response import FakeQuickResponses
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockState
 from homeassistant.config_entries import ConfigEntry
@@ -45,7 +46,8 @@ STANDALONE_LOCK_STATE_PARAM: Final = 6000
 
 @pytest.fixture
 async def fake_station(request: pytest.FixtureRequest) -> AsyncIterator[FakeStation]:
-    """A standalone video lock, the serial passed indirectly (default: VIDEO_LOCK_SN)."""
+    """A standalone video lock, the serial passed indirectly (default: VIDEO_LOCK_SN). It
+    answers the quick-response list query setup sends a model that has them."""
     station = FakeStation(
         serial=getattr(request, "param", VIDEO_LOCK_SN),
         cipher_id=98,
@@ -53,9 +55,11 @@ async def fake_station(request: pytest.FixtureRequest) -> AsyncIterator[FakeStat
         guard_mode=1,
         params={DEVICE_TYPE: {1101: "61"}, 255: {1216: "Door"}},
     )
+    station.quick_responses[DEVICE_TYPE] = FakeQuickResponses(channel=DEVICE_TYPE)
     await station.start()
     yield station
     station.stop()
+    assert station.quick_response_refused == []
 
 
 @pytest.fixture
