@@ -405,10 +405,11 @@ EXC_SIREN_REPEAT_ACTIVE: Final = "siren_repeat_active"
 # A repeated alarm test duration outside the library's range; nothing was sent.
 EXC_SIREN_REPEAT_DURATION_INVALID: Final = "siren_repeat_duration_invalid"
 # Seconds a lock or unlock may take in all, connect and send included: the library's cap on
-# the whole call (``timeout=``), within which its own waits keep the eufy app's values (over
-# MQTT 15 s for the broker to take the command, 20 s for the lock's answer, 30 s for its
-# state; over a station 50 s after the send).
-LOCK_COMMAND_TIMEOUT_SECONDS: Final = 75.0
+# the whole call (``timeout=``), within which its own waits keep the eufy app's values. Over
+# a station: a pending live stop's receipt 20, the command's result 20 (a busy result is
+# resent at once only within 10 s of the call, inside the stop wait), the lock's answer 20,
+# its state 30 = 90. Over MQTT: the broker's take 15, answer 20, state 30 = 65.
+LOCK_COMMAND_TIMEOUT_SECONDS: Final = 95.0
 # Seconds a lock waits for another entry's entity holding its unique id before a WARNING;
 # a hand-over ends with the losing entry's unload, within Home Assistant's 10 s unload wait.
 LOCK_HELD_WARNING_SECONDS: Final = 120

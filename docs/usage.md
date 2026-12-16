@@ -169,11 +169,11 @@ does not reload it automatically.
   device list's copy, pushes and the lock's own reports over its station or the broker,
   the newest winning.
 - A command counts only once the lock reports the asked state: the call waits for that
-  report, up to 75 s in all (connecting and sending included). Once the lock has taken
+  report, up to 95 s in all (connecting and sending included). Once the lock has taken
   the command it shows **Locking** or **Unlocking** until its next report. As in the eufy
   app, a lock that does not answer fails after 20 s, and one that answers but does not
   report the asked state after another 30 s. An automation's lock or unlock step waits up
-  to 75 s; a step stopped meanwhile leaves the command running. A lock that refuses the
+  to 95 s; a step stopped meanwhile leaves the command running. A lock that refuses the
   command, reports a jammed bolt or reports nothing in time ends the call with an error.
   A refusal in the lock's answer shows no move; a lock that refuses in its status report
   after taking the command ends the **Locking** or **Unlocking** it showed at once. A lock
