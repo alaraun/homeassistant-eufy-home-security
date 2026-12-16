@@ -1650,7 +1650,11 @@ def _sync_skipped(hass: HomeAssistant, entry: MockConfigEntry, members: list[str
 def _sync_invites(hass: HomeAssistant, entry: MockConfigEntry, members: list[str]) -> None:
     invites = [
         CloudInvite(
-            kind="house", region="EU", invite_id=int(m), house_id=f"h{m}", house_name="Home"
+            kind="house",
+            region="EU",
+            invite_id=10**9 + int(m),
+            house_id=f"house-000000000{m}",
+            house_name="Home",
         )
         for m in members
     ]
@@ -1713,6 +1717,48 @@ async def test_an_ignore_holds_for_its_case_and_a_changed_case_shows_again(
 
     sync(hass, entry, [])
     assert issues() == []
+
+
+async def test_a_case_digest_is_taken_over_redacted_forms_only(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The issue id reaches a diagnostics download beside the redacted serials, and a
+    digest of a raw serial falls to a search over its hidden part: no raw serial or id
+    goes into a case digest, only the forms a download may show."""
+    digested: list[str] = []
+    real = errors.case_issue_id
+
+    def spy(base: str, members: Any) -> str:
+        members = list(members)
+        digested.extend(members)
+        return real(base, members)
+
+    monkeypatch.setattr(errors, "case_issue_id", spy)
+    entry = MockConfigEntry(domain=DOMAIN, title="t", unique_id="u")
+    entry.add_to_hass(hass)
+    station_sn, camera_sn, shared_sn = "T8010P1234567890", "T8113P0987654321", "T8113P1122334455"
+    house_id, house_invite, device_invite = "house-0123456789abcdef", 987654321012, 123456789987
+
+    errors.sync_push_needed_issue(hass, entry, [_PushStation(station_sn)], cloud_push=False)  # type: ignore[list-item]
+    errors.sync_pending_invites_issue(
+        hass,
+        entry,
+        [
+            CloudInvite(kind="house", region="EU", invite_id=house_invite, house_id=house_id),
+            CloudInvite(kind="device", region="EU", invite_id=device_invite, device_sn=shared_sn),
+        ],
+    )
+    errors.sync_skipped_devices_issues(
+        hass, entry, [SkippedDevice(redact_serial(station_sn), "bad_did")]
+    )
+    errors.mode_holds_detections_issue_id(entry.entry_id, "dev", GuardMode.HOME, [camera_sn])
+
+    assert len(digested) == 5
+    joined = "\n".join(digested)
+    for raw in (station_sn, camera_sn, shared_sn, house_id, str(house_invite), str(device_invite)):
+        assert raw not in joined, raw
+    for shown in (redact_serial(station_sn), redact_serial(camera_sn), redact_serial(shared_sn)):
+        assert shown in joined, shown
 
 
 @pytest.mark.parametrize(

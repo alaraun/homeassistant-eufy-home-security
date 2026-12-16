@@ -1899,7 +1899,9 @@ def case_issue_id(base: str, members: Iterable[str]) -> str:
     """``base`` with the digest of the case's ``members``: 8 hex of the sha256 of them,
     sorted. Home Assistant keeps an ignore for an issue id whatever else changes, so the
     id names the case: the same members keep their ignore across restarts, and any
-    change (one added or one gone) is a new id that shows again."""
+    change (one added or one gone) is a new id that shows again. ``members`` are
+    redacted forms only: a diagnostics download lists the id, and a digest of a raw
+    serial falls to a search over the part its redacted form hides."""
     joined = "\n".join(sorted(members))
     return f"{base}_{hashlib.sha256(joined.encode()).hexdigest()[:8]}"
 
@@ -2105,10 +2107,17 @@ def pending_invites_issue_base(entry_id: str) -> str:
 
 
 def _invite_identity(invite: CloudInvite) -> str:
-    """What identifies an invitation across listings: its region, kind and id, and the
-    home or device it shares."""
-    shared = invite.house_id or invite.device_sn or ""
-    return f"{invite.region}/{invite.kind}/{invite.invite_id}/{shared}"
+    """What identifies an invitation across listings, in redacted forms only (the issue id
+    reaches a diagnostics download): its region, kind and id, and the home or device it
+    shares."""
+    invite_id = "" if invite.invite_id is None else redact(invite.invite_id)
+    if invite.house_id:
+        shared = redact(invite.house_id)
+    elif invite.device_sn:
+        shared = redact_serial(invite.device_sn)
+    else:
+        shared = ""
+    return f"{invite.region}/{invite.kind}/{invite_id}/{shared}"
 
 
 def invite_text(invite: CloudInvite) -> str:
@@ -2246,8 +2255,8 @@ def sync_push_needed_issue(
     detections arrive only through cloud push (library guide). Fixable: the fix switches
     the option on. Not persistent; the placeholders are the account's label and the
     stations' device names. The library's reason text is logged at debug, never shown.
-    The id carries the stations' serials (:func:`case_issue_id`): an ignore covers the
-    stations it was given for.
+    The id carries the stations' redacted serials (:func:`case_issue_id`): an ignore covers
+    the stations it was given for.
     """
     base = push_needed_issue_base(entry.entry_id)
     needing: list[str] = []
@@ -2273,7 +2282,7 @@ def sync_push_needed_issue(
             device = _station_device(hass, entry, station.serial)
             label = station_label(device) if device is not None else ""
             needing.append(label or redact_serial(station.serial))
-            serials.append(station.serial)
+            serials.append(redact_serial(station.serial))
     issue_id = case_issue_id(base, serials) if serials else None
     _replace_case_issues(hass, base, issue_id)
     if issue_id is None:
@@ -2424,9 +2433,11 @@ def mode_holds_detections_issue_id(
 ) -> str:
     """A station's mode-holds-detections issue for one mode and the serials of the
     devices it holds back, by the station's device-registry id and the mode's code: an
-    ignore covers that mode and those devices only (:func:`case_issue_id`)."""
+    ignore covers that mode and those devices only (:func:`case_issue_id`). The digest is
+    of the redacted serials, as a diagnostics download shows them beside the id."""
     return case_issue_id(
-        f"{mode_holds_detections_issue_prefix(entry_id, device_id)}{int(mode)}", devices
+        f"{mode_holds_detections_issue_prefix(entry_id, device_id)}{int(mode)}",
+        map(redact_serial, devices),
     )
 
 

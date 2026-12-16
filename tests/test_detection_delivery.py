@@ -1154,6 +1154,25 @@ async def test_a_camera_held_back_later_in_the_same_mode_shows_again(
     assert shrunk.dismissed_version is None
 
 
+async def test_the_issue_id_digests_the_redacted_serials(hass: HomeAssistant) -> None:
+    """A diagnostics download lists the id beside the redacted serial: the digest is of
+    that redacted form, so the id adds nothing a search could turn into the serial."""
+    entry = _entry_with_devices(hass, SYNTHETIC.station_sn, SYNTHETIC.camera_sn)
+    station = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, SYNTHETIC.station_sn), entry.entry_id
+    )
+    assert station is not None
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [_held(GuardMode.HOME)])  # type: ignore[list-item]
+
+    issue = _issue(hass, entry)
+    assert issue is not None
+    prefix = errors.mode_holds_detections_issue_prefix(entry.entry_id, station.id)
+    assert issue.issue_id == errors.case_issue_id(
+        f"{prefix}{int(GuardMode.HOME)}", [redact_serial(SYNTHETIC.camera_sn)]
+    )
+
+
 async def test_removing_the_entry_deletes_an_ignored_issue(
     hass: HomeAssistant,
     fake_station: FakeStation,
