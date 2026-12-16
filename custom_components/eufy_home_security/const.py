@@ -491,13 +491,14 @@ ISSUE_NO_DEVICES: Final = "no_devices"
 ISSUE_PENDING_INVITES: Final = "pending_invites"
 # eufy lists a station whose P2P id local connections do not accept; it is left out.
 ISSUE_STATION_P2P_ID_UNSUPPORTED: Final = "station_p2p_id_unsupported"
-# eufy lists a station the eufy app reaches only over WebRTC whose device-list entry lacks
-# what the WebRTC link needs; it and its devices are left out.
+# eufy lists a station, or a camera, doorbell or lock on its own, that the eufy app reaches
+# only over WebRTC, whose device-list entry lacks what the WebRTC link needs; it and its
+# devices are left out.
 ISSUE_STATION_WEBRTC_ONLY: Final = "station_webrtc_only"
-# Such a station the experimental WebRTC option would serve; left out while it is off.
+# Such a device the experimental WebRTC option would serve; left out while it is off.
 ISSUE_STATION_WEBRTC_OPTION: Final = "station_webrtc_option"
-# Such a station still left out with the option on: the library could not load its
-# WebRTC part.
+# Such a device still left out with the option on: the library could not load its WebRTC
+# part.
 ISSUE_STATION_WEBRTC_UNAVAILABLE: Final = "station_webrtc_unavailable"
 # eufy lists a device whose serial is not letters and digits; it is left out.
 ISSUE_DEVICE_SERIAL_UNSUPPORTED: Final = "device_serial_unsupported"

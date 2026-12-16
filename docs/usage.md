@@ -152,11 +152,11 @@ does not reload it automatically.
   uses for it: through the lock's HomeBase or its own station session (T8501, T8502,
   T8503, T8506, T8520, T8530, and T8531, T8532, T85M0, T85M1, T85V0 behind a HomeBase),
   or over eufy's MQTT broker (a T8531, T8532, T85M0, T85M1 or T85V0 that is its own
-  station, apart from a T8532 or T85M1 from firmware 2.0.0.0, which is a [WebRTC
-  station](#webrtc-stations); and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0,
-  T85F1, T85L0, T85L1, T85P0, T85P1). The library also sends to a T85F2 or T85F3, which
-  get no lock entity yet (the library reads no lock state for them). Declared from the
-  eufy app, not tested on hardware.
+  station, and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0, T85F1, T85L0,
+  T85L1, T85P0, T85P1). From firmware 2.0.0.0 a T8532 or T85M1 on its own is served only
+  with the [WebRTC stations](#webrtc-stations) option; without it, it is left out. The
+  library also sends to a T85F2 or T85F3, which get no lock entity yet (the library
+  reads no lock state for them). Declared from the eufy app, not tested on hardware.
 - The MQTT broker connection is opened only for an account with such a lock: one per
   account entry, following each **Refresh device list**, closed when the entry unloads.
   The integration's requirement includes the library's MQTT client
@@ -863,13 +863,15 @@ Experimental: declared from the eufy app, not tested on hardware.
   (T8040). It reaches some cameras, doorbells and locks on their own (without a
   HomeBase) the same way: the eufyCam S4 (T8172, T8172E), eufyCam E52 (T8174), SoloCam
   E50 (T8180), Window Camera E10 (T8404), TrackLight Cam S1 (T8L60), the Video Doorbells
-  S4 (T8215), C45 (T8217), C31 (T8223) and C30 (T8224), a SoloCam S340 (T8170) from
-  firmware 3.4.0.0 unless the 7th character of its serial is 2, and the Smart Lock E38
-  (T8532) and S4 Max (T85M1) from firmware 2.0.0.0. With the option **Stations and live
-  view over WebRTC** off (the default), such a device and the devices paired to it are
-  left out, and the repair **eufy device needs an experimental option** names them.
+  S4 (T8215), C45 (T8217), C31 (T8223) and C30 (T8224), a T8170 (such as a SoloCam S340)
+  from firmware 3.4.0.0 unless the 7th character of its serial is 2, and the Smart Lock
+  E38 (T8532) and S4 Max (T85M1) from firmware 2.0.0.0. With the option **Stations and
+  live view over WebRTC** off (the default), such a device and the devices paired to it
+  are left out, and the repair **eufy device needs an experimental option** names them.
 - One of these cameras, doorbells or locks on its own that an earlier release served
   over its local connection is left out until the option is on; the repair names it.
+  Where its entry in eufy's device list lacks what the WebRTC link needs, it stays out
+  even with the option on, with the repair **eufy device needs WebRTC**.
 - With the option on, they get the entities of any station and its devices: the alarm
   panel (arm Home, arm Away and disarm), settings, storage (not on a device reached on
   demand) and events. Custom modes and schedules are shown, not set, as for every
