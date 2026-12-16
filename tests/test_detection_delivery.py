@@ -1053,6 +1053,24 @@ async def test_more_unknown_devices_than_the_limit_keep_the_issue(hass: HomeAssi
     assert kept.issue_id == issue.issue_id
 
 
+async def test_more_unknown_devices_than_the_limit_do_not_keep_another_modes_issue(
+    hass: HomeAssistant,
+) -> None:
+    """Ignored in Home; Away is in force and eleven devices have no entry in its table:
+    the issue of the mode that left goes, as with fewer undecided devices."""
+    many = [f"T8113P00000001{n:02d}" for n in range(11)]
+    entry, _ = _ignored_held_in_home(hass)
+    station = _GradedStation(
+        SYNTHETIC.station_sn,
+        {sn: _report(sn, DetectionDelivery.UNKNOWN, GuardMode.AWAY) for sn in many},
+        config=_Config(mode_tables={GuardMode.HOME: _Table(), GuardMode.AWAY: _Table()}),
+    )
+
+    errors.sync_mode_holds_detections_issue(hass, entry, [station])  # type: ignore[list-item]
+
+    assert _issue(hass, entry) is None
+
+
 async def test_a_device_that_stays_unknown_does_not_block_a_new_issue(
     hass: HomeAssistant,
 ) -> None:

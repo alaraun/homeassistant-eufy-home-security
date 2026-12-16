@@ -2108,8 +2108,10 @@ def pending_invites_issue_base(entry_id: str) -> str:
 
 def _invite_identity(invite: CloudInvite) -> str:
     """What identifies an invitation across listings, in redacted forms only (the issue id
-    reaches a diagnostics download): its region, kind and id, and the home or device it
-    shares."""
+    reaches a diagnostics download): its region and kind, and the home (the last 4 of its
+    id) or the device (model and last 4 of its serial) it shares. eufy's numeric
+    invitation ids are short enough that their redacted form keeps only their length, so
+    two invitations for the same home share one identity, and one Ignore."""
     invite_id = "" if invite.invite_id is None else redact(invite.invite_id)
     if invite.house_id:
         shared = redact(invite.house_id)
@@ -2449,8 +2451,9 @@ def _is_disarmed(mode: GuardMode | int | None) -> bool:
         return False
 
 
-# More devices undecided at once than this keep the station's issue as it is rather than
-# trying each subset of them (2**n ids): a station read in part, not a lasting unknown.
+# More devices undecided at once than this keep the station's issue of the mode in force
+# as it is rather than trying each subset of them (2**n ids): a station read in part, not
+# a lasting unknown.
 _MAX_UNDECIDED: Final = 10
 
 
@@ -2522,11 +2525,16 @@ def _may_still_hold(
 ) -> bool:
     """Whether one of the station's ``existing`` issue ids can still be the case in force:
     the devices known held back plus some of the undecided ones, in the mode in force
-    (``base``: the entry id, the station's device id, the mode). More undecided devices
-    than :data:`_MAX_UNDECIDED` count as a match."""
+    (``base``: the entry id, the station's device id, the mode). An issue of another mode
+    never matches; one of the mode in force does whenever more devices than
+    :data:`_MAX_UNDECIDED` are undecided."""
+    entry_id, device_id, mode = base
+    in_force = f"{mode_holds_detections_issue_prefix(entry_id, device_id)}{int(mode)}_"
+    ids = {issue_id for issue_id in existing if issue_id.startswith(in_force)}
+    if not ids:
+        return False
     if len(graded.undecided) > _MAX_UNDECIDED:
         return True
-    ids = set(existing)
     held = [report.device_sn for report in graded.held]
     unknown = [report.device_sn for report in graded.undecided]
     for size in range(len(unknown) + 1):
