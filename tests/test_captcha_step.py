@@ -148,12 +148,13 @@ def captcha(monkeypatch: pytest.MonkeyPatch, cloud: FakeCloud, *login_calls: str
 def client_events(
     monkeypatch: pytest.MonkeyPatch, built_clients: list[EufySecurity]
 ) -> list[tuple[Any, ...]]:
-    """Every close, login and reauthenticate call of a built client, by its index.
+    """Every close, discover, login and reauthenticate call of a built client, by its index.
 
     A login or reauthenticate is ``(name, index, captcha_id, captcha_answer)``.
     """
     events: list[tuple[Any, ...]] = []
     real_close = EufySecurity.async_close
+    real_discover = EufySecurity.async_discover
     real_login = EufySecurity.async_login
     real_reauthenticate = EufySecurity.async_reauthenticate
 
@@ -163,6 +164,10 @@ def client_events(
     async def close(self: EufySecurity, *args: Any, **kwargs: Any) -> Any:
         events.append(("close", index(self)))
         return await real_close(self, *args, **kwargs)
+
+    async def discover(self: EufySecurity, *args: Any, **kwargs: Any) -> Any:
+        events.append(("discover", index(self)))
+        return await real_discover(self, *args, **kwargs)
 
     async def login(self: EufySecurity, *args: Any, **kwargs: Any) -> Any:
         events.append(
@@ -177,6 +182,7 @@ def client_events(
         return await real_reauthenticate(self, *args, **kwargs)
 
     monkeypatch.setattr(EufySecurity, "async_close", close)
+    monkeypatch.setattr(EufySecurity, "async_discover", discover)
     monkeypatch.setattr(EufySecurity, "async_login", login)
     monkeypatch.setattr(EufySecurity, "async_reauthenticate", reauthenticate)
     return events
@@ -624,6 +630,60 @@ async def test_a_captcha_then_a_code(
     await _unload_all(hass)
 
 
+async def test_a_cloud_error_on_a_code_answer_fetches_no_picture(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    client_events: list[tuple[Any, ...]],
+) -> None:
+    """Even a re-key code: a code answer has no picture to replace."""
+    fake = captcha(monkeypatch, fake_cloud)
+    fake.code_first = True
+    result = await _add(hass)
+    assert result["step_id"] == "verify_code"
+    fake.code_errors.append(CloudApiError(463, "need exchanged key"))
+
+    result = await _submit(hass, result, {"verify_code": CODE})
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert fake.fetches == 0
+    assert ("close", 0) in client_events
+
+
+async def test_a_captcha_from_the_device_list_after_an_answer_shows_its_picture(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    client_events: list[tuple[Any, ...]],
+) -> None:
+    """The device list signs in to a further region, which asks: no error, client kept,
+    and the next answer adds the account."""
+    fake = captcha(monkeypatch, fake_cloud)
+    result = await _add(hass)
+    real_discover = EufySecurity.async_discover
+    asked: list[bool] = []
+
+    async def discover(self: EufySecurity, *args: Any, **kwargs: Any) -> Any:
+        if not asked:
+            asked.append(True)
+            raise fake._challenge(int(cloud_const.CloudCode.LOGIN_NEED_CAPTCHA))
+        return await real_discover(self, *args, **kwargs)
+
+    monkeypatch.setattr(EufySecurity, "async_discover", discover)
+
+    result = await _answer(hass, result)
+    _assert_picture_form(result, picture(2), {})
+    assert ("close", 0) not in client_events
+
+    result = await _answer(hass, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert len(built_clients) == 2
+
+    await _unload_all(hass)
+
+
 async def test_a_code_then_a_captcha(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
@@ -954,6 +1014,7 @@ async def test_reauth_with_a_typed_password_answers_the_captcha_with_the_entry_d
     assert answered == [("reauthenticate", flow_client, "cap-1", ANSWER)]
     assert _answered(client_events) == []
     assert client_events.index(("close", flow_client)) > client_events.index(answered[-1])
+    assert ("discover", flow_client) not in client_events  # the entry's setup lists devices
     cache = await _cached(hass)
     assert cache.password == NEW_PASSWORD
 
@@ -982,6 +1043,7 @@ async def test_reconfigure_with_the_saved_password_answers_the_captcha(
     assert entry.state is ConfigEntryState.LOADED
     assert fake.answers == [("cap-1", ANSWER)]
     assert _answered(client_events) == [("login", flow_client, "cap-1", ANSWER)]
+    assert ("discover", flow_client) not in client_events
     cache = await _cached(hass)
     assert cache.password == SYNTHETIC.password
 
