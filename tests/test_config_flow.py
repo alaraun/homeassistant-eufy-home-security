@@ -127,7 +127,7 @@ async def test_an_empty_or_malformed_email_is_refused_without_a_sign_in(
 @pytest.mark.parametrize(
     ("error", "key"),
     [
-        (LoginChallengeError("captcha"), "login_challenge"),
+        (LoginChallengeError("puzzle"), "login_challenge"),
         (AuthenticationError("rejected"), "invalid_auth"),
         (LoginLimitedError(retry_after=60), "login_limited"),
         (SessionReplacedError(), "session_replaced"),
@@ -311,10 +311,12 @@ async def test_a_failed_add_forgets_the_password_but_keeps_the_login_record(
     assert fake_cloud.calls.count("login") == 2
 
 
-def test_the_login_challenge_message_sends_the_user_to_the_eufy_app() -> None:
-    """A captcha has no step: the message must say where to answer it."""
+def test_the_login_challenge_message_does_not_send_the_user_to_the_eufy_app() -> None:
+    """A challenge answered in the eufy app completes only the app's own sign-in, so the
+    message for a challenge kind without a step must not suggest it."""
     text = json.loads(_EN_PATH.read_text())["config"]["error"]["login_challenge"]
-    assert "eufy app" in text.lower()
+    assert "eufy app" not in text.lower()
+    assert "captcha" not in text.lower()
 
 
 async def test_a_failed_sign_in_keeps_the_email_and_never_echoes_the_password(
@@ -583,9 +585,9 @@ async def test_a_login_challenge_during_reauth_is_a_form_error(
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
 ) -> None:
-    """A captcha has no step: the user answers it in the eufy app and tries again."""
+    """A challenge kind the flow has no step for is a form error, the entry brought back."""
     entry = await set_up_warm(hass, seed_warm_cache)
-    fake_cloud.login_error = LoginChallengeError("captcha")
+    fake_cloud.login_error = LoginChallengeError("puzzle")
 
     result = await entry.start_reauth_flow(hass)
     result = await _submit_reauth(hass, result)
@@ -808,7 +810,7 @@ async def test_a_rejected_password_during_reconfigure_is_a_form_error_and_the_en
     [
         (LoginLimitedError(retry_after=3600), "login_limited"),
         (CommunicationError("down"), "cannot_connect"),
-        (LoginChallengeError("captcha"), "login_challenge"),
+        (LoginChallengeError("puzzle"), "login_challenge"),
     ],
 )
 async def test_a_login_limit_during_reconfigure_is_a_form_error_and_nothing_retries(

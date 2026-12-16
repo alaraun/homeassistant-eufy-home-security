@@ -25,6 +25,12 @@ warning `eufy sign-in did not complete: <error>` from `custom_components.eufy_ho
 naming the cause; attach it to an issue. No entry exists yet, so turn on debug logging
 in `configuration.yaml` (above) for the full request trail.
 
+When eufy asks for a captcha, the dialog shows its picture. If the picture is missing
+or hard to read, turn on **Show another picture** and submit: that is not a sign-in,
+while each answer is. When the dialog says it could not show the picture, the debug log
+has a line `eufy's captcha picture is not shown` with the picture's length and format,
+never the picture itself; attach it to an issue.
+
 ## Diagnostics
 
 **⋮ → Download diagnostics** on the integration entry: session health (in each station's

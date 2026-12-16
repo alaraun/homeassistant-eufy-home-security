@@ -267,6 +267,13 @@ STEP_RECONFIGURE: Final = "reconfigure"
 # The code of eufy's two-step verification, after any of the steps above signed in.
 STEP_VERIFY_CODE: Final = "verify_code"
 CONF_VERIFY_CODE: Final = "verify_code"
+# eufy's captcha, when any of the steps above meets it: the picture, or (when the
+# picture is not an image data URI) the same form without it.
+STEP_CAPTCHA: Final = "captcha"
+STEP_CAPTCHA_NO_PICTURE: Final = "captcha_no_picture"
+CONF_CAPTCHA_ANSWER: Final = "captcha_answer"
+# Fetch another picture instead of answering (no sign-in).
+CONF_NEW_CAPTCHA: Final = "new_captcha"
 
 # Config-flow form errors (config.error in strings.json). Each string is a remedy.
 ERROR_INVALID_EMAIL: Final = "invalid_email"
@@ -282,6 +289,13 @@ ERROR_INVALID_VERIFY_CODE: Final = "invalid_verify_code"
 ERROR_VERIFICATION_REFUSED: Final = "verification_refused"
 # eufy accepted the sign-in, then refused the session even after one more sign-in.
 ERROR_SESSION_REJECTED: Final = "session_rejected"
+# eufy did not take the captcha answer (code 100033) and sent a new picture.
+ERROR_INVALID_CAPTCHA: Final = "invalid_captcha"
+# The captcha form was submitted with no characters and no request for a new picture.
+ERROR_CAPTCHA_MISSING: Final = "captcha_missing"
+# eufy no longer knew the key identity the picture came under (a re-key refusal of the
+# answer); the form shows a new picture the flow fetched.
+ERROR_CAPTCHA_EXPIRED: Final = "captcha_expired"
 
 # Translated exceptions (the top-level "exceptions" key of strings.json).
 EXC_AUTH_FAILED: Final = "auth_failed"
