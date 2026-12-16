@@ -247,6 +247,54 @@ def test_the_preset_capture_cap_covers_the_stop_receipt_wait_and_the_reread() ->
     assert 0 < PRESET_CAPTURE_TIMEOUT_SECONDS - bound <= CAP_MARGIN
 
 
+@pytest.mark.parametrize("job", ["capture", "refresh"])
+async def test_each_preset_job_is_cut_at_its_own_cap(
+    hass: HomeAssistant,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    fast_settle,
+    monkeypatch,
+    caplog,
+    job: str,
+):
+    """A preset capture is bounded by PRESET_CAPTURE_TIMEOUT_SECONDS and a slot read by
+    PRESET_REFRESH_TIMEOUT_SECONDS: a library call that never returns ends at its own cap."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    refresh = entity_id_for(hass, "button", SN, "refresh_presets")
+    await hass.services.async_call("button", "press", {"entity_id": refresh}, blocking=True)
+    registry = er.async_get(hass)
+    await wait_until(
+        lambda: registry.async_get_entity_id("image", DOMAIN, f"{SN}_preset_2_image") is not None
+    )
+    await hass.async_block_till_done()
+
+    async def never(*_args: object, **_kwargs: object) -> None:
+        await asyncio.Event().wait()
+
+    short, long = 0.2, 30.0
+    capture = job == "capture"
+    monkeypatch.setattr(presets, "PRESET_CAPTURE_TIMEOUT_SECONDS", short if capture else long)
+    monkeypatch.setattr(presets, "PRESET_REFRESH_TIMEOUT_SECONDS", long if capture else short)
+    monkeypatch.setattr(
+        Station, "async_preset_image" if capture else "async_refresh_presets", never
+    )
+    caplog.set_level(logging.DEBUG, logger="custom_components.eufy_home_security")
+    target = entity_id_for(hass, "button", SN, "preset_1_capture") if capture else refresh
+    await hass.services.async_call("button", "press", {"entity_id": target}, blocking=True)
+    needle = "Preset 1 of" if capture else "Refresh presets of"
+    await wait_until(
+        lambda: any(
+            needle in r.getMessage() and "failed" in r.getMessage() for r in caplog.records
+        ),
+        timeout=3,
+    )
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_refresh_presets_reads_the_slots_once_and_adds_the_entities(
     hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
 ):
@@ -3541,8 +3589,12 @@ def _rtc_options(server: FakeRtcStation) -> dict[str, Any]:
 
 
 @pytest.fixture
-async def fake_rtc() -> AsyncIterator[FakeRtcStation]:
-    """The camera's loopback WebRTC link, for a firmware the eufy app reaches it on so."""
+async def fake_rtc(request: pytest.FixtureRequest) -> AsyncIterator[FakeRtcStation | None]:
+    """The camera's loopback WebRTC link, started only for a firmware the eufy app reaches
+    it on so (the test's ``firmware``)."""
+    if request.getfixturevalue("firmware") != _WEBRTC_FIRMWARE:
+        yield None
+        return
     server = FakeRtcStation(serial=SN)
     server.station.params = {48: {1224: "1", 1101: "61", 1142: "-27"}, 255: {1216: "Solo"}}
     await server.start()
@@ -3585,7 +3637,7 @@ async def test_setup_forgets_the_pan_tilt_rows_the_platforms_no_longer_build(
     Rows of another entry and other rows of the camera stay."""
     fake_cloud.devices[0]["main_sw_version"] = firmware
     options = {}
-    if firmware == _WEBRTC_FIRMWARE:
+    if fake_rtc is not None:
         fake_cloud.devices[0] |= _rtc_inputs()
         client_options.update(_rtc_options(fake_rtc))
         options = {CONF_WEBRTC_STATIONS: True}

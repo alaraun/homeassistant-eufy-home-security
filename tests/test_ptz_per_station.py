@@ -87,7 +87,10 @@ async def test_a_standalone_camera_gets_no_ptz_entities_its_model_declares_behin
     # Built over WebRTC: no P2P fake answers for this serial.
     station = entry.runtime_data.coordinators[SN].station
 
-    assert all(station.ptz_support(SN, c).support is Support.UNKNOWN for c in _PTZ_CAPABILITIES)
+    grades = [station.ptz_support(SN, c) for c in _PTZ_CAPABILITIES]
+    assert all(grade.support is Support.UNKNOWN for grade in grades)
+    # The WebRTC route decides here, not the model's handler.
+    assert all("over WebRTC" in grade.source for grade in grades), grades
     assert detections.has_pan_tilt_control(station, SN) is False
     assert detections.has_preset_entities(station, SN) is False
     assert detections.has_zoom(station, SN) is False
@@ -103,6 +106,27 @@ async def test_a_standalone_camera_gets_no_ptz_entities_its_model_declares_behin
         PAN_LEFT_KEY,
         REFRESH_PRESETS_KEY,
     }
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_webrtc_camera_on_its_own_is_not_woken_by_the_poll(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_rtc
+) -> None:
+    """A camera on its own reached only over WebRTC is an on-demand station: the scheduled
+    poll returns its held state and sends it nothing, and it gets no storage schedule."""
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True})
+    coordinator = entry.runtime_data.coordinators[SN]
+    assert coordinator.station.connects_on_demand is True
+    assert SN not in entry.runtime_data.storage
+    sent = len(fake_rtc.commands)
+
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert coordinator.last_update_success
+    assert len(fake_rtc.commands) == sent
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
