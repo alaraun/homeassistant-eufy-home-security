@@ -136,6 +136,11 @@ location /api/hls/ {
   after eufy ended it. A wrong code is asked again; when eufy refuses the answer and
   ends that sign-in, the dialog goes back to the password: signing in again e-mails a
   new code.
+- eufy sometimes asks for a captcha at sign-in. The setup, re-authentication and
+  **Reconfigure** dialogs then show the picture and a field for the characters; a wrong
+  answer shows a new picture. Each answer is a sign-in; **Show another picture** gets a
+  new one without a sign-in. Solving a captcha in the eufy app does not help Home
+  Assistant's sign-in.
 
 ## eufy sign-in country
 

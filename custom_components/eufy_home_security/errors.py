@@ -848,8 +848,8 @@ def flow_error_key(err: EufySecurityError) -> str:
     are both ``RateLimitedError``. Everything else, transport and station errors
     included, means eufy could not be reached or could not finish: that key is the
     catch-all, so the error's type and message are logged at WARNING (the form text
-    cannot say which). A two-step code challenge gets its own step in the flow, not
-    this key.
+    cannot say which). A two-step code or captcha challenge gets its own step in the
+    flow; this key is for a challenge kind without one.
     """
     if isinstance(err, LoginChallengeError):
         return ERROR_LOGIN_CHALLENGE

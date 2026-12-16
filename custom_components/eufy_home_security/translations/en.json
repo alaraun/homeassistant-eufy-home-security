@@ -17,7 +17,7 @@
       },
       "reauth_confirm": {
         "title": "Enter the eufy password again",
-        "description": "eufy no longer accepts the saved sign-in for {account}: the password was rejected, none is saved, or eufy asks for a two-step verification code. Enter the current password, and Home Assistant signs in to eufy once to check it.",
+        "description": "eufy no longer accepts the saved sign-in for {account}: the password was rejected, none is saved, or eufy asks for a two-step verification code or a captcha. Enter the current password, and Home Assistant signs in to eufy once to check it.",
         "data": {
           "password": "Password"
         },
@@ -48,13 +48,40 @@
         "data_description": {
           "verify_code": "The code from eufy's e-mail. Use the newest one if several arrived."
         }
+      },
+      "captcha": {
+        "title": "Type the characters from the picture",
+        "description": "eufy asks for a captcha to finish this sign-in. Type the characters you see in the picture. Each answer counts as a sign-in, and eufy allows only a few. If the characters are hard to read, turn on **Show another picture** and submit instead: a new picture does not count.\n\n![captcha]({captcha_image})",
+        "data": {
+          "captcha_answer": "Characters",
+          "new_captcha": "Show another picture"
+        },
+        "data_description": {
+          "captcha_answer": "The characters in the picture. Spaces are ignored.",
+          "new_captcha": "Get a new picture instead of sending an answer."
+        }
+      },
+      "captcha_no_picture": {
+        "title": "Type the characters from the picture",
+        "description": "eufy asks for a captcha to finish this sign-in, but Home Assistant could not show the picture eufy sent. Turn on **Show another picture** and submit to get a new one. A new picture does not count as a sign-in.",
+        "data": {
+          "captcha_answer": "Characters",
+          "new_captcha": "Show another picture"
+        },
+        "data_description": {
+          "captcha_answer": "The characters in the picture. Spaces are ignored.",
+          "new_captcha": "Get a new picture instead of sending an answer."
+        }
       }
     },
     "error": {
       "invalid_email": "That is not an email address. Check it and try again; nothing was sent to eufy.",
-      "login_challenge": "eufy wants a captcha for this sign-in. Sign in once in the eufy app on your phone, then try again here.",
+      "login_challenge": "eufy asks for a check at sign-in that this version of the integration cannot show. Each try is a sign-in, so update the integration before you try again.",
       "invalid_verify_code": "eufy did not accept the code. Enter the newest code from eufy's e-mail; a new one may be on its way.",
       "verification_refused": "eufy did not accept the verification code and ended this sign-in. Sign in again to get a new code by e-mail, and enter it once. Repeated failed sign-ins lock the account for 24 hours.",
+      "invalid_captcha": "eufy did not accept the characters. Try the new picture.",
+      "captcha_missing": "Type the characters from the picture, or turn on Show another picture. Nothing was sent to eufy.",
+      "captcha_expired": "eufy did not take the answer to the last picture and sent this new one. Type the characters from it.",
       "invalid_auth": "eufy rejected the email or password; check both. Repeated failed sign-ins lock the account for 24 hours.",
       "login_limited": "eufy is temporarily refusing sign-ins for this account. Wait before trying again: each attempt restarts the wait, and repeated attempts can lock the account for 24 hours.",
       "session_replaced": "Another app, device or integration signed in with this account and eufy ended the earlier session. Close that other client or wait, then try again.",
