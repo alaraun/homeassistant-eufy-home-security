@@ -16,14 +16,17 @@ from eufy_home_security import (
     AuthenticationError,
     CloudApiError,
     CommunicationError,
+    EmptyResponseError,
     EufySecurity,
     EufySecurityError,
+    KeyExchangeRefusedError,
     LoginChallengeError,
     LoginLimitedError,
     RateLimitedError,
     SessionCache,
 )
 from eufy_home_security.cloud import const as cloud_const
+from eufy_home_security.cloud.api import _ScopeRefusedError
 from eufy_home_security.testing import SYNTHETIC, FakeCloud
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
@@ -61,7 +64,8 @@ class Captcha:
 
     Each challenge and each picture fetch hands out the next picture (``cap-<n>``,
     :func:`picture`, or the next of ``images``). ``answer_errors`` and ``fetch_errors``
-    are raised by the next answers and fetches, one each. ``code_first`` asks for a
+    are raised by the next answers and fetches, one each; ``code_errors`` by the next
+    code answers. ``code_first`` asks for a
     two-step code before the captcha, ``code_after`` after the right answer.
     """
 
@@ -74,6 +78,7 @@ class Captcha:
         self.codes: list[str] = []
         self.fetches = 0
         self.answer_errors: list[EufySecurityError] = []
+        self.code_errors: list[EufySecurityError] = []
         self.fetch_errors: list[EufySecurityError] = []
         self.code_first = False
         self.code_after = False
@@ -109,6 +114,8 @@ class Captcha:
             self.solved = True
         if code := str(payload.get("verify_code") or ""):
             self.codes.append(code)
+            if self.code_errors:
+                raise self.code_errors.pop(0)
         if self.code_first and not self.codes:
             raise LoginChallengeError("verify_code", code_requested=True)
         if not self.solved:
@@ -433,19 +440,21 @@ async def test_a_picture_fetch_while_a_code_is_pending_moves_to_the_code_form(
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize("code", [463, 4404])
 async def test_a_lapsed_picture_after_an_answer_fetches_a_new_one(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
     fake_cloud: FakeCloud,
     built_clients: list[EufySecurity],
     client_events: list[tuple[Any, ...]],
+    code: int,
 ) -> None:
-    """eufy refuses the answer with a re-key (HTTP 463): the next picture is fetched
-    before the form shows again, so the answer goes to a picture eufy knows."""
+    """eufy refuses the answer with a re-key code (HTTP 463, body 4404): the next picture
+    is fetched before the form shows again, so the answer goes to a picture eufy knows."""
     fake = captcha(monkeypatch, fake_cloud)
     result = await _add(hass)
     fake.answer_errors.append(
-        CloudApiError(463, "need exchanged key", endpoint=cloud_const.LOGIN_PATH)
+        CloudApiError(code, "need exchanged key", endpoint=cloud_const.LOGIN_PATH)
     )
 
     result = await _answer(hass, result)
@@ -458,6 +467,51 @@ async def test_a_lapsed_picture_after_an_answer_fetches_a_new_one(
     assert fake.answers == [("cap-1", ANSWER), ("cap-2", ANSWER)]
 
     await _unload_all(hass)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        CloudApiError(26006, "unknown answer", endpoint=cloud_const.LOGIN_PATH),
+        _ScopeRefusedError(26006, "the cloud refused the eu:CH login; not asked again"),
+        EmptyResponseError(0, "login returned no data", endpoint=cloud_const.LOGIN_PATH),
+        KeyExchangeRefusedError(4404, "get identity error", status=463),
+    ],
+    ids=["plain", "scope-refused", "empty", "rekey-refused"],
+)
+async def test_any_other_cloud_error_on_an_answer_is_a_form_error_and_no_fetch(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    client_events: list[tuple[Any, ...]],
+    caplog: pytest.LogCaptureFixture,
+    error: CloudApiError,
+) -> None:
+    """Not a lapsed picture: one sign-in spent, the cause logged, back to the e-mail form.
+
+    A refused extra-country scope is raised before anything is sent, so showing a new
+    picture for it would ask for answers that can never go through.
+    """
+    fake = captcha(monkeypatch, fake_cloud)
+    result = await _add(hass)
+    logins = fake.cloud.calls.count("login")
+    fake.answer_errors.append(error)
+
+    with caplog.at_level(logging.WARNING):
+        result = await _answer(hass, result)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert fake.fetches == 0
+    assert fake.cloud.calls.count("login") == logins + 1
+    assert ("close", 0) in client_events
+    assert any(
+        r.levelno == logging.WARNING
+        and r.name.startswith("custom_components.eufy_home_security")
+        and type(error).__name__ in r.getMessage()
+        for r in caplog.records
+    )
 
 
 async def test_a_lapsed_picture_whose_new_fetch_fails_keeps_the_form(

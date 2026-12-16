@@ -46,10 +46,12 @@ from eufy_home_security import (
     CloudApiError,
     EufySecurityError,
     ImageSource,
+    KeyExchangeRefusedError,
     LoginChallengeError,
     SessionReplacedError,
     async_forget_account,
 )
+from eufy_home_security.cloud.const import REKEY_CODES
 from eufy_home_security.station import MANAGED_ALARM_MAX_DURATION_S
 
 from . import errors, history, runtime
@@ -327,6 +329,18 @@ _CHALLENGE_STEPS: Final[Mapping[str, str]] = MappingProxyType(
 def _challenge_step(err: LoginChallengeError) -> str | None:
     """The flow's step that answers ``err``; None for a kind it has no step for."""
     return _CHALLENGE_STEPS.get(err.kind)
+
+
+def _picture_lapsed(err: CloudApiError) -> bool:
+    """Whether a captcha answer's ``err`` is the gateway no longer knowing the key identity
+    the picture came under (HTTP 463, body 4404): the library dropped that identity, so
+    the answer needs a new picture.
+
+    A re-key the library already retried (``KeyExchangeRefusedError``) and every other
+    cloud error, a refused extra-country scope included, are not: a new picture would
+    only cost another sign-in.
+    """
+    return not isinstance(err, KeyExchangeRefusedError) and err.code in REKEY_CODES
 
 
 @dataclass(frozen=True)
@@ -798,7 +812,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         except LoginChallengeError as err:
             return _asked(pending, err, answered)
         except CloudApiError as err:
-            if captcha_answer is None:
+            if captcha_answer is None or not _picture_lapsed(err):
                 return errors.flow_error_key(err)
             _LOGGER.debug(
                 "eufy refused the captcha answer before reading it (%s %s); fetching a new picture",
