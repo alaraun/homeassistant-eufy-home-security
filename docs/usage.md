@@ -346,9 +346,14 @@ and are not woken by this option.
 - `observed_at` is the UTC observation time, not the original time
   of the individual detection or recording.
 
-The first counter reading does not trigger an event. Counter resets
-and recovery after a loss of counter or connection state establish
-a new starting value without triggering an event.
+The first positive counter reading, at a start or after a loss of
+counter or connection state, sets the starting value without
+triggering an event; a reading of 0 never sets it. A counter that
+reads 0 for a while keeps its last value: when it comes back at or
+above that value, the event counts only the rise; when it comes back
+lower, the counter is taken as reset and the event counts the new
+value. A counter that drops without reading 0 sets a new starting
+value without triggering an event.
 
 Faster polling cannot guarantee a specific response time.
 
