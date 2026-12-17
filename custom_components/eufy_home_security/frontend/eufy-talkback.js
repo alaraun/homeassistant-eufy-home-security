@@ -12,6 +12,8 @@ export const MIC_ASK = 'Allow the microphone, then press and hold Talk again.';
 export const MIC_ALLOWED = 'Microphone allowed. Press and hold Talk to talk.';
 // A press or click while the browser still asks (either talk mode)
 export const MIC_PENDING = "Answer the browser's microphone prompt first.";
+// A tap-to-allow the browser refused without blocking the microphone for the site (a dismissed prompt)
+export const MIC_NOT_ALLOWED = 'The microphone was not allowed. Tap to try again.';
 // Without the Permissions API, a request still pending this long at the release was a prompt
 const PROMPT_MS = 1000;
 
@@ -20,6 +22,15 @@ function microphoneError(error) {
   if (error?.name === 'NotFoundError') return 'Connect a microphone to talk.';
   if (error?.name === 'NotReadableError') return 'Your microphone is busy.';
   return error?.message || 'Could not start talkback.';
+}
+
+// The browser's microphone permission now, or null where it does not say
+async function queryMicrophone() {
+  try {
+    return (await navigator.permissions.query({ name: 'microphone' })).state;
+  } catch {
+    return null;
+  }
 }
 
 export class Talkback {
@@ -67,8 +78,10 @@ export class Talkback {
       // Safari can keep reporting 'prompt' after a grant for the page
       this.permission = 'granted';
     } catch (error) {
-      if (error?.name === 'NotAllowedError') this.permission = 'denied';
-      else message = microphoneError(error);
+      if (error?.name !== 'NotAllowedError') message = microphoneError(error);
+      // Blocked only when the browser says so: a dismissed prompt leaves the permission at 'prompt'
+      else if (await queryMicrophone() === 'denied') this.permission = 'denied';
+      else message = MIC_NOT_ALLOWED;
     } finally {
       this.asking = null;
       this.allowing = false;
