@@ -418,6 +418,75 @@ async def test_the_fix_read_is_the_last_read_for_its_reload(
     await _unload(hass, entry)
 
 
+async def test_the_fix_on_a_partial_read_that_found_nothing_keeps_the_repair(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The eu scope of the listed invitation fails and us answers with none: the fix
+    says not every region answered rather than that none is open; the repair stays."""
+    entry, shown = await _shown_entry(hass, fake_cloud, seed_warm_cache)
+    _fail_scopes(monkeypatch, {"eu"})
+    _manager, result = await _fix(hass, shown.issue_id)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "invites_partly_read"
+    assert set(result["description_placeholders"]) == {"account"}
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == shown.issue_id
+    await _unload(hass, entry)
+
+
+async def test_the_fix_with_the_listed_scope_refused_keeps_the_repair(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A complete read that cannot ask the us scope of the listed invitation finds none:
+    the fix does not say none is open."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    _answer(monkeypatch, {"us": [_house("us", 1)]})
+    await _press(hass, entry)
+    shown = _issue(hass, entry)
+    assert shown is not None
+    _answer(monkeypatch, {})
+    _unread(monkeypatch, "refused")
+    _manager, result = await _fix(hass, shown.issue_id)
+
+    assert result["reason"] == "invites_partly_read"
+    assert _issue(hass, entry) is not None
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize("found", [True, False], ids=["found", "none-left"])
+async def test_the_fix_on_a_partial_read_that_misses_no_listed_scope(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    found: bool,
+) -> None:
+    """The us scope fails, eu (the listed invitation's) answers: with the invitation the
+    fix offers it, without it the fix still says not every region answered."""
+    entry, shown = await _shown_entry(hass, fake_cloud, seed_warm_cache)
+    if not found:
+        fake_cloud.house_invites = []
+    _fail_scopes(monkeypatch, {"us"})
+    _manager, result = await _fix(hass, shown.issue_id)
+
+    if found:
+        assert result["step_id"] == "accept"
+    else:
+        assert result["reason"] == "invites_partly_read"
+    await _unload(hass, entry)
+
+
 # --- the coverage decision, with a stand-in client ---------------------------------------
 
 

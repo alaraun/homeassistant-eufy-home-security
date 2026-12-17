@@ -298,9 +298,18 @@ class PendingInvitesFix(RepairsFlow):
         # read updates the last one as a press does, so the reload names no stale one.
         read = await runtime.async_read_pending(entry.runtime_data.eufy)
         self._invites = list(read.invites) if read is not None else []
-        listed = None if read is None else runtime.listed_invites(self.hass, self._entry_id, read)
-        if listed is not None:
-            runtime.remember_invites(self.hass, self._entry_id, listed)
+        if read is not None:
+            shown = runtime.shown_invite_regions(self.hass, self._entry_id)
+            listed = runtime.listed_invites(self.hass, self._entry_id, read)
+            if listed is not None:
+                runtime.remember_invites(self.hass, self._entry_id, listed)
+            if not self._invites and not read.covers(shown):
+                # Not every scope of the account, or of the listed invitations, answered:
+                # none found does not mean none is open. The repair stays.
+                return self.async_abort(
+                    reason="invites_partly_read",
+                    description_placeholders={"account": errors.markdown_literal(self._account())},
+                )
         self._read = list(self._invites)
         if not self._invites:
             return await self.async_step_confirm()
