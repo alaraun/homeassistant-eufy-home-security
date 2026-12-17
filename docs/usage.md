@@ -152,11 +152,14 @@ does not reload it automatically.
   uses for it: through the lock's HomeBase or its own station session (T8501, T8502,
   T8503, T8506, T8520, T8530, and T8531, T8532, T85M0, T85M1, T85V0 behind a HomeBase),
   or over eufy's MQTT broker (a T8531, T8532, T85M0, T85M1 or T85V0 that is its own
-  station, and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0, T85F1, T85L0,
-  T85L1, T85P0, T85P1). From firmware 2.0.0.0 a T8532 or T85M1 on its own is served only
-  with the [WebRTC stations](#webrtc-stations) option; without it, it is left out. The
-  library also sends to a T85F2 or T85F3, which get no lock entity yet (the library
-  reads no lock state for them). Declared from the eufy app, not tested on hardware.
+  station, at every firmware, and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0,
+  T85F1, T85L0, T85L1, T85P0, T85P1). From firmware 2.0.0.0 the library builds the
+  station of a T8532 or T85M1 on its own only with the [WebRTC
+  stations](#webrtc-stations) option; without it, the lock is left out. It is also left
+  out with the option on when the lock's device-list entry lacks what the WebRTC link
+  needs, and below firmware 2.0.0.0 when its P2P id cannot be read. The library also
+  sends to a T85F2 or T85F3, which get no lock entity yet (the library reads no lock
+  state for them). Declared from the eufy app, not tested on hardware.
 - The MQTT broker connection is opened only for an account with such a lock: one per
   account entry, following each **Refresh device list**, closed when the entry unloads.
   The integration's requirement includes the library's MQTT client
