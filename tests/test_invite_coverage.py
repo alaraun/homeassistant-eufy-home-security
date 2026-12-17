@@ -589,6 +589,21 @@ async def test_an_issue_whose_scopes_answered_does_not_hold_a_partial_read(
     assert await _decide(hass, entry, read) == found
 
 
+async def test_a_requested_read_that_fails_uses_up_the_set_aside_list(
+    hass: HomeAssistant,
+) -> None:
+    """The requested read cannot be made: nothing is shown, and a later read finds no
+    list set aside to keep."""
+    entry = _entry(hass)
+    runtime.remember_invites(hass, entry.entry_id, [_invite("us")])
+    runtime.request_invites_at_setup(hass, entry.entry_id)
+    failed = _reader(StorageError("synthetic"))
+    assert await runtime.async_read_invites(hass, entry.entry_id, failed) is None
+    assert runtime.shown_invite_regions(hass, entry.entry_id) == set()
+    read = _read([_invite("eu")], answered=("eu",), failed=("us",))
+    assert await _decide(hass, entry, read) == [_invite("eu")]
+
+
 @pytest.mark.parametrize("reread", [True, False], ids=["read", "not-read-yet"])
 async def test_a_requested_read_keeps_the_set_aside_list_until_it_reads(
     hass: HomeAssistant, reread: bool
