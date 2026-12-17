@@ -45,10 +45,10 @@ import hmac
 import ipaddress
 import logging
 import secrets
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 from aiohttp import ClientConnectionResetError, web
@@ -80,8 +80,6 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from eufy_home_security.p2p.media import MediaFrame
-
     from .runtime import EufyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,7 +88,10 @@ STREAMS: HassKey[StreamRegistry] = HassKey(f"{DOMAIN}_streams")
 
 
 def make_broadcast(
-    station: Station, device_sn: str, open_stream: Callable[[], Awaitable[FrameStream]]
+    station: Station,
+    device_sn: str,
+    open_stream: Callable[[], Awaitable[FrameStream]],
+    on_stream_closed: Callable[[], None],
 ) -> StreamBroadcast:
     """One shared live stream for one camera; opens nothing until someone subscribes.
 
@@ -100,12 +101,15 @@ def make_broadcast(
     changes (the opening ramp, a zoom) as resizes. ``audio=True`` always: the program
     map is written once at stream start, so the AAC track is declared up front and is
     silent without camera audio. ``standalone`` lets the library pick per-model timing.
+    ``on_stream_closed`` runs once per open after that open failed or was cancelled or its
+    stream was closed.
     """
     return StreamBroadcast(
         open_stream,
         audio=True,
         standalone=station.is_standalone,
         name=redact_serial(device_sn),
+        on_stream_closed=on_stream_closed,
     )
 
 
@@ -142,38 +146,6 @@ class StreamRegistry:
             self.watching.pop(device_sn, None)
         if self.watched(device_sn) != before and self.on_watch_change is not None:
             self.on_watch_change(device_sn)
-
-
-class _ClosingStream:
-    """A camera's live stream that calls ``on_close`` once the library has closed it.
-
-    Every other attribute and ``isinstance`` read the wrapped stream: the library's
-    broadcast opens talkback only on its own P2P stream type.
-    """
-
-    __slots__ = ("_on_close", "_stream")
-
-    def __init__(self, stream: FrameStream, on_close: Callable[[], None]) -> None:
-        self._stream = stream
-        self._on_close = on_close
-
-    @property  # type: ignore[misc]
-    def __class__(self) -> type:
-        return self._stream.__class__
-
-    def __getattr__(self, name: str) -> Any:
-        if name in _ClosingStream.__slots__:
-            raise AttributeError(name)
-        return getattr(self._stream, name)
-
-    def __aiter__(self) -> AsyncIterator[MediaFrame]:
-        return self._stream.__aiter__()
-
-    async def aclose(self) -> None:
-        try:
-            await self._stream.aclose()
-        finally:
-            self._on_close()
 
 
 def streaming_signal(device_sn: str) -> str:
@@ -403,7 +375,10 @@ class StreamManager:
         if self._stopped:
             return
         self._registry.broadcasts[device_sn] = make_broadcast(
-            station, device_sn, lambda: self._async_open(station, device_sn)
+            station,
+            device_sn,
+            lambda: self._async_open(station, device_sn),
+            lambda: self._async_tell_zoom(device_sn),
         )
         self._station_objs[device_sn] = station
         self._serials.add(device_sn)
@@ -557,8 +532,8 @@ class StreamManager:
         camera's reset cannot replace the stored zoom before it is sent. ``wait=True``
         lets a view past the session budget wait for a session (up to the library's
         first-frame timeout) rather than fail at once. The zoom entity is told after the
-        open and after the stream's close, a close of an open cancelled while zooming
-        included: ``Station.zoom_refusal`` follows the live views open.
+        open, and by the broadcast's ``on_stream_closed`` after the stream's close or a
+        failed or cancelled open: ``Station.zoom_refusal`` follows the live views open.
         """
         self._opening.add(device_sn)
         try:
@@ -566,7 +541,7 @@ class StreamManager:
         finally:
             self._opening.discard(device_sn)
         self._async_tell_zoom(device_sn)
-        return _ClosingStream(stream, lambda: self._async_tell_zoom(device_sn))
+        return stream
 
     async def _async_open_zoomed(self, station: Station, device_sn: str) -> FrameStream:
         preset = self.live_preset(device_sn)
@@ -583,7 +558,7 @@ class StreamManager:
                 errors.failure_reason(err),
             )
         except asyncio.CancelledError:
-            await _ClosingStream(stream, lambda: self._async_tell_zoom(device_sn)).aclose()
+            await stream.aclose()  # the broadcast never received it
             raise
         else:
             _LOGGER.debug("Live stream of %s opened at zoom %g", redact_serial(device_sn), zoom)
