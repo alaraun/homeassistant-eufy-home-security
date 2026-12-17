@@ -5,10 +5,12 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.11-1';
+const CARD_VERSION = '2026.12.17-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
+// Talk's reason when the camera's own switch keeps it off (talkback/status `blocked`)
+const TALK_BLOCKED = { speaker_off: "the camera's speaker is off", microphone_off: "the camera's microphone is off" };
 // Settings writes return after the station's read-back; a battery camera behind a HomeBase may need a wake first.
 const PENDING_MS = 30000;
 // A still or preset capture at the HomeBase's session budget ends the slot holder's view first (a few seconds)
@@ -1701,15 +1703,20 @@ class EufyCameraCard extends HTMLElement {
     try {
       const support = await h.callWS({ type: `${DOMAIN}/talkback/status`, entity_id: entity });
       if (this._live !== L || !support.available) return;
+      // half: hold-to-talk (one press = one talk, live audio muted while held); blocked: a switch that keeps Talk off
+      L.talkMode = support.mode === 'half' ? 'half' : 'full';
+      L.talkBlocked = support.blocked || null;
       const url = new URL('./eufy-talkback.js', import.meta.url);
       url.search = new URL(import.meta.url).search;
       const { Talkback } = await import(url.href);
       if (this._live !== L) return;
       L.talkback = new Talkback(entity, h.connection, (message) => {
         if (this._live !== L) return;
-        if (L.talkback.state === 'talking' && L.talkbackMute === undefined) {
+        // Full duplex unmutes while talking; hold-to-talk mutes from press to release (as the eufy app)
+        const half = L.talkMode === 'half';
+        if ((half ? L.talkback.state !== 'idle' : L.talkback.state === 'talking') && L.talkbackMute === undefined) {
           L.talkbackMute = L.muted;
-          L.muted = false;
+          L.muted = half;
           this._applyMute();
         } else if (L.talkback.state === 'idle' && L.talkbackMute !== undefined) {
           L.muted = L.talkbackMute;
@@ -1723,6 +1730,21 @@ class EufyCameraCard extends HTMLElement {
     } catch {
       // Talkback is optional. The player remains usable if it is unavailable.
     }
+  }
+
+  // Hold-to-talk: a press starts one talk, its release (anywhere on the page) ends it
+  _talkHold(L) {
+    if (!L || L.talkMode !== 'half' || !L.talkback || L.talkback.session || L.talkBlocked) return;
+    void L.talkback.start();
+    const end = () => {
+      window.removeEventListener('pointerup', end, true);
+      window.removeEventListener('pointercancel', end, true);
+      L.talkRelease = null;
+      L.talkback.stop();
+    };
+    L.talkRelease = end;
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('pointercancel', end, true);
   }
 
   // reason: toast text ('' for none)
@@ -2212,7 +2234,7 @@ class EufyCameraCard extends HTMLElement {
         return;
       }
       if (v === 'stop') this._userStop();
-      else if (v === 'talk') this._live?.talkback?.toggle();
+      else if (v === 'talk') { if (this._live?.talkMode !== 'half') this._live?.talkback?.toggle(); }
       else if (v === 'mute') { if (this._live) { this._live.muted = !this._live.muted; this._applyMute(); this.render(); } }
       else if (v === 'full') { if (this._menuOpen) this._setMenu(false); this._fullscreen(); this._focus('live-full'); return; }
       else if (v === 'presets') { this._preOpen = !this._preOpen; this.render(); this._focus(this._preOpen ? `lp-${this._firstPreset()}` : 'live-presets'); return; }
@@ -3239,14 +3261,17 @@ class EufyCameraCard extends HTMLElement {
       const lbl = !a.service ? `${nm}: ${a.verb}` : (armed ? `Press again to ${a.verb.toLowerCase()} ${nm}` : `${a.verb} ${nm}`);
       return `<button type="button" class="lb lact${armed ? ' arm' : ''}" data-lact="${escapeHtml(id)}" data-focus="lact-${escapeHtml(id)}" aria-label="${escapeHtml(lbl)}"${bs.state === 'unavailable' || !a.service ? ' disabled' : ''}><ha-icon icon="${escapeHtml((!a.service && a.icon) || (reg && reg.icon) || bs.attributes.icon || a.icon)}"></ha-icon></button>`;
     }).join('');
-    const talkState = L?.talkback?.state;
-    const talkLabel = talkState === 'talking' ? 'Stop talking' : (talkState === 'connecting' ? 'Cancel talkback' : 'Talk');
+    const talkState = L?.talkback?.state, talkHold = L?.talkMode === 'half';
+    const talkOff = !!L?.talkBlocked && talkState === 'idle';
+    const talkLabel = talkOff ? `Talk: ${TALK_BLOCKED[L.talkBlocked] || 'not available now'}`
+      : (talkHold ? (talkState === 'idle' ? 'Hold to talk' : 'Release to stop talking')
+        : (talkState === 'talking' ? 'Stop talking' : (talkState === 'connecting' ? 'Cancel talkback' : 'Talk')));
     const bar = L && ctls ? `<div class="lbar${talkState === 'talking' ? ' talking' : ''}" role="group" aria-label="Live view">
             <button type="button" class="lb" data-live="stop" data-focus="live-stop" aria-label="Stop live view"><ha-icon icon="mdi:stop"></ha-icon></button>
             <button type="button" class="lb${L.continuous ? ' on' : ''}" data-live="pin" data-focus="live-pin" aria-pressed="${L.continuous}" aria-label="Continuous live view"><ha-icon icon="mdi:all-inclusive"></ha-icon></button>
             <button type="button" class="lb rec${recording ? ' on' : ''}" data-live="rec" data-focus="live-rec" aria-label="${recording ? 'Stop recording' : 'Record a clip'}"${recStop ? ' disabled' : ''}><ha-icon icon="${recording ? 'mdi:stop' : 'mdi:record-rec'}"></ha-icon></button>
             ${L.video ? `<button type="button" class="lb" data-live="mute" data-focus="live-mute" aria-pressed="${!L.muted}" aria-label="${L.muted ? 'Unmute' : 'Mute'}"><ha-icon icon="${L.muted ? 'mdi:volume-off' : 'mdi:volume-high'}"></ha-icon></button>` : ''}
-            ${L.video && talkState ? `<button type="button" class="lb${talkState !== 'idle' ? ' on' : ''}" data-live="talk" data-focus="live-talk" aria-label="${talkLabel}" title="${talkLabel}" aria-pressed="${talkState === 'talking'}"><ha-icon icon="mdi:microphone"></ha-icon></button>` : ''}
+            ${L.video && talkState ? `<button type="button" class="lb talk${talkHold ? ' hold' : ''}${talkState !== 'idle' ? ' on' : ''}" data-live="talk" data-focus="live-talk" aria-label="${talkLabel}" title="${talkLabel}" aria-pressed="${talkState === 'talking'}"${talkOff ? ' disabled' : ''}><ha-icon icon="${talkOff ? 'mdi:microphone-off' : 'mdi:microphone'}"></ha-icon></button>` : ''}
             ${canPre ? `<button type="button" class="lb${this._preOpen ? ' on' : ''}" data-live="presets" data-focus="live-presets" aria-expanded="${!!this._preOpen}" aria-label="Presets"><ha-icon icon="mdi:crosshairs-gps"></ha-icon></button>` : ''}
             ${lacts ? `<i class="lsep" aria-hidden="true"></i>${lacts}` : ''}
           </div>` : '';
@@ -3684,9 +3709,31 @@ class EufyCameraCard extends HTMLElement {
       this._holdT = setTimeout(() => { this._held = true; this._askReplace(i); }, HOLD_MS);
     });
     ['pointerup', 'pointercancel'].forEach(k => this.content.addEventListener(k, () => clearTimeout(this._holdT)));
+    // Hold-to-talk: the primary button or a touch on the Talk button starts a talk
+    const talkOf = ev => ev.composedPath().find(n => n.dataset && n.dataset.live === 'talk');
+    this.content.addEventListener('pointerdown', (ev) => {
+      const b = talkOf(ev);
+      if (!b || ev.button > 0) return;
+      ev.preventDefault();
+      this._talkHold(this._live);
+    });
+    // Space or Enter held on the focused Talk button talks the same way; a repeat does nothing
+    const talkKey = ev => (ev.key === ' ' || ev.key === 'Enter') && this._live?.talkMode === 'half' && talkOf(ev);
+    this.content.addEventListener('keydown', (ev) => {
+      if (!talkKey(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!ev.repeat) this._talkHold(this._live);
+    }, true);
+    this.content.addEventListener('keyup', (ev) => {
+      if (!talkKey(ev)) return;
+      ev.preventDefault();
+      this._live.talkRelease?.();
+    }, true);
     this.content.addEventListener('keydown', () => { this._held = false; }, true);
     // The context menu (right click, the context-menu key, Shift+F10, a touch hold) on the row asks instead
     this.content.addEventListener('contextmenu', (ev) => {
+      if (talkOf(ev) && this._live?.talkMode === 'half') { ev.preventDefault(); return; }
       if (!ev.composedPath().some(n => n.classList && n.classList.contains('lpre'))) return;
       ev.preventDefault();
       const t = tileOf(ev);
@@ -4019,7 +4066,8 @@ const CSS_TEXT = `
   .lb.rec ha-icon { color: color-mix(in srgb, var(--cc-live) 50%, #fff); }
   .lb.rec.on { background: color-mix(in srgb, var(--cc-live) 60%, transparent); }
   .lb.rec.on:hover { background: color-mix(in srgb, var(--cc-live) 75%, transparent); }
-  .lb.rec:disabled { cursor: default; opacity: 0.6; }
+  .lb.rec:disabled, .lb.talk:disabled { cursor: default; opacity: 0.6; }
+  .lb.hold { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .lb.rec.on ha-icon { color: #fff; }
   /* Live view buttons after a divider; a pressed one waiting for its second press carries an accent ring */
   .lsep { flex: none; width: 1px; margin: 6px 3px; background: rgba(255, 255, 255, 0.3); }
