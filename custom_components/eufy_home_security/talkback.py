@@ -207,7 +207,13 @@ class _Session:
     async def run(self) -> None:
         broadcast, descriptor = self.target.broadcast, self.target.descriptor
         if self.previous is not None:
-            await asyncio.wait((self.previous,))
+            try:
+                await asyncio.wait((self.previous,))
+            except asyncio.CancelledError:
+                # Released while waiting: end only once the previous press has left the
+                # speaker, so a later press (or an unload) waiting on this one waits for it too.
+                await asyncio.wait((self.previous,))
+                raise
         try:
             await self._until_ready()
             pressed = asyncio.get_running_loop().time()

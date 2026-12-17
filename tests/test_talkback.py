@@ -695,6 +695,66 @@ async def test_unloading_during_a_chained_press_waits_for_the_first_press_to_lea
     probe.leave = None
 
 
+async def _tap_tap(owner: Any, probe: _SessionProbe) -> asyncio.Event:
+    """Press 1 talks and is released while it still leaves the speaker; press 2 is pressed
+    and released while it waits for press 1."""
+    await _start(owner)
+    assert (await owner.receive_json())["success"]
+    assert (await owner.receive_json())["event"]["state"] == "ready"
+    leave = probe.leave = asyncio.Event()
+    await owner.send_json({"id": 2, "type": "unsubscribe_events", "subscription": 1})
+    assert (await owner.receive_json())["success"]
+    await _start(owner, 3)
+    assert (await owner.receive_json())["success"]
+    await owner.send_json({"id": 4, "type": "unsubscribe_events", "subscription": 3})
+    assert (await owner.receive_json())["success"]
+    await asyncio.sleep(0.1)
+    return leave
+
+
+async def test_a_press_after_a_released_waiting_press_still_waits_for_the_first(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tap, tap, hold: the held press enters the speaker only after the first press left it."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    owner = await hass_ws_client(hass)
+    leave = await _tap_tap(owner, probe)
+    await _start(owner, 5)
+    assert (await owner.receive_json())["success"]
+    await asyncio.sleep(0.2)
+    assert probe.entered == 1
+    leave.set()
+    async with asyncio.timeout(1):
+        assert (await owner.receive_json())["event"]["state"] == "ready"
+    assert probe.entered == 2
+    probe.leave = None
+
+
+async def test_unloading_after_a_released_waiting_press_waits_for_the_first(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tap, tap, unload: the account closes only after the first press left the speaker."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    owner = await hass_ws_client(hass)
+    leave = await _tap_tap(owner, probe)
+    unload = hass.async_create_task(talkback.async_stop_entry(hass, "test-account"))
+    await asyncio.sleep(0.2)
+    assert not unload.done()
+    leave.set()
+    async with asyncio.timeout(1):
+        await unload
+    assert probe.exited.is_set()
+    assert probe.entered == 1
+    assert _ENTITY not in hass.data[talkback._SESSIONS]
+    probe.leave = None
+
+
 async def test_a_second_press_from_another_card_is_refused_while_one_is_held(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
 ) -> None:
