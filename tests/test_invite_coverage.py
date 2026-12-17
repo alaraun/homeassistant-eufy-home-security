@@ -185,6 +185,179 @@ async def test_the_fix_confirms_when_the_read_raises(
     await _unload(hass, entry)
 
 
+def _house(region: str, number: int) -> CloudInvite:
+    """A synthetic home invitation of ``region``."""
+    return CloudInvite(
+        kind="house",
+        region=region,
+        invite_id=number,
+        house_id=f"synthetic-house-{region}-{number}",
+        house_name=f"Synthetic Home {number}",
+        inviter="synthetic-owner",
+    )
+
+
+def _answer(monkeypatch: pytest.MonkeyPatch, scopes: dict[str, list[CloudInvite] | None]) -> None:
+    """Each scope's invitation request returns its list, or fails for None."""
+
+    async def listing(self: EufyCloudApi, region: str, *, login: bool = True) -> Any:
+        listed = scopes.get(region, [])
+        if listed is None:
+            raise CommunicationError("synthetic")
+        return list(listed)
+
+    monkeypatch.setattr(EufyCloudApi, "async_list_invites", listing)
+
+
+def _homes(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    issue = _issue(hass, entry)
+    assert issue is not None
+    assert issue.translation_placeholders is not None
+    return issue.translation_placeholders["invites"]
+
+
+async def test_a_partial_read_after_a_reload_the_user_started_keeps_the_shown_repair(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Not ignored, so the unload deletes the issue; the reload's read misses the eu
+    scope of the shown invitation: it shows again under the same id."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    _answer(monkeypatch, {"eu": [_house("eu", 1)]})
+    await _press(hass, entry)
+    shown = _issue(hass, entry)
+    assert shown is not None
+    _answer(monkeypatch, {"eu": None})
+    runtime.request_invites_at_setup(hass, entry.entry_id)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == shown.issue_id
+    assert [i.region for i in runtime.last_invites(hass, entry.entry_id) or []] == ["eu"]
+    await _unload(hass, entry)
+
+
+async def test_a_partial_read_shows_what_it_found_when_nothing_is_shown(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No issue and no last read: the eu invitation of a read the us scope failed in
+    shows, and is the last read."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    assert runtime.last_invites(hass, entry.entry_id) is None
+    _answer(monkeypatch, {"eu": [_house("eu", 1)], "us": None})
+    await _press(hass, entry)
+
+    assert _homes(hass, entry) == "“Synthetic Home 1” from synthetic-owner"
+    assert [i.region for i in runtime.last_invites(hass, entry.entry_id) or []] == ["eu"]
+    await _unload(hass, entry)
+
+
+async def test_a_partial_read_adds_and_keeps_the_scopes_it_did_not_answer(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shown: one eu and one us invitation. The eu scope fails and us answers with a new
+    one only: the eu invitation stays beside the new us one; the us one gone is gone."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    _answer(monkeypatch, {"eu": [_house("eu", 1)], "us": [_house("us", 2)]})
+    await _press(hass, entry)
+    _answer(monkeypatch, {"eu": None, "us": [_house("us", 3)]})
+    await _press(hass, entry)
+
+    assert set(_homes(hass, entry).split("; ")) == {
+        "“Synthetic Home 1” from synthetic-owner",
+        "“Synthetic Home 3” from synthetic-owner",
+    }
+    await _unload(hass, entry)
+
+
+async def test_a_partial_read_that_finds_nothing_new_keeps_the_ignored_repair(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = await set_up_warm(hass, seed_warm_cache)
+    _answer(monkeypatch, {"eu": [_house("eu", 1)], "us": [_house("us", 2)]})
+    await _press(hass, entry)
+    shown = _issue(hass, entry)
+    assert shown is not None
+    ir.async_ignore_issue(hass, DOMAIN, shown.issue_id, True)
+    _answer(monkeypatch, {"eu": None, "us": [_house("us", 2)]})
+    await _press(hass, entry)
+
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == shown.issue_id
+    assert kept.dismissed_version is not None
+    await _unload(hass, entry)
+
+
+async def _fix(hass: HomeAssistant, issue_id: str) -> tuple[Any, dict[str, Any]]:
+    assert await async_setup_component(hass, "repairs", {})
+    manager = repairs_flow_manager(hass)
+    assert manager is not None
+    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    return manager, dict(result)
+
+
+async def test_an_invitation_accepted_in_the_fix_is_not_kept_by_a_partial_reload_read(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reload after the accept reads with the eu scope failing: the accepted eu
+    invitation is not named again."""
+    entry, shown = await _shown_entry(hass, fake_cloud, seed_warm_cache)
+    manager, result = await _fix(hass, shown.issue_id)
+    assert result["step_id"] == "accept"
+    _fail_scopes(monkeypatch, {"eu"})
+    result = dict(await manager.async_configure(result["flow_id"], {}))
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    assert _issue(hass, entry) is None
+    await _unload(hass, entry)
+
+
+async def test_the_fix_read_is_the_last_read_for_its_reload(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Accepted in the eufy app: the fix's complete read finds none; the reload's read,
+    with the eu scope failing, does not name the accepted one again."""
+    entry, shown = await _shown_entry(hass, fake_cloud, seed_warm_cache)
+    fake_cloud.house_invites = []
+    manager, result = await _fix(hass, shown.issue_id)
+    assert result["step_id"] == "confirm"
+    assert runtime.last_invites(hass, entry.entry_id) == []
+    _fail_scopes(monkeypatch, {"eu"})
+    result = dict(await manager.async_configure(result["flow_id"], {}))
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    assert _issue(hass, entry) is None
+    await _unload(hass, entry)
+
+
 # --- the coverage decision, with a stand-in client ---------------------------------------
 
 
@@ -204,6 +377,11 @@ class _Reader:
         return self.read
 
 
+def _reader(read: PendingInvites | Exception) -> Any:
+    """:class:`_Reader`, typed to stand in for the client."""
+    return _Reader(read)
+
+
 def _entry(hass: HomeAssistant, unique_id: str = "u") -> MockConfigEntry:
     entry = MockConfigEntry(domain=DOMAIN, title="t", unique_id=unique_id)
     entry.add_to_hass(hass)
@@ -213,26 +391,97 @@ def _entry(hass: HomeAssistant, unique_id: str = "u") -> MockConfigEntry:
 async def _decide(
     hass: HomeAssistant, entry: MockConfigEntry, read: PendingInvites | Exception
 ) -> list[CloudInvite] | None:
-    reader: Any = _Reader(read)
-    return await runtime.async_pending_invites(hass, entry.entry_id, reader)
+    return await runtime.async_pending_invites(hass, entry.entry_id, _reader(read))
 
 
 def _read(invites: Iterable[CloudInvite] = (), /, **scopes: tuple[str, ...]) -> PendingInvites:
     return PendingInvites(invites=tuple(invites), **scopes)
 
 
-@pytest.mark.parametrize(
-    "scopes",
-    [{"failed": ("us",)}, {"not_asked": ("us",)}, {"failed": ("eu", "us")}],
-    ids=["failed", "not-asked", "none-answered"],
-)
-async def test_a_read_a_scope_is_missing_from_decides_nothing(
+_PARTIAL: Final = [{"failed": ("us",)}, {"not_asked": ("us",)}]
+
+
+@pytest.mark.parametrize("scopes", _PARTIAL, ids=["failed", "not-asked"])
+async def test_a_partial_read_with_nothing_listed_shows_what_it_read(
     hass: HomeAssistant, scopes: dict[str, tuple[str, ...]]
 ) -> None:
+    found = [_invite("eu")]
+    read = _read(found, answered=("eu",), **scopes)
+    assert await _decide(hass, _entry(hass), read) == found
+
+
+@pytest.mark.parametrize(
+    ("scopes", "kept"),
+    [(_PARTIAL[0], False), (_PARTIAL[1], False), ({"failed": ("eu", "us")}, True)],
+    ids=["failed", "not-asked", "none-answered"],
+)
+async def test_a_partial_read_that_found_nothing_never_empties_the_list(
+    hass: HomeAssistant, scopes: dict[str, tuple[str, ...]], kept: bool
+) -> None:
+    """The listed eu invitation goes with an eu answer, but never as an empty list (which
+    withdraws the issue): None leaves it; with no answer it stays listed."""
     entry = _entry(hass)
+    shown = [_invite("eu")]
+    runtime.remember_invites(hass, entry.entry_id, shown)
     answered = tuple(s for s in ("eu", "us") if s not in sum(scopes.values(), ()))
-    read = _read([_invite("eu")] if "eu" in answered else [], answered=answered, **scopes)
+    read = _read(answered=answered, **scopes)
+    assert await _decide(hass, entry, read) == (shown if kept else None)
+
+
+async def test_a_partial_read_keeps_only_the_listed_invitations_of_unanswered_scopes(
+    hass: HomeAssistant,
+) -> None:
+    entry = _entry(hass)
+    gone, kept = _invite("eu"), _invite("us")
+    runtime.remember_invites(hass, entry.entry_id, [gone, kept])
+    found = _invite("eu:DE")
+    read = _read([found], answered=("eu", "eu:DE"), failed=("us",))
+    assert await _decide(hass, entry, read) == [found, kept]
+
+
+async def test_a_partial_read_decides_nothing_for_an_issue_whose_invitations_are_unknown(
+    hass: HomeAssistant,
+) -> None:
+    """The issue lists a us invitation the entry no longer holds (after a restart) and
+    us failed: the eu invitation read cannot replace it."""
+    entry = _entry(hass)
+    errors.sync_pending_invites_issue(hass, entry, [_invite("us")])
+    read = _read([_invite("eu")], answered=("eu",), failed=("us",))
     assert await _decide(hass, entry, read) is None
+
+
+async def test_an_issue_whose_scopes_answered_does_not_hold_a_partial_read(
+    hass: HomeAssistant,
+) -> None:
+    entry = _entry(hass)
+    errors.sync_pending_invites_issue(hass, entry, [_invite("eu")])
+    found = [_invite("eu")]
+    read = _read(found, answered=("eu",), failed=("us",))
+    assert await _decide(hass, entry, read) == found
+
+
+@pytest.mark.parametrize("reread", [True, False], ids=["read", "not-read-yet"])
+async def test_a_requested_read_keeps_the_set_aside_list_until_it_reads(
+    hass: HomeAssistant, reread: bool
+) -> None:
+    """The request clears the last read but sets it aside for the read it asks for; that
+    read uses it up."""
+    entry = _entry(hass)
+    shown = [_invite("us")]
+    runtime.remember_invites(hass, entry.entry_id, shown)
+    runtime.request_invites_at_setup(hass, entry.entry_id)
+    runtime.request_invites_at_setup(hass, entry.entry_id)
+    assert runtime.last_invites(hass, entry.entry_id) is None
+    assert runtime.shown_invite_regions(hass, entry.entry_id) == {"us"}
+    if reread:
+        read = _read(answered=("eu",), failed=("us",))
+        assert await runtime.async_read_invites(hass, entry.entry_id, _reader(read)) == shown
+        assert runtime.last_invites(hass, entry.entry_id) == shown
+        runtime.remember_invites(hass, entry.entry_id, [])
+        runtime.request_invites_at_setup(hass, entry.entry_id)
+        empty = _read(answered=("eu",), failed=("us",))
+        assert await runtime.async_read_invites(hass, entry.entry_id, _reader(empty)) is None
+        assert runtime.shown_invite_regions(hass, entry.entry_id) == set()
 
 
 async def test_a_read_that_raises_decides_nothing(hass: HomeAssistant) -> None:
@@ -258,7 +507,7 @@ async def test_a_shown_scope_that_is_not_read_keeps_the_list(
     else:
         runtime.remember_invites(hass, entry.entry_id, shown)
     read = _read(answered=("eu", "us"), **{unread: ("eu:DE",)})
-    assert await _decide(hass, entry, read) is None
+    assert await _decide(hass, entry, read) == (None if source == "issue" else shown)
 
 
 @pytest.mark.parametrize("unread", ["refused", "suspended"])

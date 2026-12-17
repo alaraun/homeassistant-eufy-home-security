@@ -283,6 +283,7 @@ class PendingInvitesFix(RepairsFlow):
         try:
             await entry.runtime_data.eufy.async_accept_invite(invite, code=code)
             self._accepted = True
+            runtime.forget_invite(self.hass, self._entry_id, invite)
         finally:
             self._accepting = False
             if self._removed and self._accepted:
@@ -293,9 +294,13 @@ class PendingInvitesFix(RepairsFlow):
         entry = _loaded_entry(self.hass, self._entry_id)
         if entry is None:
             return self.async_abort(reason="entry_not_loaded")
-        # Every invitation a read returns can be accepted, from a partial read too.
+        # Every invitation a read returns can be accepted, from a partial read too; the
+        # read updates the last one as a press does, so the reload names no stale one.
         read = await runtime.async_read_pending(entry.runtime_data.eufy)
         self._invites = list(read.invites) if read is not None else []
+        listed = None if read is None else runtime.listed_invites(self.hass, self._entry_id, read)
+        if listed is not None:
+            runtime.remember_invites(self.hass, self._entry_id, listed)
         self._read = list(self._invites)
         if not self._invites:
             return await self.async_step_confirm()

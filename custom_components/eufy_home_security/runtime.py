@@ -81,6 +81,9 @@ RESCAN_AT_SETUP: HassKey[set[str]] = HassKey(f"{DOMAIN}_rescan_at_setup")
 # Per entry id, the pending invitations last read, in memory only (entry ids are not
 # reused): a warm reload, which reads none, shows these again.
 LAST_INVITES: HassKey[dict[str, list[CloudInvite]]] = HassKey(f"{DOMAIN}_last_invites")
+# Per entry id, the last read set aside by a requested read (request_invites_at_setup):
+# a read that misses a scope keeps that scope's invitations from it.
+HELD_INVITES: HassKey[dict[str, list[CloudInvite]]] = HassKey(f"{DOMAIN}_held_invites")
 INVITES_AT_SETUP: HassKey[set[str]] = HassKey(f"{DOMAIN}_invites_at_setup")
 
 _STORE_VERSION = 1
@@ -169,35 +172,59 @@ async def async_read_pending(eufy: EufySecurity) -> PendingInvites | None:
         return None
 
 
+def _shown_invites(hass: HomeAssistant, entry_id: str) -> list[CloudInvite] | None:
+    """The invitations the entry lists: its last read, or the one a requested read set
+    aside; None when it holds neither."""
+    last = last_invites(hass, entry_id)
+    return last if last is not None else hass.data.get(HELD_INVITES, {}).get(entry_id)
+
+
 def shown_invite_regions(hass: HomeAssistant, entry_id: str) -> set[str]:
     """The login scopes of the invitations the entry lists: those of its issue (an
-    ignored one outlives a reload) and of its last read (:func:`last_invites`)."""
-    last = last_invites(hass, entry_id) or []
-    return errors.pending_invites_issue_regions(hass, entry_id) | {i.region for i in last}
+    ignored one outlives a reload and a restart) and of :func:`_shown_invites`."""
+    shown = _shown_invites(hass, entry_id) or []
+    return errors.pending_invites_issue_regions(hass, entry_id) | {i.region for i in shown}
 
 
 async def async_pending_invites(
     hass: HomeAssistant, entry_id: str, eufy: EufySecurity
 ) -> list[CloudInvite] | None:
-    """The invitations the account has not accepted, from a read that covers the scopes
-    of those the entry lists (:func:`shown_invite_regions`); None otherwise, which
-    leaves the caller's issue as it is.
-
-    A scope that failed or was not asked, or a listed invitation's scope that is refused
-    or suspended, could hold an invitation the read does not show.
-    """
+    """The invitations the account has not accepted, as the entry should list them
+    (:func:`listed_invites`); None leaves the caller's issue as it is."""
     read = await async_read_pending(eufy)
-    if read is None or not read.covers(shown_invite_regions(hass, entry_id)):
+    return None if read is None else listed_invites(hass, entry_id, read)
+
+
+def listed_invites(
+    hass: HomeAssistant, entry_id: str, read: PendingInvites
+) -> list[CloudInvite] | None:
+    """The invitations the entry should list after ``read``; None leaves them as they are.
+
+    A read that covers the scopes of the listed invitations (:func:`shown_invite_regions`)
+    replaces the list. A partial one (a scope failed or was not asked, or a listed
+    invitation's scope is refused or suspended) adds what it read and keeps the listed
+    invitations of the scopes that did not answer; it never empties the list, and it
+    decides nothing while the issue lists such a scope whose invitations the entry no
+    longer holds (after a restart).
+    """
+    shown = _shown_invites(hass, entry_id)
+    if read.covers(shown_invite_regions(hass, entry_id)):
+        return list(read.invites)
+    answered = set(read.answered)
+    if shown is None and not errors.pending_invites_issue_regions(hass, entry_id) <= answered:
         return None
-    return list(read.invites)
+    kept = [invite for invite in shown or () if invite.region not in answered]
+    return [*read.invites, *kept] or None
 
 
 async def async_read_invites(
     hass: HomeAssistant, entry_id: str, eufy: EufySecurity
 ) -> list[CloudInvite] | None:
-    """Read the pending invitations (:func:`async_pending_invites`) and remember a
-    covering answer for :func:`last_invites`; None when there is none."""
+    """Read the pending invitations (:func:`async_pending_invites`) and remember the
+    answer for :func:`last_invites`; None when there is none. Uses up the last read a
+    request set aside."""
     invites = await async_pending_invites(hass, entry_id, eufy)
+    hass.data.get(HELD_INVITES, {}).pop(entry_id, None)
     if invites is not None:
         remember_invites(hass, entry_id, invites)
     return invites
@@ -208,6 +235,14 @@ def remember_invites(hass: HomeAssistant, entry_id: str, invites: list[CloudInvi
     hass.data.setdefault(LAST_INVITES, {})[entry_id] = invites
 
 
+def forget_invite(hass: HomeAssistant, entry_id: str, invite: CloudInvite) -> None:
+    """Drop an accepted invitation from the entry's last read and the one set aside."""
+    for key in (LAST_INVITES, HELD_INVITES):
+        listed = hass.data.get(key, {}).get(entry_id)
+        if listed is not None:
+            hass.data[key][entry_id] = [other for other in listed if other != invite]
+
+
 def last_invites(hass: HomeAssistant, entry_id: str) -> list[CloudInvite] | None:
     """The invitations last read for the entry since Home Assistant started; None
     when none were read."""
@@ -216,9 +251,13 @@ def last_invites(hass: HomeAssistant, entry_id: str) -> list[CloudInvite] | None
 
 def request_invites_at_setup(hass: HomeAssistant, entry_id: str) -> None:
     """Make the entry's next setup read the invitations (a reload the user started);
-    the last read no longer stands, so a failed read shows none."""
+    the last read no longer stands, so a failed read shows none. It is set aside for
+    that read (:func:`async_pending_invites`), which keeps its invitations of the scopes
+    that do not answer."""
     hass.data.setdefault(INVITES_AT_SETUP, set()).add(entry_id)
-    hass.data.get(LAST_INVITES, {}).pop(entry_id, None)
+    last = hass.data.get(LAST_INVITES, {}).pop(entry_id, None)
+    if last is not None:
+        hass.data.setdefault(HELD_INVITES, {})[entry_id] = last
 
 
 def take_invites_at_setup(hass: HomeAssistant, entry_id: str) -> bool:
