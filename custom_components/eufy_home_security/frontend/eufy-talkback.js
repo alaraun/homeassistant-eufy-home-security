@@ -10,6 +10,8 @@ const MIC = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression
 // messages are for browsers that do not.
 export const MIC_ASK = 'Allow the microphone, then press and hold Talk again.';
 export const MIC_ALLOWED = 'Microphone allowed. Press and hold Talk to talk.';
+// A press or click while the browser still asks (either talk mode)
+export const MIC_PENDING = "Answer the browser's microphone prompt first.";
 // Without the Permissions API, a request still pending this long at the release was a prompt
 const PROMPT_MS = 1000;
 
@@ -86,7 +88,7 @@ export class Talkback {
     }
     // The browser still asks for an earlier press: no second request
     if (this.asking) {
-      this.changed(MIC_ASK);
+      this.changed(MIC_PENDING);
       return;
     }
     const session = { inFlight: 0 };
