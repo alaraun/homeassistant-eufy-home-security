@@ -1737,7 +1737,7 @@ class EufyCameraCard extends HTMLElement {
 
   // Whether the Talk button is held to talk now (not the tap that asks for the microphone first)
   _talkHoldable(L) {
-    return !!L && L.talkMode === 'half' && !!L.talkback && !L.talkBlocked
+    return !!L && L.talkMode === 'half' && !!L.talkback
       && L.talkback.permission !== 'prompt' && L.talkback.permission !== 'denied';
   }
 
@@ -3282,10 +3282,12 @@ class EufyCameraCard extends HTMLElement {
     const talkAsk = L?.talkMode === 'half' && talkPerm === 'prompt' && talkState === 'idle';
     const talkDenied = L?.talkMode === 'half' && talkPerm === 'denied' && talkState === 'idle';
     const talkHold = L?.talkMode === 'half' && !talkAsk;
-    const talkOff = (!!L?.talkBlocked && talkState === 'idle') || talkDenied || (talkAsk && L.talkback.allowing);
+    // A blocker disables the full-duplex toggle; the eufy app's hold button does not check it, so it is a hint there
+    const talkHint = !!L?.talkBlocked && talkState === 'idle';
+    const talkOff = (talkHint && !talkHold) || talkDenied || (talkAsk && L.talkback.allowing);
     const talkLabel = talkDenied ? "Allow microphone access to talk: turn it on in the browser's site settings"
       : talkAsk ? (L.talkback.allowing ? "Answer the browser's microphone prompt" : 'Allow microphone to talk')
-      : (L?.talkBlocked && talkState === 'idle') ? `Talk: ${TALK_BLOCKED[L.talkBlocked] || 'not available now'}`
+      : talkHint ? `${talkHold ? 'Hold to talk' : 'Talk'}: ${TALK_BLOCKED[L.talkBlocked] || 'not available now'}`
       : (talkHold ? (talkState === 'idle' ? 'Hold to talk' : 'Release to stop talking')
         : (talkState === 'talking' ? 'Stop talking' : (talkState === 'connecting' ? 'Cancel talkback' : 'Talk')));
     const bar = L && ctls ? `<div class="lbar${talkState === 'talking' ? ' talking' : ''}" role="group" aria-label="Live view">

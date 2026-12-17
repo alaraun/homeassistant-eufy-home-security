@@ -173,10 +173,11 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
       button is disabled; allow it in the browser's site settings. A browser that does not report
       its microphone permission asks on the first press instead: answer it, then press and hold
       Talk again.
-    - Talk shows disabled, with the reason, while the camera's speaker is switched off (in full duplex
-      also while its microphone is off). Talk says so at once when the camera's live audio is in a
-      format talkback cannot answer (AAC-ELD), when someone else is talking to the camera, or when
-      another camera of the same station is talking.
+    - In full duplex, Talk shows disabled, with the reason, while the camera's speaker or microphone is
+      switched off. Hold-to-talk names a switched-off speaker on the button but still talks, as the eufy
+      app's hold-to-talk button does. Talk says so at once when the camera's live audio is in a format
+      talkback cannot answer (AAC-ELD), when someone else is talking to the camera, or when another
+      camera of the same station is talking.
     - Talk also ends when the live view closes or reaches its time limit, when you switch cameras, or
       when you hide the dashboard. Talk requires control permission for the camera.
   - Full screen: the button at the top right of the picture, idle or live (during live view also in the header
