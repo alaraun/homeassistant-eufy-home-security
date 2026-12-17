@@ -22,6 +22,7 @@ from eufy_home_security.exceptions import (
     DeviceBusyError,
     EufySecurityError,
     TalkbackBusyError,
+    UnsupportedConnInitError,
     UnsupportedError,
 )
 
@@ -247,6 +248,9 @@ class _Session:
                             await speaker.send(frame)
                         except ValueError:
                             _LOGGER.debug("Skipping rejected talkback frame")
+                        except UnsupportedConnInitError:
+                            # A station's handshake reply is a connection refusal, not the limit.
+                            raise
                         except UnsupportedError:
                             # The limit (or the stream's end) closed the speaker while the
                             # frame waited for its slot: the check after the context names it.
