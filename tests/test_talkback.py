@@ -20,7 +20,7 @@ from eufy_home_security import (
     TalkbackBusyError,
 )
 from eufy_home_security.devices.support import Support
-from eufy_home_security.exceptions import UnsupportedError
+from eufy_home_security.exceptions import UnsupportedConnInitError, UnsupportedError
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.media import parse_audio_frame
 from eufy_home_security.p2p.xzyh import FrameType
@@ -581,6 +581,33 @@ async def test_a_refused_frame_while_the_speaker_still_talks_is_a_failure(
     ready = (await client.receive_json())["event"]
     stopped = await _talk_until_stopped(client, ready, 2)
     assert stopped == {"state": "stopped", "error": "The camera could not continue talkback."}
+
+
+class _HandshakeRefusedProbe(_SessionProbe):
+    """A speaker whose paced frame waits across the limit, then meets a handshake reply."""
+
+    async def send(self, aac: bytes) -> None:
+        assert aac
+        while self.active:
+            await asyncio.sleep(0.01)
+        raise UnsupportedConnInitError("3 bytes", length=3, version=1, encryption=0)
+
+
+async def test_a_handshake_reply_after_the_limit_is_a_failure_not_the_limit(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A handshake reply is a refused connection even once the speaker closed."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _HandshakeRefusedProbe(push_to_talk=True, talk_limit=0.3)
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    ready = (await client.receive_json())["event"]
+    stopped = await _talk_until_stopped(client, ready, 2)
+    assert stopped == {"state": "stopped", "error": "The camera could not continue talkback."}
+    assert probe.exited.is_set()
 
 
 async def test_a_press_whose_live_view_ends_before_the_limit_stops_without_an_error(
