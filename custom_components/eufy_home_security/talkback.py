@@ -30,7 +30,7 @@ from .camera_target import CameraTargetError, get_camera_target
 from .const import DOMAIN
 
 if TYPE_CHECKING:
-    from eufy_home_security import StreamBroadcast, Talkback, TalkbackFormat
+    from eufy_home_security import StreamBroadcast, Talkback, TalkbackFormat, TalkbackSpeaker
 
 _LOGGER = logging.getLogger(__name__)
 _API = f"{DOMAIN}/talkback"
@@ -45,6 +45,11 @@ OTHER_CLIENT_TALKING = "Someone else is talking to this camera. Try again when t
 STATION_SPEAKER_BUSY = (
     "Talkback is in use on another camera of this station. Try again when it ends."
 )
+
+
+def _talking(speaker: TalkbackSpeaker) -> bool:
+    """Whether the speaker still takes frames, read anew after an await."""
+    return speaker.active
 
 
 def talk_limit_reached(limit: float) -> str:
@@ -239,7 +244,7 @@ class _Session:
                         except UnsupportedError:
                             # The limit (or the stream's end) closed the speaker while the
                             # frame waited for its slot: the check after the context names it.
-                            if speaker.active:
+                            if _talking(speaker):
                                 raise
                             break
             limit = descriptor.talk_limit
