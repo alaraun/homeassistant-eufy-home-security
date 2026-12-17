@@ -209,6 +209,20 @@ def _answer(monkeypatch: pytest.MonkeyPatch, scopes: dict[str, list[CloudInvite]
     monkeypatch.setattr(EufyCloudApi, "async_list_invites", listing)
 
 
+@pytest.fixture
+def discover_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """The keyword arguments of every ``EufySecurity.async_discover`` call, in order."""
+    calls: list[dict[str, Any]] = []
+    original = EufySecurity.async_discover
+
+    async def recording(self: EufySecurity, **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return await original(self, **kwargs)
+
+    monkeypatch.setattr(EufySecurity, "async_discover", recording)
+    return calls
+
+
 def _homes(hass: HomeAssistant, entry: ConfigEntry) -> str:
     issue = _issue(hass, entry)
     assert issue is not None
@@ -307,8 +321,8 @@ async def test_a_partial_read_that_finds_nothing_new_keeps_the_ignored_repair(
 
 
 def _unread(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
-    """Make the us scope refused or suspended: no session, and no login or device list
-    asks it."""
+    """Make the us scope refused or suspended (no session, and no login or device list
+    asks it), or not asked (no session; the device list still asks it)."""
     sessions = EufyCloudApi.regions_with_session
     listed = EufyCloudApi.regions_to_list
     refused = EufyCloudApi.refused_regions
@@ -319,6 +333,8 @@ def _unread(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
     monkeypatch.setattr(
         EufyCloudApi, "regions_with_session", lambda self: without_us(sessions(self))
     )
+    if how == "not_asked":
+        return
     monkeypatch.setattr(
         EufyCloudApi,
         "regions_to_list",
@@ -429,37 +445,57 @@ async def test_the_fix_on_a_partial_read_that_found_nothing_keeps_the_repair(
     says not every region answered rather than that none is open; the repair stays."""
     entry, shown = await _shown_entry(hass, fake_cloud, seed_warm_cache)
     _fail_scopes(monkeypatch, {"eu"})
+    clients = len(built_clients)
     _manager, result = await _fix(hass, shown.issue_id)
+    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "invites_partly_read"
     assert set(result["description_placeholders"]) == {"account"}
+    assert len(built_clients) == clients, "a failed request needs no sign-in: no reload"
     kept = _issue(hass, entry)
     assert kept is not None
     assert kept.issue_id == shown.issue_id
     await _unload(hass, entry)
 
 
-async def test_the_fix_with_the_listed_scope_refused_keeps_the_repair(
+@pytest.mark.parametrize(
+    ("how", "reload"), [("refused", False), ("suspended", True), ("not_asked", True)]
+)
+async def test_the_fix_with_the_listed_scope_unread_keeps_the_repair(
     hass: HomeAssistant,
     fake_cloud: FakeCloud,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    discover_calls: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    reload: bool,
 ) -> None:
-    """A complete read that cannot ask the us scope of the listed invitation finds none:
-    the fix does not say none is open."""
+    """A read that cannot ask the us scope of the listed invitation finds none: the fix
+    does not say none is open, and the repair stays. A scope without a session that a
+    sign-in can ask again (not asked, suspended) is signed in to by one reload with every
+    scope asked; a refused one is not."""
     entry = await set_up_warm(hass, seed_warm_cache)
     _answer(monkeypatch, {"us": [_house("us", 1)]})
     await _press(hass, entry)
     shown = _issue(hass, entry)
     assert shown is not None
     _answer(monkeypatch, {})
-    _unread(monkeypatch, "refused")
+    _unread(monkeypatch, how)
+    clients = len(built_clients)
+    discover_calls.clear()
     _manager, result = await _fix(hass, shown.issue_id)
+    await hass.async_block_till_done()
 
-    assert result["reason"] == "invites_partly_read"
-    assert _issue(hass, entry) is not None
+    assert result["reason"] == ("invites_partly_read_reload" if reload else "invites_partly_read")
+    assert set(result["description_placeholders"]) == {"account"}
+    assert len(built_clients) == clients + reload
+    if reload:
+        assert discover_calls[0] == {"rescan_regions": True}
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == shown.issue_id
     await _unload(hass, entry)
 
 

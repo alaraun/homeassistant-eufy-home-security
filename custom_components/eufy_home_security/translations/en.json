@@ -425,7 +425,8 @@
           "session_lapsed": "Home Assistant's eufy session for this invitation's region had ended, so the invitation was not accepted. Home Assistant reloads the eufy account to sign in there again; then open this repair again.",
           "accept_failed": "eufy did not accept the invitation, or could not be reached. Try again later, or accept it in the eufy app signed in with this account.",
           "session_replaced": "Another app, device or integration signed in with this eufy account and eufy ended Home Assistant's session, so the invitation was not accepted. Sign Home Assistant in again with the repair \"eufy ended Home Assistant's session\" or Reconfigure, then open this repair again.",
-          "invites_partly_read": "Not every eufy region of the account {account} answered, so Home Assistant cannot tell whether an invitation is still open. This repair stays open: try again later."
+          "invites_partly_read": "Not every eufy region of the account {account} answered, so Home Assistant cannot tell whether an invitation is still open. This repair stays open: try again later.",
+          "invites_partly_read_reload": "Not every eufy region of the account {account} answered, and Home Assistant has no session in one of them, so it cannot tell whether an invitation is still open. This repair stays open. Home Assistant reloads the eufy account to sign in there again; open this repair again once the account has loaded."
         }
       }
     },

@@ -127,7 +127,8 @@ location /api/hls/ {
   drops those whose own region answered without them, and keeps those of the regions
   that did not answer, also over a reload; after a restart, an ignored repair stays
   as it is until its regions answer. While it keeps one, its **Fix** says not every
-  region answered instead of finding none open. Accepting is tested with a device
+  region answered instead of finding none open, and reloads the account to sign in
+  to a region Home Assistant has no session in. Accepting is tested with a device
   invitation that needed a code; a home invitation is accepted the way the eufy app
   does it, not yet tested.
 - A sign-in from another client ends the earlier session of the same account. Give
