@@ -12,7 +12,7 @@ sit in nine collapsible sections.
 | | Repair when a security mode holds detections back | On | The repair naming cameras whose detections the security mode in force holds back. Off removes it and raises none; each camera's **Detections in current mode** sensor still shows it. See [Detections in the security mode](#detections-in-the-security-mode) |
 | Accessory sirens | Repeat accessory alarm tests | Off | Turning on an accessory's **Alarm test** repeats the short alarm test for a set time and accepts a `duration`; the sound stays intermittent. Reported to work on a T8970, not tested here. See [Sirens](#sirens) |
 | | Repeated alarm test length (seconds) | 60 | 1–180. How long the test repeats when turned on without a `duration` |
-| Camera activity polling | Enable fast camera activity polling | Off | Check camera activity more frequently; see [Optional faster camera activity polling](#optional-faster-camera-activity-polling) |
+| Camera activity polling | Enable fast camera activity polling | Off | Check camera and supported motion sensor activity more frequently; see [Optional faster camera activity polling](#optional-faster-camera-activity-polling) |
 | | Activity polling interval (seconds) | 10 | 1–44 seconds when enabled; HomeBases and continuously connected standalone cameras |
 | Camera images | Event image | Thumbnail, then HD | What a detection, **Refresh event image** and Recording Activity show; see [Camera images](#camera-images) |
 | | Refresh event image keyframe | 1 | 1–5. Selects the keyframe for Refresh event image and automatic Recording Activity refreshes unless Event image is Thumbnail only. Later keyframes take longer and can delay image fetches for other cameras on the same HomeBase. Short recordings use their last keyframe; detection images are unchanged |
@@ -313,10 +313,10 @@ Start with the default interval of 10 seconds. If faster responses
 are needed, reduce the interval gradually while monitoring resource
 usage and device stability.
 
-Faster polling applies to HomeBases and continuously connected
-standalone cameras. Each check reads the status of the station
-and its paired devices, not just camera activity counters.
-Changing these options reloads the integration.
+Faster polling applies to HomeBases and continuously connected standalone cameras.
+Each check reads the status of the station and its paired devices, including camera
+activity counters and supported motion sensors' last-motion timestamps. There is no
+separate motion sensor polling task. Changing these options reloads the integration.
 
 Shorter intervals consume more resources. Resource usage depends
 on the station model, the number and types of paired devices,
@@ -340,9 +340,10 @@ and are not woken by this option.
   or is ready for playback.
 - Activity initiated by linked cameras may also be reported.
   The originating camera cannot be identified.
-- Both entities display the event type **Activity** (`counted` in YAML
-  automations). Several activities observed together produce one event
-  with a `count` attribute containing their number.
+- A camera's Motion Activity and Recording Activity entities display
+  the event type **Activity** (`counted` in YAML automations). Several
+  activities observed together produce one event with a `count`
+  attribute containing their number.
 - `observed_at` is the UTC observation time, not the original time
   of the individual detection or recording.
 
@@ -361,6 +362,31 @@ In a security mode that sends detections, the same activity can
 trigger the existing Detection event immediately and an activity
 event at the next station refresh. An automation listening to both
 may trigger twice.
+
+### Local motion sensor activity
+
+Motion sensors whose model data declares the last-motion property (T8910 and T90M0)
+expose a **Motion Activity** event, independent of the HomeBase family. Unlike camera
+activity counters, this event is derived by the library from advances in the sensor's
+reported last-motion timestamp. It uses existing station reads and any such reports
+received in notifications or existing cloud device-list refreshes. No extra polling,
+cloud push is required. Normal local motion activity requires React to motion to be
+enabled in the eufy app (reported on T8910 behind HomeBase 2). Local timestamp
+observation is hardware-tested on T8910 behind HomeBase 2; other combinations are
+declared, not hardware-tested.
+
+The event type is `motion`, with `event_time_ms` (the reported motion timestamp in Unix
+epoch milliseconds) and `observed_at` (when the library observed it). There is no
+`count` attribute. The first usable reading, including after a reconnect, establishes
+a baseline without firing an event. The entity exists from setup and stays Unknown
+until the first observed motion after a baseline. If the station never reports the
+timestamp, the entity remains Unknown.
+Repeated, missing, zero or backward timestamps
+do not fire an event; the same advance is delivered only once across report paths.
+
+This event represents the latest observed motion occurrence, not continuous occupancy
+or a complete history of detections. It cannot count occurrences between readings.
+The existing Motion binary sensor and Detection event retain their push-based behaviour.
 
 ### Detections in the security mode
 
@@ -932,8 +958,11 @@ Experimental: declared from the eufy app, not tested on hardware.
 
 **Cloud push for detections** option, off by default.
 
-Motion detections from a T8910 sensor behind a HomeBase 2 arrive through cloud
+Detection events from a T8910 sensor behind a HomeBase 2 arrive through cloud
 push. Whether a HomeBase 3 also delivers these events over LAN is unverified.
+The separate [Motion Activity](#local-motion-sensor-activity) event derives activity
+from the last-motion timestamp, including local parameter reads, and does not require
+cloud push.
 
 - Home Assistant listens for eufy's push messages, as the eufy app on a phone does.
   The app keeps working.
@@ -989,9 +1018,11 @@ doorbells (the HomeBase still reports a charging field for them), the Siren (T89
 E20 sirens keep theirs), the Keypad (T8960), the Entry Sensor (T8900; the E20 keeps its),
 the Water and Freeze Sensor (T8920), the Smoke Alarm Listener (T8931) and the Doorbell
 Chime mini (T8028). A **Battery low** binary sensor, where the device reports one, stays.
-The Siren (T8970) gets a **Battery voltage** sensor instead (below). Rows an earlier
-release created for such a device are removed at setup; their history stays in the
-recorder, and automations on those entity ids stop working.
+The Siren (T8970) gets a **Battery voltage** sensor instead (below). The T8910
+motion sensor also gets Battery voltage instead of Battery percentage: although its
+vendor settings declare a battery level, the reported value is a voltage reading.
+Rows an earlier release created for such a device are removed at setup; their history
+stays in the recorder, and automations on those entity ids stop working.
 
 | Device | Entity | Type | Shows |
 |---|---|---|---|
@@ -1003,6 +1034,7 @@ recorder, and automations on those entity ids stop working.
 | Camera | **Detected events**, **Recorded events** | diagnostic sensors, total increasing | Counted since the last USB charge; as automation triggers see [Automation triggers](#automation-triggers) |
 | Motion or entry sensor | **Battery low** | diagnostic binary sensor (battery) | The sensor's own low-battery flag |
 | Siren (T8970) | **Battery voltage** | diagnostic sensor, V | The battery's voltage, read from the raw battery value the siren reports (measured by one user on two T8970 sirens, not confirmed by eufy); exists from setup on, unknown until reported, and while outside 2.6-3.4 V (a cell below 2.6 V, or a rechargeable cell above 3.4 V). Attribute `battery_voltage_raw` (the raw value, also outside that range) |
+| Motion sensor (T8910) | **Battery voltage** | diagnostic sensor, V | Reported conversion of the raw battery value at 0.1 V per unit, based on six contributor multimeter observations; unknown outside the conservative 2.6-3.4 V window or before a usable reading. Attribute `battery_voltage_raw` retains the raw value, including outside the window. The independent Battery low flag remains available. |
 | HomeBase, or a camera that is its own station | **Storage problem** | diagnostic binary sensor (problem) | On when the storage status is not one the app shows as normal for that model. Attribute `storage_status` (raw code) |
 
 **Disk and eMMC** entities (used, free, size, used percentage, temperature, wear,

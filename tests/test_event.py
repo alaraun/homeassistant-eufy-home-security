@@ -72,6 +72,7 @@ from custom_components.eufy_home_security.const import (
     DOMAIN,
     DOORBELL_EVENT_KEY,
     EVENT_EUFY_HOME_SECURITY,
+    MOTION_ACTIVITY_EVENT_KEY,
     PERSON_DETECTED_KEY,
 )
 from custom_components.eufy_home_security.coordinator import StationCoordinator
@@ -325,6 +326,102 @@ async def test_pir_motion_is_consumed_by_native_entities(
     assert detection_state is not None
     assert detection_state.attributes["event_type"] == "motion"
     assert events == []
+    # Motion Activity exists independently of the station family and a push
+    # must not fire it.
+    activity_id = entity_id_for(hass, EVENT_DOMAIN, SENSOR_SN, MOTION_ACTIVITY_EVENT_KEY)
+    activity = hass.states.get(activity_id)
+    assert activity is not None
+    assert activity.state == STATE_UNKNOWN
+
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(
+    "fake_station", [SYNTHETIC.homebase2_station_sn, SYNTHETIC.station_sn], indirect=True
+)
+@pytest.mark.parametrize("sensor_sn", [SENSOR_SN, "T90M0P0000000001"])
+async def test_pir_activity_uses_existing_station_reads(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    sensor_sn: str,
+) -> None:
+    """An advancing PIR timestamp fires local activity, not a detection push."""
+    channel = 35
+    add_motion_sensor(fake_station, fake_cloud, channel=channel, serial=sensor_sn)
+    baseline = now_ms() - 10000
+    fake_station.params[channel].update({1131: "1", 1605: str(baseline)})
+
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[fake_station.serial].station
+
+    activity_id = entity_id_for(hass, EVENT_DOMAIN, sensor_sn, MOTION_ACTIVITY_EVENT_KEY)
+    detection_id = entity_id_for(hass, EVENT_DOMAIN, sensor_sn, DETECTION_EVENT_KEY)
+    motion_id = entity_id_for(hass, BINARY_SENSOR_DOMAIN, sensor_sn, "motion_detected")
+
+    activity = hass.states.get(activity_id)
+    assert activity is not None
+    assert activity.state == STATE_UNKNOWN
+    assert activity_id.endswith("_motion_activity")
+
+    activity_states = record_states(hass, activity_id)
+    detection_states = record_states(hass, detection_id)
+    motion_states = record_states(hass, motion_id)
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+
+    await station.async_update()
+    await hass.async_block_till_done()
+    assert activity_states == []
+
+    timestamp = baseline + 5000
+    fake_station.params[channel][1605] = str(timestamp)
+
+    await station.async_update()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(activity_id)
+    assert state is not None
+    assert state.state != STATE_UNKNOWN
+    assert state.attributes["event_type"] == "motion"
+    assert state.attributes["event_time_ms"] == timestamp
+    assert "observed_at" in state.attributes
+    assert "count" not in state.attributes
+    assert "source" not in state.attributes
+
+    await station.async_update()
+    await hass.async_block_till_done()
+
+    assert activity_states == [state.state]
+
+    # An existing cloud device-list refresh uses the very same native event.
+    client = next(c for c in built_clients if c.stations.get(fake_station.serial) is station)
+    record = next(d for d in fake_cloud.devices if d["device_sn"] == sensor_sn)
+    record["params"] = [{"param_type": 1605, "param_value": str(timestamp)}]
+    await client.async_refresh_cloud_state()
+    await hass.async_block_till_done()
+    assert activity_states == [state.state]
+
+    newer = timestamp + 1000
+    record["params"] = [{"param_type": 1605, "param_value": str(newer)}]
+    await client.async_refresh_cloud_state()
+    await hass.async_block_till_done()
+    cloud_activity = hass.states.get(activity_id)
+    assert cloud_activity is not None
+    assert cloud_activity.attributes["event_time_ms"] == newer
+    assert cloud_activity.attributes["event_type"] == "motion"
+    assert "count" not in cloud_activity.attributes
+    assert len(activity_states) == 2
+
+    fake_station.params[channel][1605] = str(newer)
+    await station.async_update()
+    await hass.async_block_till_done()
+    assert len(activity_states) == 2
+    assert detection_states == []
+    assert motion_states == []
+    assert fallback == []
+    assert fake_station.history_queries == []
 
     await _unload(hass, entry)
 
@@ -1726,6 +1823,7 @@ async def test_activity_entities_appear_only_when_their_counter_is_reported(
     assert registered(EVENT_DOMAIN, first_sensor + "_counted") == first_id
     state = hass.states.get(first_id)
     assert state is not None and state.state == STATE_UNKNOWN
+    assert "count" not in state.attributes
     state = hass.states.get(second_id)
     assert state is not None and state.state == STATE_UNKNOWN
 

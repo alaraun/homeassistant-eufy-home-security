@@ -215,28 +215,33 @@ def seed_setting(
 
 
 def add_motion_sensor(
-    station: FakeStation, cloud: FakeCloud, *, channel: int = 1, name: str = "Yard"
+    station: FakeStation,
+    cloud: FakeCloud,
+    *,
+    channel: int = 1,
+    name: str = "Yard",
+    serial: str = SENSOR_SN,
 ) -> None:
-    """Pair a T8910 motion sensor to the fake station, with a battery and a sub-1 GHz signal.
+    """Pair a motion sensor to the fake station, with a battery and a sub-1 GHz signal.
 
     Call it BEFORE ``set_up_warm`` for a device that is present at setup: the warm
     cache copies the cloud's device list when it is seeded, so a device added after
     that is not in the cached list the entry is set up from.
     """
     cloud.devices.append(
-        camera_device(SENSOR_SN, station_sn=station.serial, channel=channel, name=name)
+        camera_device(serial, station_sn=station.serial, channel=channel, name=name)
     )
-    station.params[channel] = {1101: "90", 1141: "-70"}
+    station.params[channel] = {1101: "32", 1141: "-70"}
 
 
 @pytest.fixture
-async def fake_station() -> AsyncIterator[FakeStation]:
+async def fake_station(request: pytest.FixtureRequest) -> AsyncIterator[FakeStation]:
     """A started loopback HomeBase in away mode, stopped after the test.
 
     Its parameter dump carries its ``guard_mode`` field from the start, as a real
     station's does.
     """
-    station = FakeStation()
+    station = FakeStation(serial=getattr(request, "param", SYNTHETIC.station_sn))
     set_guard_mode(station, station.guard_mode)
     # The thumbnail its ``push_camera_event`` names, so the camera's still fetch that
     # push starts is answered: the fake raises for a path it does not hold.

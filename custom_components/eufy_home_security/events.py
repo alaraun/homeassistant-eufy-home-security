@@ -80,8 +80,8 @@ shows or what the user must be told:
   the snapshot manager, enriching copies included. One the library must match to its
   recording (``Station.needs_recording_match``: a HomeBase 2's cloud push names none)
   goes to the recording matcher (``recording_match.py``).
-- ``DetectedEventsCounted`` and ``RecordedEventsCounted`` go to the camera's
-  activity entities on a private dispatcher signal, inside the consuming window
+- ``DetectedEventsCounted``, ``RecordedEventsCounted`` and ``MotionActivity`` go to
+  the device's activity entities on a private dispatcher signal, inside the consuming window
   and only for a device belonging to the delivering station. The library tracks
   baselines. These events have no detection or event-bus fallback.
 - ``AlarmChanged`` goes to that station's panel and alarm event on its alarm signal,
@@ -163,6 +163,7 @@ from eufy_home_security import (
     LockStateChanged,
     ManagedAlarmChanged,
     ManagedAlarmEnd,
+    MotionActivity,
     MqttConnectionChanged,
     PresetsChanged,
     ProductLine,
@@ -450,7 +451,7 @@ class EventRouter:
             errors.route_cloud_problem(self._hass, self._entry, event)
         elif isinstance(event, CredentialsRefreshed):
             errors.raise_credentials_refreshed_notice(self._hass, self._entry, event)
-        elif isinstance(event, (DetectedEventsCounted, RecordedEventsCounted)):
+        elif isinstance(event, (DetectedEventsCounted, RecordedEventsCounted, MotionActivity)):
             coordinator = self._coordinators.get(event.station_sn)
             if (
                 self._consuming
