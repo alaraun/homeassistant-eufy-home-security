@@ -17,6 +17,7 @@ from eufy_home_security import (
     CloudInvite,
     CommunicationError,
     EufySecurity,
+    NoCachedSessionError,
     PendingInvites,
     StorageError,
 )
@@ -408,6 +409,46 @@ async def test_an_invitation_accepted_in_the_fix_is_not_kept_by_a_partial_reload
     await hass.async_block_till_done()
 
     assert _issue(hass, entry) is None
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (CommunicationError("synthetic"), "accept_failed"),
+        (NoCachedSessionError(), "session_lapsed"),
+    ],
+    ids=["accept-failed", "session-lapsed"],
+)
+async def test_an_invitation_whose_accept_failed_stays_in_the_last_read(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    reason: str,
+) -> None:
+    """The accept raises: the invitation is still open, so it stays listed, also over the
+    reload a lapsed session starts when that reload's read misses its eu scope."""
+    entry, shown = await _shown_entry(hass, fake_cloud, seed_warm_cache)
+    listed = runtime.last_invites(hass, entry.entry_id)
+    assert listed
+
+    async def refusing(self: EufySecurity, invite: CloudInvite, *, code: str | None = None) -> None:
+        raise error
+
+    monkeypatch.setattr(EufySecurity, "async_accept_invite", refusing)
+    manager, result = await _fix(hass, shown.issue_id)
+    _fail_scopes(monkeypatch, {"eu"})
+    result = dict(await manager.async_configure(result["flow_id"], {}))
+    await hass.async_block_till_done()
+
+    assert result["reason"] == reason
+    assert runtime.last_invites(hass, entry.entry_id) == listed
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == shown.issue_id
     await _unload(hass, entry)
 
 
