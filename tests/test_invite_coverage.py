@@ -306,6 +306,66 @@ async def test_a_partial_read_that_finds_nothing_new_keeps_the_ignored_repair(
     await _unload(hass, entry)
 
 
+def _unread(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """Make the us scope refused or suspended: no session, and no login or device list
+    asks it."""
+    sessions = EufyCloudApi.regions_with_session
+    listed = EufyCloudApi.regions_to_list
+    refused = EufyCloudApi.refused_regions
+
+    def without_us(scopes: list[str]) -> list[str]:
+        return [scope for scope in scopes if scope != "us"]
+
+    monkeypatch.setattr(
+        EufyCloudApi, "regions_with_session", lambda self: without_us(sessions(self))
+    )
+    monkeypatch.setattr(
+        EufyCloudApi,
+        "regions_to_list",
+        lambda self, *, rescan=False: without_us(listed(self, rescan=rescan)),
+    )
+    if how == "refused":
+        monkeypatch.setattr(
+            EufyCloudApi, "refused_regions", lambda self: [*without_us(refused(self)), "us"]
+        )
+
+
+@pytest.mark.parametrize("how", ["refused", "suspended"])
+@pytest.mark.parametrize("when", ["press", "reload"])
+async def test_a_listed_invitation_whose_scope_is_not_read_stays(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    when: str,
+) -> None:
+    """Every other scope answers with none: the read is complete, but it cannot see the
+    us invitation, so the repair stays under its id (on a press and at a reload the
+    user started)."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    _answer(monkeypatch, {"us": [_house("us", 1)]})
+    await _press(hass, entry)
+    shown = _issue(hass, entry)
+    assert shown is not None
+    _answer(monkeypatch, {})
+    _unread(monkeypatch, how)
+    if when == "press":
+        await _press(hass, entry)
+    else:
+        runtime.request_invites_at_setup(hass, entry.entry_id)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    read = await entry.runtime_data.eufy.async_read_pending_invites()
+    assert (read.complete, getattr(read, how)) == (True, ("us",))
+
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == shown.issue_id
+    await _unload(hass, entry)
+
+
 async def _fix(hass: HomeAssistant, issue_id: str) -> tuple[Any, dict[str, Any]]:
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
