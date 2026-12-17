@@ -22,6 +22,7 @@ from eufy_home_security.exceptions import (
     DeviceBusyError,
     EufySecurityError,
     TalkbackBusyError,
+    UnsupportedError,
 )
 
 from . import runtime
@@ -235,6 +236,12 @@ class _Session:
                             await speaker.send(frame)
                         except ValueError:
                             _LOGGER.debug("Skipping rejected talkback frame")
+                        except UnsupportedError:
+                            # The limit (or the stream's end) closed the speaker while the
+                            # frame waited for its slot: the check after the context names it.
+                            if speaker.active:
+                                raise
+                            break
             limit = descriptor.talk_limit
             if limit is not None and asyncio.get_running_loop().time() - pressed >= limit:
                 self.error = talk_limit_reached(limit)

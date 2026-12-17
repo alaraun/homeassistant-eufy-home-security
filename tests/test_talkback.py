@@ -20,6 +20,7 @@ from eufy_home_security import (
     TalkbackBusyError,
 )
 from eufy_home_security.devices.support import Support
+from eufy_home_security.exceptions import UnsupportedError
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.media import parse_audio_frame
 from eufy_home_security.p2p.xzyh import FrameType
@@ -532,6 +533,54 @@ async def test_a_press_held_past_the_talk_limit_asks_to_press_again(
     assert talkback.talk_limit_reached(60.0) == (
         "Talk reached its 60 s limit. Press and hold Talk again to keep talking."
     )
+
+
+class _PacedProbe(_SessionProbe):
+    """A speaker whose frame waits for its pacing slot across the limit, then raises as the
+    library's send does once the limit closed the speaker."""
+
+    async def send(self, aac: bytes) -> None:
+        assert aac
+        while self.active:
+            await asyncio.sleep(0.01)
+        raise UnsupportedError("Talkback reached its limit")
+
+
+async def test_a_limit_reached_while_a_frame_waits_asks_to_press_again(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The library's after-limit refusal of a paced frame reads as the limit, not a failure."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _PacedProbe(push_to_talk=True, talk_limit=0.3)
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    ready = (await client.receive_json())["event"]
+    stopped = await _talk_until_stopped(client, ready, 2)
+    assert stopped == {"state": "stopped", "error": talkback.talk_limit_reached(0.3)}
+
+
+async def test_a_refused_frame_while_the_speaker_still_talks_is_a_failure(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a refusal from a speaker that is no longer active ends the press quietly."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
+
+    async def refuse(aac: bytes) -> None:
+        raise UnsupportedError("The talkback stream has ended")
+
+    probe.send = refuse  # type: ignore[method-assign]
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    ready = (await client.receive_json())["event"]
+    stopped = await _talk_until_stopped(client, ready, 2)
+    assert stopped == {"state": "stopped", "error": "The camera could not continue talkback."}
 
 
 async def test_a_press_whose_live_view_ends_before_the_limit_stops_without_an_error(
