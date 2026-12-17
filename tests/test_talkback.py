@@ -8,14 +8,22 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, asynccontextmanager
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from conftest import SYNTHETIC, entity_id_for, set_up_warm
-from eufy_home_security import EufySecurity
+from eufy_home_security import (
+    DeviceBusyError,
+    EufySecurity,
+    LiveAudio,
+    TalkbackBlocker,
+    TalkbackBusyError,
+)
 from eufy_home_security.devices.support import Support
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.media import parse_audio_frame
 from eufy_home_security.p2p.xzyh import FrameType
+from eufy_home_security.station import Station
 from eufy_home_security.testing import FakeCloud, FakeStation
 from eufy_home_security.testing.cloud import camera_device
 from homeassistant.core import HomeAssistant
@@ -33,21 +41,48 @@ _ENTITY = "camera.test_doorbell"
 class _SessionProbe:
     """Record the integration's start, audio and cleanup at its talkback boundary."""
 
-    talkback_ready = True
-
-    def __init__(self) -> None:
+    def __init__(self, *, push_to_talk: bool = False, talk_limit: float | None = None) -> None:
         self.active = False
         self.format = SimpleNamespace(sample_rate=16_000, samples_per_frame=1024, bitrate=32_000)
+        self.descriptor = SimpleNamespace(push_to_talk=push_to_talk, talk_limit=talk_limit)
         self.audio = asyncio.Event()
         self.reject_next = False
         self.exited = asyncio.Event()
+        self.unready: str | None = None
+        self.live_audio: LiveAudio | None = LiveAudio.AAC_LC
+        self.refuse: Exception | None = None
+        self.leave: asyncio.Event | None = None
+        self.entered = 0
+
+    @property
+    def talkback_ready(self) -> bool:
+        raise AssertionError("readiness is asked for the camera's descriptor")
+
+    def talkback_unready_reason(self, descriptor: object) -> str | None:
+        assert descriptor is self.descriptor
+        return self.unready
 
     @asynccontextmanager
-    async def async_talkback(self, _descriptor: object) -> AsyncIterator[_SessionProbe]:
+    async def async_talkback(self, descriptor: object) -> AsyncIterator[_SessionProbe]:
+        assert descriptor is self.descriptor
+        if self.refuse is not None:
+            raise self.refuse
+        self.entered += 1
+        self.exited.clear()
         self.active = True
+        limit = self.descriptor.talk_limit
+        timer = (
+            None
+            if limit is None
+            else asyncio.get_running_loop().call_later(limit, setattr, self, "active", False)
+        )
         try:
             yield self
         finally:
+            if timer is not None:
+                timer.cancel()
+            if self.leave is not None:
+                await self.leave.wait()
             self.active = False
             self.exited.set()
 
@@ -57,6 +92,49 @@ class _SessionProbe:
             self.reject_next = False
             raise ValueError("Empty AAC-LC access unit")
         self.audio.set()
+
+
+def _use(
+    monkeypatch: pytest.MonkeyPatch, probe: _SessionProbe, entry_id: str = "test-account"
+) -> None:
+    monkeypatch.setattr(
+        talkback,
+        "_target",
+        lambda _hass, _entity: SimpleNamespace(
+            entry_id=entry_id, broadcast=probe, descriptor=probe.descriptor
+        ),
+    )
+
+
+async def _start(client: Any, msg_id: int = 1, entity: str = _ENTITY) -> None:
+    await client.send_json(
+        {"id": msg_id, "type": f"{_API}/start", "entity_id": entity, "sample_rate": 16000}
+    )
+
+
+async def _talk_until_stopped(client: Any, ready: dict[str, Any], first_id: int) -> Any:
+    """Send silent frames as a held button does until the session reports stopped."""
+    pcm = base64.b64encode(bytes(2 * ready["frame_samples"])).decode()
+    msg_id = first_id
+    async with asyncio.timeout(3):
+        while True:
+            await client.send_json(
+                {
+                    "id": msg_id,
+                    "type": f"{_API}/audio",
+                    "entity_id": _ENTITY,
+                    "token": ready["token"],
+                    "pcm": pcm,
+                }
+            )
+            msg_id += 1
+            while True:
+                reply = await client.receive_json()
+                if reply.get("type") == "event":
+                    return reply["event"]
+                if reply.get("id") == msg_id - 1:
+                    break
+            await asyncio.sleep(0.02)
 
 
 async def test_unavailable_camera_cannot_start_talkback(
@@ -85,13 +163,7 @@ async def test_only_the_owner_can_send_audio_and_disconnect_releases_talkback(
     caplog.set_level(logging.DEBUG, logger=talkback.__name__)
     probe = _SessionProbe()
     probe.reject_next = reject_first
-    monkeypatch.setattr(
-        talkback,
-        "_target",
-        lambda _hass, _entity: SimpleNamespace(
-            entry_id="test-account", broadcast=probe, descriptor=None
-        ),
-    )
+    _use(monkeypatch, probe)
     talkback.async_setup(hass)
     owner = await hass_ws_client(hass)
     other = await hass_ws_client(hass)
@@ -136,13 +208,7 @@ async def test_a_ready_session_without_microphone_audio_reports_its_own_timeout(
     assert await async_setup_component(hass, "websocket_api", {})
     probe = _SessionProbe()
     monkeypatch.setattr(talkback, "_MICROPHONE_IDLE_TIMEOUT", 0.05)
-    monkeypatch.setattr(
-        talkback,
-        "_target",
-        lambda _hass, _entity: SimpleNamespace(
-            entry_id="test-account", broadcast=probe, descriptor=None
-        ),
-    )
+    _use(monkeypatch, probe)
     talkback.async_setup(hass)
     client = await hass_ws_client(hass)
     await client.send_json(
@@ -169,13 +235,7 @@ async def test_unloading_the_account_ends_talkback_on_an_open_connection(
     entry = await set_up_warm(hass, seed_warm_cache)
     entity = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, CAMERA_KEY)
     probe = _SessionProbe()
-    monkeypatch.setattr(
-        talkback,
-        "_target",
-        lambda _hass, _entity: SimpleNamespace(
-            entry_id=entry.entry_id, broadcast=probe, descriptor=None
-        ),
-    )
+    _use(monkeypatch, probe, entry.entry_id)
     owner = await hass_ws_client(hass)
     await owner.send_json(
         {"id": 1, "type": f"{_API}/start", "entity_id": entity, "sample_rate": 16000}
@@ -209,10 +269,7 @@ async def test_supported_doorbell_receives_browser_audio_on_the_shared_live_view
     entity = entity_id_for(hass, "camera", serial, CAMERA_KEY)
     await client.send_json({"id": 1, "type": f"{_API}/status", "entity_id": entity})
     result = (await client.receive_json())["result"]
-    assert result == {"available": True}
-    ordinary_camera = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, CAMERA_KEY)
-    await client.send_json({"id": 2, "type": f"{_API}/status", "entity_id": ordinary_camera})
-    assert (await client.receive_json())["result"] == {"available": False}
+    assert result == {"available": True, "mode": "full", "talk_limit": None, "blocked": None}
 
     commands: list[tuple[int, int]] = []
     audio: list[tuple[int, bytes]] = []
@@ -273,7 +330,7 @@ async def test_supported_doorbell_receives_browser_audio_on_the_shared_live_view
         assert await anext(live)
 
 
-async def test_push_to_talk_cameras_offer_no_talk_until_hold_to_talk(
+async def test_push_to_talk_and_full_duplex_cameras_report_their_talk_mode(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     built_clients: list[EufySecurity],
@@ -281,7 +338,8 @@ async def test_push_to_talk_cameras_offer_no_talk_until_hold_to_talk(
     fake_cloud: FakeCloud,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A half-duplex camera with declared talkback reads unavailable; full duplex stays."""
+    """A half-duplex camera offers hold-to-talk with the library's limit per press; full duplex
+    keeps its toggle."""
     # The fake leaves the doorbell's quick response list unanswered during setup.
     monkeypatch.setattr(session_module, "COMMAND_RESULT_TIMEOUT", 1.0)
     full_serial = "T8210P2000054321"
@@ -302,10 +360,252 @@ async def test_push_to_talk_cameras_offer_no_talk_until_hold_to_talk(
 
     client = await hass_ws_client(hass)
     await client.send_json({"id": 1, "type": f"{_API}/status", "entity_id": half})
-    assert (await client.receive_json())["result"] == {"available": False}
+    assert (await client.receive_json())["result"] == {
+        "available": True,
+        "mode": "half",
+        "talk_limit": 60.0,
+        "blocked": None,
+    }
     await client.send_json({"id": 2, "type": f"{_API}/status", "entity_id": full})
-    assert (await client.receive_json())["result"] == {"available": True}
-    await client.send_json(
-        {"id": 3, "type": f"{_API}/start", "entity_id": half, "sample_rate": 16000}
+    assert (await client.receive_json())["result"] == {
+        "available": True,
+        "mode": "full",
+        "talk_limit": None,
+        "blocked": None,
+    }
+    monkeypatch.setattr(
+        Station, "talkback_blockers", lambda _station, _serial: (TalkbackBlocker.SPEAKER_OFF,)
     )
-    assert (await client.receive_json())["error"]["code"] == "talkback_unavailable"
+    await client.send_json({"id": 3, "type": f"{_API}/status", "entity_id": half})
+    assert (await client.receive_json())["result"]["blocked"] == "speaker_off"
+
+
+@pytest.mark.parametrize(
+    ("blockers", "full", "half"),
+    [
+        ((TalkbackBlocker.MICROPHONE_OFF,), "microphone_off", None),
+        ((TalkbackBlocker.SPEAKER_OFF,), "speaker_off", "speaker_off"),
+        (
+            (TalkbackBlocker.MICROPHONE_OFF, TalkbackBlocker.SPEAKER_OFF),
+            "speaker_off",
+            "speaker_off",
+        ),
+        ((), None, None),
+    ],
+    ids=["microphone-off", "speaker-off", "both-off", "none"],
+)
+async def test_status_names_the_switch_that_keeps_talk_from_working_in_its_mode(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    blockers: tuple[TalkbackBlocker, ...],
+    full: str | None,
+    half: str | None,
+) -> None:
+    """Full duplex needs the camera's speaker and its live audio; hold-to-talk only the speaker."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    replies = []
+    for msg_id, push_to_talk in enumerate((False, True), start=1):
+        descriptor = SimpleNamespace(push_to_talk=push_to_talk, talk_limit=None)
+        monkeypatch.setattr(
+            talkback,
+            "_target",
+            lambda _hass, _entity, d=descriptor: SimpleNamespace(descriptor=d, blockers=blockers),
+        )
+        await client.send_json({"id": msg_id, "type": f"{_API}/status", "entity_id": _ENTITY})
+        replies.append((await client.receive_json())["result"]["blocked"])
+    assert replies == [full, half]
+
+
+async def test_hold_to_talk_starts_without_live_audio_once_the_view_is_ready(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Half duplex waits for the descriptor's own readiness, not for AAC-LC live audio."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
+    probe.live_audio = None
+    probe.unready = "Open the live view before starting talkback"
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    await asyncio.sleep(0.3)
+    assert probe.entered == 0
+    probe.unready = None
+    async with asyncio.timeout(1):
+        assert (await client.receive_json())["event"]["state"] == "ready"
+    assert probe.entered == 1
+
+
+@pytest.mark.parametrize(
+    ("push_to_talk", "live_audio", "error"),
+    [
+        (True, LiveAudio.AAC_ELD, talkback.LIVE_AUDIO_AAC_ELD),
+        (False, LiveAudio.AAC_ELD, talkback.LIVE_AUDIO_AAC_ELD),
+        (False, LiveAudio.OTHER, talkback.LIVE_AUDIO_OTHER),
+    ],
+    ids=["half-eld", "full-eld", "full-other"],
+)
+async def test_live_audio_talkback_cannot_answer_fails_at_once(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    push_to_talk: bool,
+    live_audio: LiveAudio,
+    error: str,
+) -> None:
+    """A camera whose live audio talkback cannot pair with says so instead of timing out."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=push_to_talk)
+    probe.live_audio = live_audio
+    probe.unready = "not ready"
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    async with asyncio.timeout(1):
+        assert (await client.receive_json())["event"] == {"state": "stopped", "error": error}
+    assert probe.entered == 0
+
+
+@pytest.mark.parametrize(
+    ("push_to_talk", "error"),
+    [
+        (False, talkback.NO_LIVE_AUDIO),
+        (True, "Talkback timed out. Wait for live video and try again."),
+    ],
+    ids=["full", "half"],
+)
+async def test_a_view_without_live_audio_times_out_with_the_reason_for_its_mode(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    push_to_talk: bool,
+    error: str,
+) -> None:
+    """Only full duplex needs live audio, so only it names the camera's microphone."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    monkeypatch.setattr(talkback, "_READY_TIMEOUT", 0.2)
+    probe = _SessionProbe(push_to_talk=push_to_talk)
+    probe.live_audio = None
+    probe.unready = "not ready"
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    async with asyncio.timeout(1):
+        assert (await client.receive_json())["event"] == {"state": "stopped", "error": error}
+
+
+async def test_a_press_held_past_the_talk_limit_asks_to_press_again(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The library ends a press at its limit; the card is told to press again."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=0.3)
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    ready = (await client.receive_json())["event"]
+    stopped = await _talk_until_stopped(client, ready, 2)
+    assert stopped == {"state": "stopped", "error": talkback.talk_limit_reached(0.3)}
+    assert talkback.talk_limit_reached(60.0) == (
+        "Talk reached its 60 s limit. Press and hold Talk again to keep talking."
+    )
+
+
+async def test_a_press_whose_live_view_ends_before_the_limit_stops_without_an_error(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a press as long as the limit reads as the limit."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=30.0)
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    ready = (await client.receive_json())["event"]
+    hass.loop.call_later(0.2, setattr, probe, "active", False)
+    assert await _talk_until_stopped(client, ready, 2) == {"state": "stopped", "error": None}
+
+
+@pytest.mark.parametrize(
+    ("refusal", "error"),
+    [
+        (TalkbackBusyError(1005, -114), talkback.OTHER_CLIENT_TALKING),
+        (DeviceBusyError("Talkback is already in use"), talkback.STATION_SPEAKER_BUSY),
+    ],
+    ids=["other-client", "station-session"],
+)
+async def test_a_refused_press_says_who_holds_the_speaker(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    refusal: Exception,
+    error: str,
+) -> None:
+    """Another client talking and another camera's press on the station read differently."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
+    probe.refuse = refusal
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    async with asyncio.timeout(1):
+        assert (await client.receive_json())["event"] == {"state": "stopped", "error": error}
+
+
+async def test_a_new_press_from_the_same_card_waits_for_the_previous_one_to_end(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Release then press again: the second press starts once the first has left its context."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    owner = await hass_ws_client(hass)
+    other = await hass_ws_client(hass)
+    await _start(owner)
+    assert (await owner.receive_json())["success"]
+    assert (await owner.receive_json())["event"]["state"] == "ready"
+
+    probe.leave = asyncio.Event()
+    await owner.send_json({"id": 2, "type": "unsubscribe_events", "subscription": 1})
+    assert (await owner.receive_json())["success"]
+    await _start(other, 1)
+    assert (await other.receive_json())["error"]["code"] == "talkback_busy"
+    await _start(owner, 3)
+    assert (await owner.receive_json())["success"]
+    await asyncio.sleep(0.2)
+    assert probe.entered == 1
+    probe.leave.set()
+    async with asyncio.timeout(1):
+        assert (await owner.receive_json())["event"]["state"] == "ready"
+    assert probe.entered == 2
+    probe.leave = None
+
+
+async def test_a_second_press_from_another_card_is_refused_while_one_is_held(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A press that is still held keeps the camera's speaker, even for the same card."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    owner = await hass_ws_client(hass)
+    await _start(owner)
+    assert (await owner.receive_json())["success"]
+    assert (await owner.receive_json())["event"]["state"] == "ready"
+    await _start(owner, 2)
+    assert (await owner.receive_json())["error"]["code"] == "talkback_busy"
