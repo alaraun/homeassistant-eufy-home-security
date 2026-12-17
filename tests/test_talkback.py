@@ -419,13 +419,17 @@ async def test_status_names_the_switch_that_keeps_talk_from_working_in_its_mode(
     assert replies == [full, half]
 
 
+@pytest.mark.parametrize("live_audio", [None, LiveAudio.OTHER], ids=["no-audio", "other-audio"])
 async def test_hold_to_talk_starts_without_live_audio_once_the_view_is_ready(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    live_audio: LiveAudio | None,
 ) -> None:
     """Half duplex waits for the descriptor's own readiness, not for AAC-LC live audio."""
     assert await async_setup_component(hass, "websocket_api", {})
     probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
-    probe.live_audio = None
+    probe.live_audio = live_audio
     probe.unready = "Open the live view before starting talkback"
     _use(monkeypatch, probe)
     talkback.async_setup(hass)
@@ -593,6 +597,9 @@ async def test_a_new_press_from_the_same_card_waits_for_the_previous_one_to_end(
         assert (await owner.receive_json())["event"]["state"] == "ready"
     assert probe.entered == 2
     probe.leave = None
+    await asyncio.sleep(0.05)
+    await _start(other, 2)
+    assert (await other.receive_json())["error"]["code"] == "talkback_busy"
 
 
 async def test_a_second_press_from_another_card_is_refused_while_one_is_held(
