@@ -167,8 +167,12 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     - Half duplex, push-to-talk (the models the eufy app gives a hold-to-talk button, such as the
       eufyCam 3, T8160): press and hold **Hold to talk** (or hold Space or Enter on it) and talk;
       release it to stop. The camera audio is muted while you hold it and comes back as it was. One
-      press talks for at most 60 seconds; the card then asks you to press again. Where the browser
-      asks for the microphone on the first press, answer it, then press and hold Talk again.
+      press talks for at most 60 seconds; the card then asks you to press again. Until the browser
+      has allowed the microphone for Home Assistant, the button reads **Allow microphone to talk**:
+      tap it and allow the microphone, then press and hold. Where the microphone is blocked, the
+      button is disabled; allow it in the browser's site settings. A browser that does not report
+      its microphone permission asks on the first press instead: answer it, then press and hold
+      Talk again.
     - Talk shows disabled, with the reason, while the camera's speaker is switched off (in full duplex
       also while its microphone is off). Talk says so at once when the camera's live audio is in a
       format talkback cannot answer (AAC-ELD), when someone else is talking to the camera, or when

@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.17-2';
+const CARD_VERSION = '2026.12.17-3';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -1726,15 +1726,24 @@ class EufyCameraCard extends HTMLElement {
         if (message) this._toast(message);
         this.render();
       });
+      // Hold-to-talk asks for the microphone with a tap first where the browser reports the permission
+      if (L.talkMode === 'half') await L.talkback.watchPermission();
+      if (this._live !== L) return;
       this.render();
     } catch {
       // Talkback is optional. The player remains usable if it is unavailable.
     }
   }
 
+  // Whether the Talk button is held to talk now (not the tap that asks for the microphone first)
+  _talkHoldable(L) {
+    return !!L && L.talkMode === 'half' && !!L.talkback && !L.talkBlocked
+      && L.talkback.permission !== 'prompt' && L.talkback.permission !== 'denied';
+  }
+
   // Hold-to-talk: a press starts one talk, its release (anywhere on the page) ends it
   _talkHold(L) {
-    if (!L || L.talkMode !== 'half' || !L.talkback || L.talkback.session || L.talkBlocked) return;
+    if (!this._talkHoldable(L) || L.talkback.session) return;
     void L.talkback.start();
     // A dialog that takes the page's focus (the microphone prompt on a phone) ends the press too
     const end = () => {
@@ -2237,7 +2246,11 @@ class EufyCameraCard extends HTMLElement {
         return;
       }
       if (v === 'stop') this._userStop();
-      else if (v === 'talk') { if (this._live?.talkMode !== 'half') this._live?.talkback?.toggle(); }
+      else if (v === 'talk') {
+        const L = this._live;
+        if (L?.talkMode !== 'half') L?.talkback?.toggle();
+        else if (L.talkback?.permission === 'prompt') void L.talkback.allow();
+      }
       else if (v === 'mute') { if (this._live) { this._live.muted = !this._live.muted; this._applyMute(); this.render(); } }
       else if (v === 'full') { if (this._menuOpen) this._setMenu(false); this._fullscreen(); this._focus('live-full'); return; }
       else if (v === 'presets') { this._preOpen = !this._preOpen; this.render(); this._focus(this._preOpen ? `lp-${this._firstPreset()}` : 'live-presets'); return; }
@@ -3264,9 +3277,15 @@ class EufyCameraCard extends HTMLElement {
       const lbl = !a.service ? `${nm}: ${a.verb}` : (armed ? `Press again to ${a.verb.toLowerCase()} ${nm}` : `${a.verb} ${nm}`);
       return `<button type="button" class="lb lact${armed ? ' arm' : ''}" data-lact="${escapeHtml(id)}" data-focus="lact-${escapeHtml(id)}" aria-label="${escapeHtml(lbl)}"${bs.state === 'unavailable' || !a.service ? ' disabled' : ''}><ha-icon icon="${escapeHtml((!a.service && a.icon) || (reg && reg.icon) || bs.attributes.icon || a.icon)}"></ha-icon></button>`;
     }).join('');
-    const talkState = L?.talkback?.state, talkHold = L?.talkMode === 'half';
-    const talkOff = !!L?.talkBlocked && talkState === 'idle';
-    const talkLabel = talkOff ? `Talk: ${TALK_BLOCKED[L.talkBlocked] || 'not available now'}`
+    const talkState = L?.talkback?.state, talkPerm = L?.talkback?.permission;
+    // Hold-to-talk asks for the microphone with a tap first, and says how to allow it once blocked
+    const talkAsk = L?.talkMode === 'half' && talkPerm === 'prompt' && talkState === 'idle';
+    const talkDenied = L?.talkMode === 'half' && talkPerm === 'denied' && talkState === 'idle';
+    const talkHold = L?.talkMode === 'half' && !talkAsk;
+    const talkOff = (!!L?.talkBlocked && talkState === 'idle') || talkDenied || (talkAsk && L.talkback.allowing);
+    const talkLabel = talkDenied ? "Allow microphone access to talk: turn it on in the browser's site settings"
+      : talkAsk ? (L.talkback.allowing ? "Answer the browser's microphone prompt" : 'Allow microphone to talk')
+      : (L?.talkBlocked && talkState === 'idle') ? `Talk: ${TALK_BLOCKED[L.talkBlocked] || 'not available now'}`
       : (talkHold ? (talkState === 'idle' ? 'Hold to talk' : 'Release to stop talking')
         : (talkState === 'talking' ? 'Stop talking' : (talkState === 'connecting' ? 'Cancel talkback' : 'Talk')));
     const bar = L && ctls ? `<div class="lbar${talkState === 'talking' ? ' talking' : ''}" role="group" aria-label="Live view">
@@ -3274,7 +3293,7 @@ class EufyCameraCard extends HTMLElement {
             <button type="button" class="lb${L.continuous ? ' on' : ''}" data-live="pin" data-focus="live-pin" aria-pressed="${L.continuous}" aria-label="Continuous live view"><ha-icon icon="mdi:all-inclusive"></ha-icon></button>
             <button type="button" class="lb rec${recording ? ' on' : ''}" data-live="rec" data-focus="live-rec" aria-label="${recording ? 'Stop recording' : 'Record a clip'}"${recStop ? ' disabled' : ''}><ha-icon icon="${recording ? 'mdi:stop' : 'mdi:record-rec'}"></ha-icon></button>
             ${L.video ? `<button type="button" class="lb" data-live="mute" data-focus="live-mute" aria-pressed="${!L.muted}" aria-label="${L.muted ? 'Unmute' : 'Mute'}"><ha-icon icon="${L.muted ? 'mdi:volume-off' : 'mdi:volume-high'}"></ha-icon></button>` : ''}
-            ${L.video && talkState ? `<button type="button" class="lb talk${talkHold ? ' hold' : ''}${talkState !== 'idle' ? ' on' : ''}" data-live="talk" data-focus="live-talk" aria-label="${talkLabel}" title="${talkLabel}" aria-pressed="${talkState === 'talking'}"${talkOff ? ' disabled' : ''}><ha-icon icon="${talkOff ? 'mdi:microphone-off' : 'mdi:microphone'}"></ha-icon></button>` : ''}
+            ${L.video && talkState ? `<button type="button" class="lb talk${talkHold ? ' hold' : ''}${talkState !== 'idle' ? ' on' : ''}" data-live="talk" data-focus="live-talk" aria-label="${talkLabel}" title="${talkLabel}" aria-pressed="${talkState === 'talking'}"${talkOff ? ' disabled' : ''}><ha-icon icon="${talkOff && !talkAsk ? 'mdi:microphone-off' : 'mdi:microphone'}"></ha-icon></button>` : ''}
             ${canPre ? `<button type="button" class="lb${this._preOpen ? ' on' : ''}" data-live="presets" data-focus="live-presets" aria-expanded="${!!this._preOpen}" aria-label="Presets"><ha-icon icon="mdi:crosshairs-gps"></ha-icon></button>` : ''}
             ${lacts ? `<i class="lsep" aria-hidden="true"></i>${lacts}` : ''}
           </div>` : '';
@@ -3716,12 +3735,12 @@ class EufyCameraCard extends HTMLElement {
     const talkOf = ev => ev.composedPath().find(n => n.dataset && n.dataset.live === 'talk');
     this.content.addEventListener('pointerdown', (ev) => {
       const b = talkOf(ev);
-      if (!b || ev.button > 0) return;
+      if (!b || ev.button > 0 || !this._talkHoldable(this._live)) return;
       ev.preventDefault();
       this._talkHold(this._live);
     });
     // Space or Enter held on the focused Talk button talks the same way; a repeat does nothing
-    const talkKey = ev => (ev.key === ' ' || ev.key === 'Enter') && this._live?.talkMode === 'half' && talkOf(ev);
+    const talkKey = ev => (ev.key === ' ' || ev.key === 'Enter') && this._talkHoldable(this._live) && talkOf(ev);
     this.content.addEventListener('keydown', (ev) => {
       if (!talkKey(ev)) return;
       ev.preventDefault();

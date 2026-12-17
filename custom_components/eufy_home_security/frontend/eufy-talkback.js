@@ -4,18 +4,14 @@ workletURL.search = new URL(import.meta.url).search;
 
 const stopTracks = stream => stream?.getTracks().forEach(track => track.stop());
 
-// Answering the browser's microphone prompt takes a click or tap, so a held press always ends before it
+const MIC = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
+// Answering the browser's microphone prompt takes a click or tap, so a held press always ends before it.
+// Where the browser reports its microphone permission the card asks with a tap first (allow()); these
+// messages are for browsers that do not.
 export const MIC_ASK = 'Allow the microphone, then press and hold Talk again.';
 export const MIC_ALLOWED = 'Microphone allowed. Press and hold Talk to talk.';
-// Where the browser cannot say whether it asks (no Permissions API for the microphone), a request this slow did
+// Without the Permissions API, a request still pending this long at the release was a prompt
 const PROMPT_MS = 1000;
-const permissionBefore = () => {
-  try {
-    return navigator.permissions.query({ name: 'microphone' }).then(status => status.state, () => null);
-  } catch {
-    return Promise.resolve(null);
-  }
-};
 
 function microphoneError(error) {
   if (error?.name === 'NotAllowedError') return 'Allow microphone access to talk.';
@@ -30,9 +26,52 @@ export class Talkback {
     this.connection = connection;
     this.changed = changed;
     this.state = 'idle';
+    // The browser's microphone permission ('granted', 'prompt', 'denied'), or null where it does not say
+    this.permission = null;
+    this.allowing = false;
     this.onHidden = () => { if (document.hidden) this.stop(); };
     this.onLeaving = () => this.stop();
     this.onDisconnect = () => this.stop('Home Assistant disconnected.');
+  }
+
+  // Follow the browser's microphone permission (where it reports one) until the page goes
+  async watchPermission() {
+    try {
+      const status = await navigator.permissions.query({ name: 'microphone' });
+      this.permission = status.state;
+      status.onchange = () => {
+        this.permission = status.state;
+        this.changed();
+      };
+    } catch {
+      this.permission = null;
+    }
+  }
+
+  // Ask for the microphone with a tap (the browser may prompt) and close it again: the next press talks
+  async allow() {
+    if (this.asking) return;
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      this.changed('Open the dashboard over HTTPS to use your microphone.');
+      return;
+    }
+    const asking = navigator.mediaDevices.getUserMedia(MIC);
+    this.asking = asking;
+    this.allowing = true;
+    this.changed();
+    let message = '';
+    try {
+      stopTracks(await asking);
+      // Safari can keep reporting 'prompt' after a grant for the page
+      this.permission = 'granted';
+    } catch (error) {
+      if (error?.name === 'NotAllowedError') this.permission = 'denied';
+      else message = microphoneError(error);
+    } finally {
+      this.asking = null;
+      this.allowing = false;
+    }
+    this.changed(message);
   }
 
   toggle() {
@@ -66,12 +105,8 @@ export class Talkback {
       const resume = context.resume();
       resume.catch(() => {});
       // Asked within the press itself (no await before it), as Safari requires
-      const before = permissionBefore();
-      before.then(state => { session.permission = state; });
       session.askedAt = Date.now();
-      const asking = navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      const asking = navigator.mediaDevices.getUserMedia(MIC);
       this.asking = asking;
       let mic;
       try {
@@ -144,8 +179,7 @@ export class Talkback {
     const session = this.session;
     if (!session) return;
     const asking = this.asking && !session.mic;
-    const prompting = session.permission === 'prompt'
-      || (session.permission == null && Date.now() - session.askedAt >= PROMPT_MS);
+    const prompting = this.permission === null && Date.now() - session.askedAt >= PROMPT_MS;
     session.prompted = asking && prompting;
     this.stop(session.prompted ? MIC_ASK : '');
   }
