@@ -423,7 +423,9 @@ class EufyRefreshDeviceListButton(ButtonEntity):
                 # Name any invitation the account has not accepted. The answer
                 # stands only for the setup this press ran in: an unload or a reload
                 # during the read makes it stale.
-                invites = await runtime.async_pending_invites(runtime_data.eufy)
+                invites = await runtime.async_pending_invites(
+                    self.hass, self._entry.entry_id, runtime_data.eufy
+                )
                 if (
                     invites is not None
                     and self._entry.state is ConfigEntryState.LOADED

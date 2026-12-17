@@ -293,7 +293,9 @@ class PendingInvitesFix(RepairsFlow):
         entry = _loaded_entry(self.hass, self._entry_id)
         if entry is None:
             return self.async_abort(reason="entry_not_loaded")
-        self._invites = list(await runtime.async_pending_invites(entry.runtime_data.eufy) or [])
+        # Every invitation a read returns can be accepted, from a partial read too.
+        read = await runtime.async_read_pending(entry.runtime_data.eufy)
+        self._invites = list(read.invites) if read is not None else []
         self._read = list(self._invites)
         if not self._invites:
             return await self.async_step_confirm()

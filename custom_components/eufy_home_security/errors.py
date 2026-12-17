@@ -2106,6 +2106,14 @@ def pending_invites_issue_base(entry_id: str) -> str:
     return f"{ISSUE_PENDING_INVITES}_{entry_id}"
 
 
+def pending_invites_issue_regions(hass: HomeAssistant, entry_id: str) -> set[str]:
+    """The login scopes of the invitations the entry's pending-invitations issue lists,
+    ignored or not; empty without one (an issue restored after a restart has no data)."""
+    issue = case_issue(hass, pending_invites_issue_base(entry_id))
+    regions = (issue.data or {}).get("regions") if issue is not None else None
+    return set(regions.split()) if isinstance(regions, str) else set()
+
+
 def _invite_identity(invite: CloudInvite) -> str:
     """What identifies an invitation across listings, in redacted forms only (the issue id
     reaches a diagnostics download): its region and kind, and the home (the last 4 of its
@@ -2182,7 +2190,8 @@ def sync_pending_invites_issue(
     account; the fix reads the invitations afresh). Not persistent, so the home names
     and inviters it holds are never stored or put in a diagnostics download. The id
     carries the invitations (:func:`case_issue_id`): an ignore covers those it was given
-    for, and a new one shows again.
+    for, and a new one shows again. Its data keeps their login scopes
+    (:func:`pending_invites_issue_regions`).
     """
     if invites is None:
         return
@@ -2195,7 +2204,11 @@ def sync_pending_invites_issue(
         hass,
         DOMAIN,
         issue_id,
-        data={"entry_id": entry.entry_id},
+        # Issue data takes scalars only: the scopes as one space-joined string.
+        data={
+            "entry_id": entry.entry_id,
+            "regions": " ".join(sorted({invite.region for invite in invites})),
+        },
         is_fixable=True,
         is_persistent=False,
         severity=ir.IssueSeverity.WARNING,

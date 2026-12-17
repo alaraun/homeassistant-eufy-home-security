@@ -42,12 +42,14 @@ from eufy_home_security import (
     LoginChallengeError,
     LoginNeed,
     MissingDependencyError,
+    PendingInvites,
     RateLimitedError,
     Reach,
     StationClaims,
 )
 from eufy_home_security.mqtt.account import EufyMqttAccount
 
+from . import errors
 from .const import (
     CONF_COUNTRY,
     CONF_EXTRA_COUNTRIES,
@@ -153,25 +155,49 @@ def listed_serials(eufy: EufySecurity) -> frozenset[str]:
     return frozenset(eufy.listed_devices)
 
 
-async def async_pending_invites(eufy: EufySecurity) -> list[CloudInvite] | None:
-    """The invitations the account has not accepted, or None when they cannot be read.
+async def async_read_pending(eufy: EufySecurity) -> PendingInvites | None:
+    """One read of the invitations the account has not accepted and of the login scopes
+    it covered, or None when it cannot be made.
 
-    Login-free (only scopes with a session are asked); a cloud error is logged at
-    debug, by type only, and leaves the caller's issue as it is.
+    Login-free (only scopes with a session are asked); a scope's failure is named in
+    the read, and an error (the cache load's) is logged at debug, by type only.
     """
     try:
-        return await eufy.async_pending_invites()
+        return await eufy.async_read_pending_invites()
     except EufySecurityError as err:
         _LOGGER.debug("Pending eufy invitations not read: %s", type(err).__name__)
         return None
+
+
+def shown_invite_regions(hass: HomeAssistant, entry_id: str) -> set[str]:
+    """The login scopes of the invitations the entry lists: those of its issue (an
+    ignored one outlives a reload) and of its last read (:func:`last_invites`)."""
+    last = last_invites(hass, entry_id) or []
+    return errors.pending_invites_issue_regions(hass, entry_id) | {i.region for i in last}
+
+
+async def async_pending_invites(
+    hass: HomeAssistant, entry_id: str, eufy: EufySecurity
+) -> list[CloudInvite] | None:
+    """The invitations the account has not accepted, from a read that covers the scopes
+    of those the entry lists (:func:`shown_invite_regions`); None otherwise, which
+    leaves the caller's issue as it is.
+
+    A scope that failed or was not asked, or a listed invitation's scope that is refused
+    or suspended, could hold an invitation the read does not show.
+    """
+    read = await async_read_pending(eufy)
+    if read is None or not read.covers(shown_invite_regions(hass, entry_id)):
+        return None
+    return list(read.invites)
 
 
 async def async_read_invites(
     hass: HomeAssistant, entry_id: str, eufy: EufySecurity
 ) -> list[CloudInvite] | None:
     """Read the pending invitations (:func:`async_pending_invites`) and remember a
-    readable answer for :func:`last_invites`; None when they cannot be read."""
-    invites = await async_pending_invites(eufy)
+    covering answer for :func:`last_invites`; None when there is none."""
+    invites = await async_pending_invites(hass, entry_id, eufy)
     if invites is not None:
         remember_invites(hass, entry_id, invites)
     return invites

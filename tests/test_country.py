@@ -25,7 +25,7 @@ from conftest import (
     setup_entry,
     wait_until,
 )
-from eufy_home_security import CommunicationError, EufySecurity
+from eufy_home_security import CommunicationError, EufySecurity, PendingInvites
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from homeassistant.components.repairs import RepairsFlowManager, repairs_flow_manager
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
@@ -510,7 +510,7 @@ async def test_a_failed_read_keeps_the_invitations_last_read(
     async def refused(self: EufySecurity) -> None:
         raise CommunicationError("synthetic")
 
-    monkeypatch.setattr(EufySecurity, "async_pending_invites", refused)
+    monkeypatch.setattr(EufySecurity, "async_read_pending_invites", refused)
     await _press(hass, entry)
     assert _invites_issue(hass, entry) is not None
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -540,7 +540,7 @@ async def test_a_requested_read_that_fails_names_no_earlier_invitation(
     async def refused(self: EufySecurity) -> None:
         raise CommunicationError("synthetic")
 
-    monkeypatch.setattr(EufySecurity, "async_pending_invites", refused)
+    monkeypatch.setattr(EufySecurity, "async_read_pending_invites", refused)
     runtime.request_invites_at_setup(hass, entry.entry_id)
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
@@ -591,14 +591,14 @@ async def test_an_entry_unloaded_during_the_press_read_gets_no_issue(
     entry = await set_up_warm(hass, seed_warm_cache)
     entered = asyncio.Event()
     release = asyncio.Event()
-    original = EufySecurity.async_pending_invites
+    original = EufySecurity.async_read_pending_invites
 
-    async def held(self: EufySecurity) -> list[Any]:
+    async def held(self: EufySecurity) -> PendingInvites:
         entered.set()
         await release.wait()
         return await original(self)
 
-    monkeypatch.setattr(EufySecurity, "async_pending_invites", held)
+    monkeypatch.setattr(EufySecurity, "async_read_pending_invites", held)
     fake_cloud.house_invites = [dict(_HOUSE_INVITE)]
     button = entity_id_for(hass, "button", entry.entry_id, REFRESH_DEVICE_LIST_KEY)
     entity = hass.data["entity_components"]["button"].get_entity(button)
@@ -628,10 +628,10 @@ async def test_a_press_read_that_ends_after_a_reload_changes_nothing(
     entry = await set_up_warm(hass, seed_warm_cache)
     entered = asyncio.Event()
     release = asyncio.Event()
-    original = EufySecurity.async_pending_invites
+    original = EufySecurity.async_read_pending_invites
     held_once: list[bool] = []
 
-    async def held(self: EufySecurity) -> list[Any]:
+    async def held(self: EufySecurity) -> PendingInvites:
         if held_once:
             return await original(self)
         held_once.append(True)
@@ -640,7 +640,7 @@ async def test_a_press_read_that_ends_after_a_reload_changes_nothing(
         await release.wait()
         return answer
 
-    monkeypatch.setattr(EufySecurity, "async_pending_invites", held)
+    monkeypatch.setattr(EufySecurity, "async_read_pending_invites", held)
     fake_cloud.house_invites = [dict(_HOUSE_INVITE)]
     button = entity_id_for(hass, "button", entry.entry_id, REFRESH_DEVICE_LIST_KEY)
     entity = hass.data["entity_components"]["button"].get_entity(button)
