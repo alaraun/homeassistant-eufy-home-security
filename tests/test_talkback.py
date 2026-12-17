@@ -507,9 +507,13 @@ async def test_a_view_without_live_audio_times_out_with_the_reason_for_its_mode(
 
 
 async def test_a_press_held_past_the_talk_limit_asks_to_press_again(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The library ends a press at its limit; the card is told to press again."""
+    caplog.set_level(logging.DEBUG, logger=talkback.__name__)
     assert await async_setup_component(hass, "websocket_api", {})
     probe = _SessionProbe(push_to_talk=True, talk_limit=0.3)
     _use(monkeypatch, probe)
@@ -520,6 +524,11 @@ async def test_a_press_held_past_the_talk_limit_asks_to_press_again(
     ready = (await client.receive_json())["event"]
     stopped = await _talk_until_stopped(client, ready, 2)
     assert stopped == {"state": "stopped", "error": talkback.talk_limit_reached(0.3)}
+    await hass.async_block_till_done()
+    assert [r.getMessage() for r in caplog.records if r.name == talkback.__name__] == [
+        f"Talkback on {_ENTITY} ready (half duplex)",
+        f"Talkback on {_ENTITY} ended: {talkback.talk_limit_reached(0.3)}",
+    ]
     assert talkback.talk_limit_reached(60.0) == (
         "Talk reached its 60 s limit. Press and hold Talk again to keep talking."
     )

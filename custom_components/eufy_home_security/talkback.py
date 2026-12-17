@@ -163,6 +163,7 @@ class _Session:
     @callback
     def finish(self, _task: asyncio.Task[None]) -> None:
         self.ready = False
+        _LOGGER.debug("Talkback on %s ended: %s", self.entity_id, self.error or "released")
         sessions = self.hass.data[_SESSIONS]
         if sessions.get(self.entity_id) is self:
             del sessions[self.entity_id]
@@ -214,6 +215,11 @@ class _Session:
                     _Encoder, self.rate, speaker_format
                 )
                 self.ready = True
+                _LOGGER.debug(
+                    "Talkback on %s ready (%s duplex)",
+                    self.entity_id,
+                    "half" if descriptor.push_to_talk else "full",
+                )
                 self.event(state="ready", token=self.token, frame_samples=frame_samples)
                 while speaker.active:
                     try:
