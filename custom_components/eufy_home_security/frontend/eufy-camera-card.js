@@ -9,7 +9,8 @@ const CARD_VERSION = '2026.12.17-3';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
-// Talk's reason when the camera's own switch keeps it off (talkback/status `blocked`)
+// Talk's reason when the camera's own switch keeps it off (talkback/status `blocked`), and those switches
+const TALK_SWITCHES = ['speaker_on_off', 'microphone_on_off'];
 const TALK_BLOCKED = { speaker_off: "the camera's speaker is off", microphone_off: "the camera's microphone is off" };
 // Settings writes return after the station's read-back; a battery camera behind a HomeBase may need a wake first.
 const PENDING_MS = 30000;
@@ -567,6 +568,11 @@ class EufyCameraCard extends HTMLElement {
     if (prev && this._open === 'history') {
       const a = prev.states[this._config.entity], b = hass.states[this._config.entity];
       if (a && b && a.attributes.image_updated !== b.attributes.image_updated) this._loadHistory();
+    }
+    // Talk's blocked reason follows the camera's speaker and microphone switches during a live view
+    if (prev && prev.states !== hass.states && this._live?.talkback && this._ents) {
+      const ids = TALK_SWITCHES.map(k => this._ents.byKey[k]).filter(Boolean);
+      if (ids.some(id => prev.states[id]?.state !== hass.states[id]?.state)) void this._talkStatus(this._live);
     }
     if (prev && this.content && this._ents && !Object.keys(this._pending).length && !this._changed(prev, hass)) {
       this._autoTry();
@@ -1732,6 +1738,18 @@ class EufyCameraCard extends HTMLElement {
       this.render();
     } catch {
       // Talkback is optional. The player remains usable if it is unavailable.
+    }
+  }
+
+  // Ask again which switch keeps Talk off (one changed during the live view)
+  async _talkStatus(L) {
+    try {
+      const support = await this._hass.callWS({ type: `${DOMAIN}/talkback/status`, entity_id: this._config.entity });
+      if (this._live !== L || !support.available) return;
+      L.talkBlocked = support.blocked || null;
+      this.render();
+    } catch {
+      // The last reason stays
     }
   }
 
