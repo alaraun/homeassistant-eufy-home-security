@@ -12,6 +12,8 @@ from types import SimpleNamespace
 import pytest
 from conftest import SYNTHETIC, entity_id_for, set_up_warm
 from eufy_home_security import EufySecurity
+from eufy_home_security.devices.support import Support
+from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.media import parse_audio_frame
 from eufy_home_security.p2p.xzyh import FrameType
 from eufy_home_security.testing import FakeCloud, FakeStation
@@ -21,6 +23,7 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.eufy_home_security import runtime, talkback
+from custom_components.eufy_home_security.camera_target import get_camera_target
 from custom_components.eufy_home_security.const import CAMERA_KEY
 
 _API = "eufy_home_security/talkback"
@@ -268,3 +271,41 @@ async def test_supported_doorbell_receives_browser_audio_on_the_shared_live_view
         assert commands == [(1005, 1), (1006, 1)]
         assert fake_station.live_opens == [1]
         assert await anext(live)
+
+
+async def test_push_to_talk_cameras_offer_no_talk_until_hold_to_talk(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    fake_cloud: FakeCloud,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A half-duplex camera with declared talkback reads unavailable; full duplex stays."""
+    # The fake leaves the doorbell's quick response list unanswered during setup.
+    monkeypatch.setattr(session_module, "COMMAND_RESULT_TIMEOUT", 1.0)
+    full_serial = "T8210P2000054321"
+    fake_cloud.client_country = "DE"
+    fake_cloud.country_regions = {"DE": "eu"}
+    fake_cloud.devices.append(camera_device(full_serial, channel=1, name="Doorbell"))
+    await set_up_warm(hass, seed_warm_cache)
+    half = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, CAMERA_KEY)
+    full = entity_id_for(hass, "camera", full_serial, CAMERA_KEY)
+    _entry, station, _serial = get_camera_target(hass, half)
+    assert station.talkback_support(SYNTHETIC.camera_sn).support is Support.DECLARED
+    half_descriptor = station.talkback(SYNTHETIC.camera_sn)
+    assert half_descriptor is not None
+    assert half_descriptor.push_to_talk
+    full_descriptor = station.talkback(full_serial)
+    assert full_descriptor is not None
+    assert not full_descriptor.push_to_talk
+
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{_API}/status", "entity_id": half})
+    assert (await client.receive_json())["result"] == {"available": False}
+    await client.send_json({"id": 2, "type": f"{_API}/status", "entity_id": full})
+    assert (await client.receive_json())["result"] == {"available": True}
+    await client.send_json(
+        {"id": 3, "type": f"{_API}/start", "entity_id": half, "sample_rate": 16000}
+    )
+    assert (await client.receive_json())["error"]["code"] == "talkback_unavailable"

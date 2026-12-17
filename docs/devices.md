@@ -95,7 +95,7 @@ are offered, but none is tested:
 | T8213 | Video Doorbell Dual S330 | **Detection radar mode** (Standard or Advanced) and nine radar distance selects, 1-5 each: **Detection radar sensitivity standard** (every angle at once) in Standard, **Detection radar sensitivity advanced angle a** to **h** (one per angle) in Advanced, each unavailable in the other mode; a mode change resets the distances, as in the eufy app. **Watch view mode** (the two cameras' live-view layout: picture-in-picture in a corner, split view or mirror) replaces **View mode**: an existing **View mode** entity becomes **Watch view mode** at the next start, with its entity id, history and automations; every option it had keeps its name, **Mirror Mode** is added |
 | T8203 | Video Doorbell Dual (Wired) | as other doorbells; live video and **Capture live image** on its own, and behind a HomeBase where the library sends its open (declared; live view on its own reported working by users, in a form close to the library's). A live view that pauses keeps running until 28 s without a picture ([usage.md](usage.md#live-video)) |
 | T8506 | Smart Lock C220, on its own | a **Lock**, with lock and unlock over its own connection; its short connection reply is read as the eufy app reads it. One whose serial's 7th character is 8 goes through eufy's broker, which serves it no connection: both refused ([usage.md](usage.md#locks)) |
-| T8172E | eufyCam S4 or eufyCam Solo S4 (by serial or product code) | camera with battery, the **Light** light, a **Siren** and settings; behind a HomeBase pan/tilt, presets and zoom ([below](#pan-tilt-presets-and-zoom)), and live video, behind a HomeBase Mini (T8025) only with the WebRTC stations option and without **Capture live image** ([below](#other-models)); on its own the eufy app reaches it only over WebRTC, so it is served only with the [WebRTC stations](usage.md#webrtc-stations) option, without video |
+| T8172E | eufyCam S4 or eufyCam Solo S4 (by serial or product code) | camera with battery, the **Light** light, a **Siren** and settings; behind a HomeBase pan/tilt, presets and zoom ([below](#pan-tilt-presets-and-zoom)), and live video, behind a HomeBase Mini (T8025) too, except where the Mini streams it over WebRTC: then only with the WebRTC stations option ([below](#other-models)); on its own the eufy app reaches it only over WebRTC, so it is served only with the [WebRTC stations](usage.md#webrtc-stations) option, without video |
 | T8352, T8354 | baby cameras | camera entities with **Sound** and **Crying** sensors ([below](#sound-and-crying-sensors)); their cloud pushes reach them, codes with another meaning (safety zone, temperature alarm) go to the bus event ([usage.md](usage.md#baby-and-pet-cameras)). The library has seen a T8354's sound push |
 | T8360, T7200, T7203 | baby camera, pet cameras | camera entities, no **Sound** or **Crying** sensor (no bundled settings data); a pet camera's dog detections turn on **Pet**, its pet-only codes (moving, barking, diary, temperature alarm) go to the bus event ([usage.md](usage.md#baby-and-pet-cameras)) |
 
@@ -112,17 +112,32 @@ model list (declared from eufy's own model data):
 | Smart lock | a **Lock** showing its state, where the library reads it (the eufy smart locks of the library's support matrix; a Wi-Fi lock no HomeBase of the account serves on a device of its own), with lock and unlock where the library sends the lock's command (over its station or eufy's MQTT broker); a lock it cannot send to refuses both and says why (declared from the eufy app, not tested on hardware; [usage.md](usage.md#locks)) |
 | HomeBase, keypad, sensor, other | none of a camera; a HomeBase gets its **Siren** where the library sounds its model; a siren or sensor whose alarm is the eufy app's short alarm test (T8970, T8920, T90R0, T90G0, T90S0) gets an **Alarm test** siren, optionally repeated for a set time ([option](usage.md#sirens), reported on a T8970, not tested); the T8970 siren and T8910 motion sensor also a **Battery voltage** diagnostic sensor ([usage.md](usage.md#power-and-storage-state); conversions based on contributor measurements, not confirmed by eufy); the sensor T870G gets a **Siren** with sound, light, and both, as a camera does (declared from the eufy app, not tested on hardware) ([usage.md](usage.md#sirens)) |
 
-Live video with the bare open the eufy app sends these models (declared from the eufy app,
-not tested on hardware): on their own the 4G Starlight Camera (T8150, T8151), the Cam 4G
-AUS (T8152) and the eufyCam models T8111, T8112, T8113, T8114, T8140, T8142, T8160C and
-T8161; the Video Smart Lock S330 (T8530) on its own and behind a HomeBase 2 or HomeBase 3.
+Live video with the bare open the eufy app sends these models (declared from the eufy
+app, not tested on hardware): on their own the 4G Starlight Camera (T8150, T8151), the
+Cam 4G AUS (T8152) and the eufyCam models T8111, T8112, T8113, T8114, T8140, T8142,
+T8160C and T8161; the Video Smart Lock S330 (T8530) on its own and behind a HomeBase 1,
+2, 3 or Mini, a T8020, T8021, T8023 or T8024.
 
-No live video yet: cameras behind a HomeBase 4, NVR or other recorder station, cameras the
-eufy app streams only over WebRTC (decided per camera, station and firmware as the app
-does; e.g. some standalone T8170 from firmware 3.4.0.0, and a C30 behind a HomeBase 3 on
-the firmware the app streams it over WebRTC; behind a HomeBase 3 or HomeBase Mini, some of
-these get live view with the WebRTC stations option, below), and a camera the library
-opens only as a standalone camera (such as the T8410) when it is paired to a HomeBase.
+Behind a HomeBase 1, a HomeBase Mini (T8025), a Wi-Fi Doorbell Chime (T8020), a Wi-Fi
+Bridge & Doorbell Chime (T8021), a MiniBase Chime (T8023) or a Repeater (T8024), a camera
+or doorbell gets live video as behind a HomeBase 2 or 3, on the station's connection with
+the open the eufy app sends there, where the app streams it over P2P; so does the T8217
+behind a HomeBase 2. Behind a HomeBase Mini the app streams some models over WebRTC,
+decided by the Mini's firmware and the models paired to it: from its firmware 4.0.8.0 the
+T8215, T8223 and T8224; from 4.0.8.3 also the T8180, T8217, T8404 and T8L60, and a T8532
+or T85M1 from its own firmware 2.0.0.0. Once one of those models is paired to the Mini
+(from 4.0.8.3 a T8532 or T85M1 at any firmware too), it also streams the T8172, T8172E,
+T8174, T8180, T8217 and T8L60 (from 4.0.8.3 also the T8404) over WebRTC, as well as a
+T8170 from its firmware 3.4.0.0 unless its serial's 7th character is 2 and a T8532 or
+T85M1 from its firmware 2.0.0.0. Those follow the WebRTC stations paragraph below; a
+T8170 among them gets no live view. Declared from the eufy app, not tested behind any
+station but a HomeBase 3.
+
+No live video yet: cameras behind a HomeBase 4, NVR or other recorder station, and
+cameras the eufy app streams only over WebRTC (decided per camera, station and firmware
+as the app does; e.g. some standalone T8170 from firmware 3.4.0.0, and a C30 behind a
+HomeBase 3 on the firmware the app streams it over WebRTC; behind a HomeBase 3 or
+HomeBase Mini, some of these get live view with the WebRTC stations option, below).
 Such a camera gets no **Capture live image** button, and the card shows `No live view for
 this model`. The diagnostics download names each camera's grade and its reason under
 `live_support`.
@@ -150,14 +165,14 @@ app, not tested, except the T8170 [above](#tested-models):
 | pan/tilt only | T8401, T8410, T8411, T8414 |
 | presets only | T8423 |
 
-A camera the eufy app sends every command to over WebRTC (such as a T8170 on its own
-from firmware 3.4.0.0, served only with the [WebRTC stations](usage.md#webrtc-stations)
+A camera the eufy app sends every command to over WebRTC (such as a T8170 on its own from
+firmware 3.4.0.0, served only with the [WebRTC stations](usage.md#webrtc-stations)
 option) gets none of these; their entities from an earlier setup are removed when the
 integration starts or reloads (a firmware update takes effect after a reload, which
 follows by itself within the hour of eufy's device list naming the new firmware). A
-camera with presets but no live video (such as a T8172 behind a HomeBase mini) gets the
-preset entities without **Capture preset n** buttons, and its **Preset n image**
-entities stay empty: a preset picture is taken from live video.
+camera with presets but no live video gets the preset entities without **Capture preset
+n** buttons, and its **Preset n image** entities stay empty: a preset picture is taken
+from live video.
 
 A T8173 cannot save a view as a preset, and a T8419, T8423 or T8W11 cannot change its
 default preset (their eufy app handlers have no such action). The station matters

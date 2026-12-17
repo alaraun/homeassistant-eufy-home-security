@@ -152,11 +152,14 @@ does not reload it automatically.
   uses for it: through the lock's HomeBase or its own station session (T8501, T8502,
   T8503, T8506, T8520, T8530, and T8531, T8532, T85M0, T85M1, T85V0 behind a HomeBase),
   or over eufy's MQTT broker (a T8531, T8532, T85M0, T85M1 or T85V0 that is its own
-  station, and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0, T85F1, T85L0,
-  T85L1, T85P0, T85P1). From firmware 2.0.0.0 a T8532 or T85M1 on its own is served only
-  with the [WebRTC stations](#webrtc-stations) option; without it, it is left out. The
-  library also sends to a T85F2 or T85F3, which get no lock entity yet (the library
-  reads no lock state for them). Declared from the eufy app, not tested on hardware.
+  station, at every firmware, and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0,
+  T85F1, T85L0, T85L1, T85P0, T85P1). From firmware 2.0.0.0 the library builds the
+  station of a T8532 or T85M1 on its own only with the [WebRTC
+  stations](#webrtc-stations) option; without it, the lock is left out. It is also left
+  out with the option on when the lock's device-list entry lacks what the WebRTC link
+  needs, and below firmware 2.0.0.0 when its P2P id cannot be read. The library also
+  sends to a T85F2 or T85F3, which get no lock entity yet (the library reads no lock
+  state for them). Declared from the eufy app, not tested on hardware.
 - The MQTT broker connection is opened only for an account with such a lock: one per
   account entry, following each **Refresh device list**, closed when the entry unloads.
   The integration's requirement includes the library's MQTT client
@@ -1274,9 +1277,11 @@ the camera and its settings. The limits above apply.
   ringtone, a volume and a switch ([Doorbell chimes](#doorbell-chimes)).
 - **Per-mode actions and delays** (what each camera, doorbell and sensor does in Home,
   Away and Custom 1–3, and each mode's entry and leaving delays) have no entities: the
-  [HomeBase card](homebase-card.md) edits them. Their switches, numbers and sensors
-  from an older release are removed at the next start. A doorbell behind a HomeBase
-  offers the actions the eufy app shows for its model (declared from the eufy app, not
+  [HomeBase card](homebase-card.md) edits them. Their switches, numbers and sensors from
+  an older release are removed at the next start. A doorbell behind a HomeBase offers
+  the actions the eufy app shows for its model, and a eufyCam, eufyCam E, eufyCam 2, 2C,
+  2 Pro or 2C Pro no light alarm, as the eufy app; a light alarm already on there stays
+  on when another action of the mode is written (declared from the eufy app, not
   tested).
 - A write shows the written value at once.
   - The station refuses it or does not apply it: one of the setting errors in

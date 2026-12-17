@@ -425,6 +425,62 @@ async def test_crying_in_each_session_of_one_recording_fires_each_time(
     await _unload(hass, entry)
 
 
+@pytest.mark.parametrize(
+    "order",
+    [
+        (DetectionType.SOUND, DetectionType.CRYING),
+        (DetectionType.CRYING, DetectionType.SOUND),
+    ],
+    ids=["sound-then-crying", "crying-then-sound"],
+)
+async def test_sound_and_crying_of_one_session_turn_on_both_in_either_order(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    seed_warm_cache: Callable[..., None],
+    order: tuple[DetectionType, DetectionType],
+) -> None:
+    """A sound and a crying push of one session are two own kinds: each fires its
+    detection event and turns on its own sensor, whichever comes first."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    sensors = {
+        DetectionType.SOUND: record_states(
+            hass, entity_id_for(hass, BINARY_SENSOR_DOMAIN, BABY_SN, SOUND_DETECTED_KEY)
+        ),
+        DetectionType.CRYING: record_states(
+            hass, entity_id_for(hass, BINARY_SENSOR_DOMAIN, BABY_SN, CRYING_DETECTED_KEY)
+        ),
+    }
+    event_id = entity_id_for(hass, EVENT_DOMAIN, BABY_SN, DETECTION_EVENT_KEY)
+    fired: list[str] = []
+    fallback = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
+    t_ms = now_ms()
+
+    for offset_ms, event_type in enumerate(order):
+        await _deliver(
+            hass,
+            entry,
+            _push(
+                BABY_SN,
+                ProductLine.BABY_CARE.value,
+                msg_type=PushMessageType.INDOOR,
+                event_type=int(event_type),
+                unique_id="0123456789abcdef0123456789abcdef",
+                session_id="s-1",
+                trigger_ms=t_ms + 1000 * offset_ms,
+            ),
+        )
+        state = hass.states.get(event_id)
+        assert state is not None
+        fired.append(state.attributes["event_type"])
+
+    assert fired == [event_type.name.lower() for event_type in order]
+    assert sensors[DetectionType.SOUND] == ["on"]
+    assert sensors[DetectionType.CRYING] == ["on"]
+    assert fallback == []
+
+    await _unload(hass, entry)
+
+
 @_PET
 @pytest.mark.parametrize(
     ("unique_id", "session_id"),
