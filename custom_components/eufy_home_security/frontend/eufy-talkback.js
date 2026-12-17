@@ -106,7 +106,7 @@ export class Talkback {
       session.context = context;
       const resume = context.resume();
       resume.catch(() => {});
-      // Asked within the press itself (no await before it), as Safari requires
+      // Asked before any await, so a release while the browser asks finds the request pending
       session.askedAt = Date.now();
       const asking = navigator.mediaDevices.getUserMedia(MIC);
       this.asking = asking;
