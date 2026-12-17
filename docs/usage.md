@@ -1277,9 +1277,11 @@ the camera and its settings. The limits above apply.
   ringtone, a volume and a switch ([Doorbell chimes](#doorbell-chimes)).
 - **Per-mode actions and delays** (what each camera, doorbell and sensor does in Home,
   Away and Custom 1–3, and each mode's entry and leaving delays) have no entities: the
-  [HomeBase card](homebase-card.md) edits them. Their switches, numbers and sensors
-  from an older release are removed at the next start. A doorbell behind a HomeBase
-  offers the actions the eufy app shows for its model (declared from the eufy app, not
+  [HomeBase card](homebase-card.md) edits them. Their switches, numbers and sensors from
+  an older release are removed at the next start. A doorbell behind a HomeBase offers
+  the actions the eufy app shows for its model, and a eufyCam, eufyCam E, eufyCam 2, 2C,
+  2 Pro or 2C Pro no light alarm, as the eufy app; a light alarm already on there stays
+  on when another action of the mode is written (declared from the eufy app, not
   tested).
 - A write shows the written value at once.
   - The station refuses it or does not apply it: one of the setting errors in
