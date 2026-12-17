@@ -203,9 +203,10 @@ def listed_invites(
     A read that covers the scopes of the listed invitations (:func:`shown_invite_regions`)
     replaces the list. A partial one (a scope failed or was not asked, or a listed
     invitation's scope is refused or suspended) adds what it read and keeps the listed
-    invitations of the scopes that did not answer; it never empties the list, and it
-    decides nothing while the issue lists such a scope whose invitations the entry no
-    longer holds (after a restart).
+    invitations of the scopes that did not answer; one whose own scope answered without
+    it goes, also when none is left. It decides nothing while the issue lists such a
+    scope whose invitations the entry no longer holds (after a restart, or a requested
+    read that could not be made).
     """
     shown = _shown_invites(hass, entry_id)
     if read.covers(shown_invite_regions(hass, entry_id)):
@@ -214,7 +215,7 @@ def listed_invites(
     if shown is None and not errors.pending_invites_issue_regions(hass, entry_id) <= answered:
         return None
     kept = [invite for invite in shown or () if invite.region not in answered]
-    return [*read.invites, *kept] or None
+    return [*read.invites, *kept]
 
 
 async def async_read_invites(

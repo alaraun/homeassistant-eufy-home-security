@@ -473,17 +473,80 @@ async def test_the_fix_on_a_partial_read_that_misses_no_listed_scope(
     found: bool,
 ) -> None:
     """The us scope fails, eu (the listed invitation's) answers: with the invitation the
-    fix offers it, without it the fix still says not every region answered."""
+    fix offers it, without it no listed invitation is left and the fix finds none open."""
     entry, shown = await _shown_entry(hass, fake_cloud, seed_warm_cache)
     if not found:
         fake_cloud.house_invites = []
     _fail_scopes(monkeypatch, {"us"})
     _manager, result = await _fix(hass, shown.issue_id)
 
-    if found:
-        assert result["step_id"] == "accept"
-    else:
-        assert result["reason"] == "invites_partly_read"
+    assert result["step_id"] == ("accept" if found else "confirm")
+    await _unload(hass, entry)
+
+
+async def test_a_press_drops_a_lone_invitation_its_own_scope_answered_without(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The repair names one eu invitation; eu answers with none and us fails: the
+    repair is withdrawn, and the fix then finds none open rather than saying not every
+    region answered."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    _answer(monkeypatch, {"eu": [_house("eu", 1)]})
+    await _press(hass, entry)
+    shown = _issue(hass, entry)
+    assert shown is not None
+    _answer(monkeypatch, {"us": None})
+    _manager, result = await _fix(hass, shown.issue_id)
+    assert result["step_id"] == "confirm"
+    assert runtime.last_invites(hass, entry.entry_id) == []
+
+    runtime.remember_invites(hass, entry.entry_id, [_house("eu", 1)])
+    await _press(hass, entry)
+    assert _issue(hass, entry) is None
+    assert runtime.last_invites(hass, entry.entry_id) == []
+    await _unload(hass, entry)
+
+
+async def test_the_fix_keeps_an_ignored_repair_whose_invitations_are_not_held(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ignored us repair outlives a reload whose read could not be made, so only its
+    id is known; us fails: the fix says not every region answered and records no last
+    read, so a press that still misses us keeps the repair."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    _answer(monkeypatch, {"us": [_house("us", 1)]})
+    await _press(hass, entry)
+    shown = _issue(hass, entry)
+    assert shown is not None
+    ir.async_ignore_issue(hass, DOMAIN, shown.issue_id, True)
+    reading = EufySecurity.async_read_pending_invites
+
+    async def failing(self: EufySecurity) -> PendingInvites:
+        raise StorageError("synthetic")
+
+    monkeypatch.setattr(EufySecurity, "async_read_pending_invites", failing)
+    runtime.request_invites_at_setup(hass, entry.entry_id)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    monkeypatch.setattr(EufySecurity, "async_read_pending_invites", reading)
+    assert runtime.last_invites(hass, entry.entry_id) is None
+    _answer(monkeypatch, {"us": None})
+
+    _manager, result = await _fix(hass, shown.issue_id)
+    assert result["reason"] == "invites_partly_read"
+    assert runtime.last_invites(hass, entry.entry_id) is None
+    await _press(hass, entry)
+    kept = _issue(hass, entry)
+    assert kept is not None
+    assert kept.issue_id == shown.issue_id
     await _unload(hass, entry)
 
 
@@ -544,17 +607,35 @@ async def test_a_partial_read_with_nothing_listed_shows_what_it_read(
     [(_PARTIAL[0], False), (_PARTIAL[1], False), ({"failed": ("eu", "us")}, True)],
     ids=["failed", "not-asked", "none-answered"],
 )
-async def test_a_partial_read_that_found_nothing_never_empties_the_list(
+async def test_a_lone_listed_invitation_goes_when_its_own_scope_answers_without_it(
     hass: HomeAssistant, scopes: dict[str, tuple[str, ...]], kept: bool
 ) -> None:
-    """The listed eu invitation goes with an eu answer, but never as an empty list (which
-    withdraws the issue): None leaves it; with no answer it stays listed."""
+    """The listed eu invitation goes with an eu answer, also when nothing is left (an
+    empty list withdraws the issue); with no eu answer it stays listed."""
     entry = _entry(hass)
     shown = [_invite("eu")]
     runtime.remember_invites(hass, entry.entry_id, shown)
     answered = tuple(s for s in ("eu", "us") if s not in sum(scopes.values(), ()))
     read = _read(answered=answered, **scopes)
-    assert await _decide(hass, entry, read) == (shown if kept else None)
+    assert await _decide(hass, entry, read) == (shown if kept else [])
+
+
+async def test_two_listed_invitations_go_when_their_scopes_answer_without_them(
+    hass: HomeAssistant,
+) -> None:
+    """Another scope fails; no listed invitation sits in it: the list empties."""
+    entry = _entry(hass)
+    runtime.remember_invites(hass, entry.entry_id, [_invite("eu"), _invite("us")])
+    read = _read(answered=("eu", "us"), failed=("eu:DE",))
+    assert await _decide(hass, entry, read) == []
+
+
+async def test_a_partial_read_with_nothing_listed_and_nothing_found_is_empty(
+    hass: HomeAssistant,
+) -> None:
+    """No issue and no last read: nothing to keep, and the last read becomes empty."""
+    read = _read(answered=("eu",), failed=("us",))
+    assert await _decide(hass, _entry(hass), read) == []
 
 
 async def test_a_partial_read_keeps_only_the_listed_invitations_of_unanswered_scopes(
@@ -624,7 +705,7 @@ async def test_a_requested_read_keeps_the_set_aside_list_until_it_reads(
         runtime.remember_invites(hass, entry.entry_id, [])
         runtime.request_invites_at_setup(hass, entry.entry_id)
         empty = _read(answered=("eu",), failed=("us",))
-        assert await runtime.async_read_invites(hass, entry.entry_id, _reader(empty)) is None
+        assert await runtime.async_read_invites(hass, entry.entry_id, _reader(empty)) == []
         assert runtime.shown_invite_regions(hass, entry.entry_id) == set()
 
 

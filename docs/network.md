@@ -123,12 +123,13 @@ location /api/hls/ {
   device list** and at the reload it starts: press it after a new invitation
   arrives. A read that misses a region or extra country of the account (no answer,
   or no session there), or cannot ask the region of an invitation the repair names,
-  only adds: the repair gains the invitations it found and keeps those of the
-  regions that did not answer, also over a reload; after a restart, an ignored
-  repair stays as it is until those regions answer. Such a read never withdraws the
-  repair, and its **Fix** then says not every region answered instead of finding
-  none open. Accepting is tested with a device invitation that needed a code; a home
-  invitation is accepted the way the eufy app does it, not yet tested.
+  withdraws only what it can see is gone: the repair gains the invitations it found,
+  drops those whose own region answered without them, and keeps those of the regions
+  that did not answer, also over a reload; after a restart, an ignored repair stays
+  as it is until its regions answer. While it keeps one, its **Fix** says not every
+  region answered instead of finding none open. Accepting is tested with a device
+  invitation that needed a code; a home invitation is accepted the way the eufy app
+  does it, not yet tested.
 - A sign-in from another client ends the earlier session of the same account. Give
   Home Assistant its own account, shared from the owner's app, and accept the
   invitation from the repair; share devices added later again.
