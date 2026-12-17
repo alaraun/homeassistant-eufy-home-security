@@ -335,6 +335,11 @@ def _unread(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
         EufyCloudApi, "regions_with_session", lambda self: without_us(sessions(self))
     )
     if how == "not_asked":
+        monkeypatch.setattr(
+            EufyCloudApi,
+            "regions_to_list",
+            lambda self, *, rescan=False: [*without_us(listed(self, rescan=rescan)), "us"],
+        )
         return
     monkeypatch.setattr(
         EufyCloudApi,
@@ -545,6 +550,8 @@ async def test_the_fix_with_the_listed_scope_unread_keeps_the_repair(
     assert shown is not None
     _answer(monkeypatch, {})
     _unread(monkeypatch, how)
+    read = await entry.runtime_data.eufy.async_read_pending_invites()
+    assert getattr(read, how) == ("us",)
     clients = len(built_clients)
     discover_calls.clear()
     _manager, result = await _fix(hass, shown.issue_id)
