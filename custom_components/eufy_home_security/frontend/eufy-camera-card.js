@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.17-1';
+const CARD_VERSION = '2026.12.17-2';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -1736,15 +1736,18 @@ class EufyCameraCard extends HTMLElement {
   _talkHold(L) {
     if (!L || L.talkMode !== 'half' || !L.talkback || L.talkback.session || L.talkBlocked) return;
     void L.talkback.start();
+    // A dialog that takes the page's focus (the microphone prompt on a phone) ends the press too
     const end = () => {
       window.removeEventListener('pointerup', end, true);
       window.removeEventListener('pointercancel', end, true);
+      window.removeEventListener('blur', end);
       L.talkRelease = null;
-      L.talkback.stop();
+      L.talkback.release();
     };
     L.talkRelease = end;
     window.addEventListener('pointerup', end, true);
     window.addEventListener('pointercancel', end, true);
+    window.addEventListener('blur', end);
   }
 
   // reason: toast text ('' for none)
