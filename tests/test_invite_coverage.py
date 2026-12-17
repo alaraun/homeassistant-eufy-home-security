@@ -505,18 +505,21 @@ async def test_the_fix_on_a_partial_read_that_found_nothing_keeps_the_repair(
     await _unload(hass, entry)
 
 
-async def test_the_fix_does_not_sign_in_for_a_suspended_scope_it_lists_nothing_of(
+@pytest.mark.parametrize("how", ["suspended", "refused"])
+async def test_the_fix_does_not_sign_in_for_an_unread_scope_it_lists_nothing_of(
     hass: HomeAssistant,
     fake_cloud: FakeCloud,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
+    how: str,
 ) -> None:
-    """The listed invitation's eu scope fails and us is suspended: only the failed request
-    keeps the repair, so the fix asks to try again later and does not reload."""
+    """The listed invitation's eu scope fails and us is suspended or refused: only the
+    failed request keeps the repair, so the fix asks to try again later and does not
+    reload."""
     entry, shown = await _shown_entry(hass, fake_cloud, seed_warm_cache)
     _fail_scopes(monkeypatch, {"eu"})
-    _unread(monkeypatch, "suspended")
+    _unread(monkeypatch, how)
     clients = len(built_clients)
     _manager, result = await _fix(hass, shown.issue_id)
     await hass.async_block_till_done()
@@ -557,7 +560,9 @@ async def test_the_fix_with_the_listed_scope_unread_keeps_the_repair(
     _manager, result = await _fix(hass, shown.issue_id)
     await hass.async_block_till_done()
 
-    assert result["reason"] == ("invites_partly_read_reload" if reload else "invites_partly_read")
+    assert result["reason"] == (
+        "invites_partly_read_reload" if reload else "invites_partly_read_refused"
+    )
     assert set(result["description_placeholders"]) == {"account"}
     assert len(built_clients) == clients + reload
     if reload:

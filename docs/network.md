@@ -128,9 +128,11 @@ location /api/hls/ {
   that did not answer, also over a reload; after a restart, an ignored repair stays
   as it is until its regions answer. While it keeps one, its **Fix** says not every
   region answered instead of finding none open, and reloads the account to sign in
-  to a region Home Assistant has no session in. Accepting is tested with a device
-  invitation that needed a code; a home invitation is accepted the way the eufy app
-  does it, not yet tested.
+  to a region Home Assistant has no session in; for an extra country whose sign-in
+  eufy refused it names the **Extra eufy sign-in countries** option instead, as only
+  a change of the extra countries asks that country again. Accepting is tested with
+  a device invitation that needed a code; a home invitation is accepted the way the
+  eufy app does it, not yet tested.
 - A sign-in from another client ends the earlier session of the same account. Give
   Home Assistant its own account, shared from the owner's app, and accept the
   invitation from the repair; share devices added later again.

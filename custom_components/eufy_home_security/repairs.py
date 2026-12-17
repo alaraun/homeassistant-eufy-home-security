@@ -307,13 +307,18 @@ class PendingInvitesFix(RepairsFlow):
                 # A listed invitation's scope did not answer, so none found does not
                 # mean none is open. The repair stays. A scope without a session that a
                 # sign-in asks again (not asked; suspended and listed) is signed in to by
-                # a reload; a failed request is tried again later, and a refused scope is
-                # not signed in to again (its sign-in would be refused).
+                # a reload; a failed request is tried again later. A refused extra
+                # country is not signed in to again (its sign-in would be refused): only
+                # a change of the extra countries asks it again.
                 account = {"account": errors.markdown_literal(self._account())}
                 if read.not_asked or not shown.isdisjoint(read.suspended):
                     self._reload()
                     return self.async_abort(
                         reason="invites_partly_read_reload", description_placeholders=account
+                    )
+                if not shown.isdisjoint(read.refused):
+                    return self.async_abort(
+                        reason="invites_partly_read_refused", description_placeholders=account
                     )
                 return self.async_abort(
                     reason="invites_partly_read", description_placeholders=account
