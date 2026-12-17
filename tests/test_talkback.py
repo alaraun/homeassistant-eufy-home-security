@@ -611,6 +611,41 @@ async def test_a_new_press_from_the_same_card_waits_for_the_previous_one_to_end(
     assert (await other.receive_json())["error"]["code"] == "talkback_busy"
 
 
+async def test_unloading_during_a_chained_press_waits_for_the_first_press_to_leave(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account's station sessions close only after the press still leaving the speaker."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    owner = await hass_ws_client(hass)
+    await _start(owner)
+    assert (await owner.receive_json())["success"]
+    assert (await owner.receive_json())["event"]["state"] == "ready"
+    probe.leave = asyncio.Event()
+    await owner.send_json({"id": 2, "type": "unsubscribe_events", "subscription": 1})
+    assert (await owner.receive_json())["success"]
+    await _start(owner, 3)
+    assert (await owner.receive_json())["success"]
+
+    unload = hass.async_create_task(talkback.async_stop_entry(hass, "test-account"))
+    await asyncio.sleep(0.2)
+    assert not unload.done()
+    assert not probe.exited.is_set()
+    probe.leave.set()
+    async with asyncio.timeout(1):
+        await unload
+    assert probe.exited.is_set()
+    assert probe.entered == 1
+    assert (await owner.receive_json()) == {
+        "id": 3,
+        "type": "event",
+        "event": {"state": "stopped", "error": None},
+    }
+    probe.leave = None
+
+
 async def test_a_second_press_from_another_card_is_refused_while_one_is_held(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, monkeypatch: pytest.MonkeyPatch
 ) -> None:
