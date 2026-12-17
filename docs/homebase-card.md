@@ -54,9 +54,10 @@ name: House                                  # optional: the header name (defaul
     nothing on the HomeBase. When the mode names do not fit, it becomes `‹ Away ›`. With a schedule, **Schedule**
     in the lens shows the week: one row per day, each mode in its own colour with a legend (a staged schedule
     shows as staged; edit it in the Schedule section).
-  - **Many devices:** up to 6 devices fit around the HomeBase below 460 px card width, 8 from there. More devices
-    are on further pages: `‹ ›` and page dots at the top of the drawing (arrow keys work on them). The card
-    height does not change between pages.
+  - **Many devices:** up to 6 devices fit around the HomeBase below 460 px card width, 8 on wider cards,
+    and more as the available width increases. Additional columns appear automatically when there is room
+    for them. Devices that do not fit are on further pages: `‹ ›` and page dots at the top of the drawing
+    (arrow keys work on them). The drawing height stays the same between pages and when switching sections.
   - A device opens its actions in Devices; the HomeBase opens Status.
 - **Sections** under the drawing (one open at a time; the toggles stay where they are; on narrow cards they are
   icons and the open section's name is its first line):
