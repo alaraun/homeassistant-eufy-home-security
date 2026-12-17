@@ -23,19 +23,15 @@ from eufy_home_security import (
     DetectionType,
     EufySecurity,
     ImageSource,
+    LiveRoute,
     Station,
     UnsupportedError,
     VideoCodec,
     entity_unique_id,
 )
 from eufy_home_security.devices import Evidence, Support
-from eufy_home_security.devices.recipes import LIVE_OPEN_TIMEOUT
-from eufy_home_security.rtc.client import ANSWER_TIMEOUT
-from eufy_home_security.rtc.failover import RELOGIN_WAIT
 from eufy_home_security.rtc.live_call import STOP_TIMEOUT
-from eufy_home_security.rtc.live_stream import FIRST_FRAME_TIMEOUT
-from eufy_home_security.rtc.session import ICE_TIMEOUT
-from eufy_home_security.station import FRESH_KEYFRAME_WINDOW
+from eufy_home_security.station import RTC_LIVE_IMAGE_TIMEOUT
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from eufy_home_security.testing.cloud import camera_device
 from eufy_home_security.testing.rtc import LICENSE
@@ -48,7 +44,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.eufy_home_security import const, detections, runtime, snapshots
+from custom_components.eufy_home_security import detections, runtime, snapshots
 from custom_components.eufy_home_security.const import (
     CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
@@ -498,26 +494,35 @@ async def test_stopping_the_snapshots_cancels_a_held_webrtc_live_image(
     await hass.async_block_till_done()
 
 
-def _rtc_call() -> float:
-    """The library's worst case for placing one WebRTC call and opening the live view on
-    it: the answer, ICE, the live open and one re-login after a 480 (two attempts, each
-    under ``RELOGIN_WAIT``)."""
-    return ANSWER_TIMEOUT + ICE_TIMEOUT + LIVE_OPEN_TIMEOUT + 2 * RELOGIN_WAIT
-
-
-def test_the_webrtc_live_image_cap_covers_a_view_open_its_keyframe_and_an_own_call() -> None:
-    """The worst case of a live image on a live call: a T8223 or T8224's data call (answer
-    and ICE) before each live call; the wait for a live view still opening and its
-    keyframe; that view ending first, then the image's own call with its first frame,
-    keyframe window and stop. The cap sits a few seconds above it, for full resolution
-    too (no hold applies there)."""
-    data_call = ANSWER_TIMEOUT + ICE_TIMEOUT
-    view = data_call + _rtc_call() + FIRST_FRAME_TIMEOUT
-    own = data_call + _rtc_call() + FIRST_FRAME_TIMEOUT + FRESH_KEYFRAME_WINDOW + STOP_TIMEOUT
-    bound = view + own
-    assert const.RTC_LIVE_IMAGE_TIMEOUT_SECONDS == 435
+def test_the_webrtc_live_image_cap_sits_above_the_librarys_bound() -> None:
+    """A live image on a live call runs until its deadline (``RTC_LIVE_IMAGE_TIMEOUT`` less
+    the own call's stop), then that call's live stop. The cap sits a few seconds above it,
+    for full resolution too (no hold applies there)."""
+    job = RTC_LIVE_IMAGE_TIMEOUT - STOP_TIMEOUT
+    bound = job + STOP_TIMEOUT
     for full in (False, True):
         assert 0 < snapshots.capture_timeout(full, rtc=True) - bound <= CAP_MARGIN
+
+
+@pytest.mark.parametrize(
+    ("route", "app_webrtc", "expected"),
+    [
+        (LiveRoute.RTC_CALL, True, True),
+        (LiveRoute.RTC_CALL, False, True),
+        (LiveRoute.P2P, True, False),
+        (LiveRoute.NONE, True, False),
+    ],
+)
+def test_the_webrtc_lane_follows_the_librarys_live_route(
+    route: LiveRoute, app_webrtc: bool, expected: bool
+) -> None:
+    """A live image takes the WebRTC lane and cap where the library carries the stream on a
+    live call, whatever the eufy app's own route is."""
+    station = cast(
+        Station,
+        SimpleNamespace(live_route=lambda _sn: route, app_uses_webrtc=lambda _sn: app_webrtc),
+    )
+    assert snapshots.over_webrtc(station, SYNTHETIC.camera_sn) is expected
 
 
 def _stand_in(live: Support, sources: tuple[ImageSource, ...] | None) -> Station:
