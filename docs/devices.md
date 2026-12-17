@@ -71,7 +71,7 @@ S3n or eufyCam Solo S3, among others. The T8170 tested here is a SoloCam S340.
 | T8030 | HomeBase 3 | guard mode, status, storage, detections, event history, stills, settings (clock format), entry and leaving delays of Home, Away and Custom 1 |
 | T8160 | eufyCam 3, on a HomeBase | detections, stills, live video and audio, settings (detection sensitivity, trigger interval, clip length, speaker volume, streaming quality, night vision, working mode), the **Light** light on and off and its brightness (Low, Medium, High; verified by the library behind a HomeBase 3) |
 | T8170 | SoloCam S340, standalone | guard mode, status, live video, presets, pan/tilt, zoom, settings (detection sensitivity, motion detection, status LED, night vision, record audio, AI tracking, streaming quality, privacy zones, lighting), the **Light** light on and off |
-| T8910 | Motion Sensor, on a HomeBase | battery voltage, low battery, signal and Motion binary sensor / motion-only Detection event (HomeBase 2, cloud push verified); Motion Activity (declared by product data; local timestamp observation tested on HomeBase 2) |
+| T8910 | Motion Sensor, on a HomeBase | battery voltage, low battery, signal and Motion binary sensor / motion-only Detection event (HomeBase 2, cloud push verified); Motion Activity (declared from the eufy app; local timestamp observation tested on HomeBase 2) |
 
 ## Models from eufy app code
 
@@ -82,7 +82,7 @@ are offered, but none is tested:
 |---|---|---|
 | T8161 | eufyCam 3C, on a HomeBase | as the T8160: detections, stills, live video, settings |
 | T8410 | Indoor Cam Pan&Tilt 2K, standalone | live video, pan/tilt one step, **Sound** and **Crying** sensors; no presets, no zoom |
-| T90M0 | eufy Motion Sensor E20 | Motion, a motion-only Detection event and Motion Activity (declared from the model’s last-motion property, not tested on hardware) |
+| T90M0 | eufy Motion Sensor E20 | Motion, a motion-only Detection event and Motion Activity (declared from the eufy app, not tested on hardware) |
 | T8900 | Entry Sensor, on a HomeBase | door (binary sensor, on = open; follows each open and close), low battery |
 | T90E0 | eufy Entry Sensor E20, on a HomeBase | door (binary sensor, on = open; follows each open and close), tamper |
 | T84A1 | Wall Light Cam S100, standalone | **Light** light turns the lamp on and off and sets its brightness (the **Lighting** switch is a separate setting); **Microphone** switch, write-only (assumed state), also behind a HomeBase, where its lamp is no light but a read-only diagnostic binary sensor, off by default |

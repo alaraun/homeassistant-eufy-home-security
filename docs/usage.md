@@ -301,29 +301,6 @@ on the device, station and firmware.
 Use these events directly in [automations](#recording-activity-event).
 Separate diagnostic counter sensors are not required.
 
-#### Local motion sensor activity
-
-Motion sensors whose model data declares the last-motion property (T8910 and T90M0)
-expose a **Motion Activity** event, independent of the HomeBase family. Unlike camera
-activity counters, this event is derived by the library from advances in the sensor's
-reported last-motion timestamp. It uses existing station reads and any such reports
-received in notifications or existing cloud device-list refreshes. No extra polling,
-cloud push or walk-test mode is required. React to motion must be enabled in the eufy
-app for normal local motion activity. Local timestamp observation is hardware-tested
-on T8910 behind HomeBase 2; other combinations are declared, not hardware-tested.
-
-The event type is `motion`, with `event_time_ms` (the reported motion timestamp in Unix
-epoch milliseconds) and `observed_at` (when the library observed it). There is no
-`count` attribute. The first usable reading, including after a reconnect, establishes
-a baseline without firing an event. Repeated, missing, zero or backward timestamps
-do not fire an event; the same advance is delivered only once across report paths.
-
-This event represents the latest observed motion occurrence, not continuous occupancy
-or a complete history of detections. It cannot count occurrences between readings.
-During contributor testing on T8910/HomeBase 2, walk-test motion flashed the sensor LED
-without normal app motion notifications; walk-test is not needed for Motion Activity.
-The existing Motion binary sensor and Detection event retain their push-based behaviour.
-
 #### Optional faster camera activity polling
 
 Open **Settings → Devices & services → Anker eufy Home Security →
@@ -363,9 +340,10 @@ and are not woken by this option.
   or is ready for playback.
 - Activity initiated by linked cameras may also be reported.
   The originating camera cannot be identified.
-- Both entities display the event type **Activity** (`counted` in YAML
-  automations). Several activities observed together produce one event
-  with a `count` attribute containing their number.
+- A camera's Motion Activity and Recording Activity entities display
+  the event type **Activity** (`counted` in YAML automations). Several
+  activities observed together produce one event with a `count`
+  attribute containing their number.
 - `observed_at` is the UTC observation time, not the original time
   of the individual detection or recording.
 
@@ -384,6 +362,31 @@ In a security mode that sends detections, the same activity can
 trigger the existing Detection event immediately and an activity
 event at the next station refresh. An automation listening to both
 may trigger twice.
+
+### Local motion sensor activity
+
+Motion sensors whose model data declares the last-motion property (T8910 and T90M0)
+expose a **Motion Activity** event, independent of the HomeBase family. Unlike camera
+activity counters, this event is derived by the library from advances in the sensor's
+reported last-motion timestamp. It uses existing station reads and any such reports
+received in notifications or existing cloud device-list refreshes. No extra polling,
+cloud push is required. Normal local motion activity requires React to motion to be
+enabled in the eufy app (reported on T8910 behind HomeBase 2). Local timestamp
+observation is hardware-tested on T8910 behind HomeBase 2; other combinations are
+declared, not hardware-tested.
+
+The event type is `motion`, with `event_time_ms` (the reported motion timestamp in Unix
+epoch milliseconds) and `observed_at` (when the library observed it). There is no
+`count` attribute. The first usable reading, including after a reconnect, establishes
+a baseline without firing an event. The entity exists from setup and stays Unknown
+until the first observed motion after a baseline. If the station never reports the
+timestamp, the entity remains Unknown.
+Repeated, missing, zero or backward timestamps
+do not fire an event; the same advance is delivered only once across report paths.
+
+This event represents the latest observed motion occurrence, not continuous occupancy
+or a complete history of detections. It cannot count occurrences between readings.
+The existing Motion binary sensor and Detection event retain their push-based behaviour.
 
 ### Detections in the security mode
 
