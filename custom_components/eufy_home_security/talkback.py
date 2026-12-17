@@ -84,9 +84,12 @@ def _target(hass: HomeAssistant, entity_id: str) -> _Target | None:
     if evidence.support is Support.UNKNOWN:
         return None
     descriptor = station.talkback(serial)
+    # The session holds one full-duplex press; half duplex needs hold-to-talk.
+    if descriptor is None or descriptor.push_to_talk:
+        return None
     manager = runtime.streaming(entry)
     broadcast = manager.broadcast(serial) if manager else None
-    if descriptor is None or broadcast is None:
+    if broadcast is None:
         return None
     return _Target(entry.entry_id, broadcast, descriptor)
 
