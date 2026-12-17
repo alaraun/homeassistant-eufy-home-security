@@ -523,14 +523,38 @@ async def test_a_scope_that_is_not_read_and_listed_nothing_does_not_hold_the_rea
     assert await _decide(hass, entry, read) == fresh
 
 
-async def test_the_issue_keeps_the_scopes_of_its_invitations(hass: HomeAssistant) -> None:
-    """One space-joined, sorted string (issue data takes scalars only)."""
+async def test_the_issue_id_carries_the_scopes_of_its_invitations(hass: HomeAssistant) -> None:
+    """Sorted, ``-``-joined, between the base and the digest; nothing else is added."""
     entry = _entry(hass)
-    errors.sync_pending_invites_issue(hass, entry, [_invite("us"), _invite("eu:DE"), _invite("us")])
+    invites = [_invite("us"), _invite("eu:DE"), _invite("us")]
+    errors.sync_pending_invites_issue(hass, entry, invites)
     issue = _issue(hass, entry)
     assert issue is not None
-    assert issue.data == {"entry_id": entry.entry_id, "regions": "eu:DE us"}
+    base = errors.pending_invites_issue_base(entry.entry_id)
+    assert issue.issue_id.startswith(f"{base}_eu:DE-us_")
+    assert len(issue.issue_id) == len(f"{base}_eu:DE-us_") + 8
+    assert issue.data == {"entry_id": entry.entry_id}
     assert runtime.shown_invite_regions(hass, entry.entry_id) == {"eu:DE", "us"}
+
+
+async def test_the_issue_scopes_outlive_a_restart(hass: HomeAssistant) -> None:
+    """An ignored issue comes back from storage without its data: its id still names
+    the us scope, so a read the us scope failed in cannot replace it."""
+    entry = _entry(hass)
+    errors.sync_pending_invites_issue(hass, entry, [_invite("us")])
+    shown = _issue(hass, entry)
+    assert shown is not None
+    ir.async_ignore_issue(hass, DOMAIN, shown.issue_id, True)
+    registry = ir.async_get(hass)
+    await registry._store.async_save(registry._data_to_save())
+    await ir.async_load(hass)
+
+    restored = _issue(hass, entry)
+    assert restored is not None
+    assert restored.data is None
+    assert runtime.shown_invite_regions(hass, entry.entry_id) == {"us"}
+    read = _read([_invite("eu")], answered=("eu",), failed=("us",))
+    assert await _decide(hass, entry, read) is None
 
 
 async def test_the_shown_scopes_join_the_issue_and_the_last_read(hass: HomeAssistant) -> None:
@@ -541,18 +565,19 @@ async def test_the_shown_scopes_join_the_issue_and_the_last_read(hass: HomeAssis
 
 
 @pytest.mark.parametrize("last", [None, []], ids=["never-read", "read-empty"])
-@pytest.mark.parametrize("data", [None, {}, {"regions": ""}], ids=["no-data", "no-key", "empty"])
+@pytest.mark.parametrize("scopes", ["", "_"], ids=["earlier-id", "empty-scopes"])
 async def test_no_listed_invitation_shows_no_scope(
-    hass: HomeAssistant, last: list[CloudInvite] | None, data: dict[str, Any] | None
+    hass: HomeAssistant, last: list[CloudInvite] | None, scopes: str
 ) -> None:
-    """An issue without regions (one restored after a restart has no data) and an empty
-    or missing last read show no scope, not an empty-string scope."""
+    """An issue id without scopes (an earlier version's) and an empty or missing last
+    read show no scope, not an empty-string scope."""
     entry = _entry(hass)
+    base = errors.pending_invites_issue_base(entry.entry_id) + scopes
     ir.async_create_issue(
         hass,
         DOMAIN,
-        errors.case_issue_id(errors.pending_invites_issue_base(entry.entry_id), ["x"]),
-        data=data,
+        errors.case_issue_id(base, ["x"]),
+        data={"entry_id": entry.entry_id},
         is_fixable=True,
         is_persistent=False,
         severity=ir.IssueSeverity.WARNING,
