@@ -369,7 +369,7 @@ Motion sensors whose model data declares the last-motion property (T8910 and T90
 expose a **Motion Activity** event, independent of the HomeBase family. Unlike camera
 activity counters, this event is derived by the library from advances in the sensor's
 reported last-motion timestamp. It uses existing station reads and any such reports
-received in notifications or existing cloud device-list refreshes. No extra polling,
+received in notifications or existing cloud device-list refreshes. No extra polling or
 cloud push is required. Normal local motion activity requires React to motion to be
 enabled in the eufy app (reported on T8910 behind HomeBase 2). Local timestamp
 observation is hardware-tested on T8910 behind HomeBase 2; other combinations are
@@ -377,12 +377,12 @@ declared, not hardware-tested.
 
 The event type is `motion`, with `event_time_ms` (the reported motion timestamp in Unix
 epoch milliseconds) and `observed_at` (when the library observed it). There is no
-`count` attribute. The first usable reading, including after a reconnect, establishes
-a baseline without firing an event. The entity exists from setup and stays Unknown
-until the first observed motion after a baseline. If the station never reports the
-timestamp, the entity remains Unknown.
-Repeated, missing, zero or backward timestamps
-do not fire an event; the same advance is delivered only once across report paths.
+`count` attribute. The first usable reading, including after a reconnect, establishes a
+baseline without firing an event. The entity exists from setup and stays Unknown until
+its first motion after a baseline; after a restart it shows its last event again, as
+Home Assistant restores an event entity's state. If the station never reports the
+timestamp, the entity remains Unknown. Repeated, missing, zero or backward timestamps do
+not fire an event; the same advance is delivered only once across report paths.
 
 This event represents the latest observed motion occurrence, not continuous occupancy
 or a complete history of detections. It cannot count occurrences between readings.
