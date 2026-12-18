@@ -223,15 +223,16 @@ does not reload it automatically.
   drops such a lock reloads the entry.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
-  account, else the entry set up first. The others build nothing for it; when the
-  serving entry unloads or its list drops the lock, they reload and one takes it over.
-  The entry taking it over adds the lock entity once the other entry's is gone; a lock
-  still waiting after 2 minutes is logged as a warning naming the entity that holds it.
-  A lock on its own whose station a guest's entry builds (its WebRTC stations option on)
-  while the owner's entry leaves that station out is served by the owner's entry, since
-  the eufy app gives guests no lock control; the guest's entry then loses that station
-  (its camera, settings and events). To keep them in Home Assistant, turn on the WebRTC
-  stations option on the owner's entry too.
+  account, else the entry set up first. The others build nothing for it; when the serving
+  entry unloads or its list drops the lock, they reload and one takes it over. The entry
+  taking it over adds the lock entity once the other entry's is gone; a lock still
+  waiting after 2 minutes is logged as a warning naming the entity that holds it. A lock
+  on its own whose station a guest's entry builds (its WebRTC stations option on) while
+  an entry that is not a guest of the lock (the owner's or an admin's) leaves that
+  station out for its link is served by that entry, since the eufy app gives guests no
+  lock control; the guest's entry then loses that station (its camera, settings and
+  events). To keep them in Home Assistant, turn on the WebRTC stations option on that
+  entry too.
 - Based on the eufy app's behaviour, not tested on a real lock.
 
 ## Garage doors
