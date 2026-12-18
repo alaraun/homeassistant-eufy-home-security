@@ -28,12 +28,11 @@ ruff check && ruff format --check
 mypy custom_components tests scripts
 ```
 
-### Frontend geometry tests
+### HomeBase card geometry tests
 
-The HomeBase card's layout and pagination regression tests use Node.js's built-in
-test runner. No npm dependencies or running Home Assistant instance are needed.
-
-From the repository root, using Node.js 24:
+CI does not run these. After a change to the HomeBase card's layout or pagination, run
+its regression tests with Node.js's built-in test runner (tested on Node.js 24); no npm
+dependencies or running Home Assistant instance are needed. From the repository root:
 
 ```
 node --test tests/test_homebase_geometry.cjs

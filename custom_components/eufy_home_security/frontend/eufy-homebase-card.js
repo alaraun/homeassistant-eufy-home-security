@@ -5,7 +5,7 @@
 // every write is staged under one ✕ / Set in the title line, and alarm-affecting writes (as the payload marks them)
 // are listed for a confirm first. While the alarm sounds, Disarm and Stop alarm act at once.
 
-const CARD_VERSION = '2026.10.15-5';
+const CARD_VERSION = '2026.12.18-1';
 
 const DOMAIN = 'eufy_home_security';
 const WS = {
