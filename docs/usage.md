@@ -881,8 +881,9 @@ hardware.
   stations](#webrtc-stations). The points below are for one reached on demand.
 - Home Assistant keeps no connection to it, so it sleeps. Guard mode, battery and
   signal come from eufy's cloud: read at each start or reload of the integration (one
-  device-list read for the account, never a sign-in) and then hourly, so they can be up
-  to an hour old.
+  device-list read for the account with its saved session, a sign-in only when that
+  session has run out, as for the hourly refresh) and then hourly, so they can be up to
+  an hour old.
 - Arming, every button, every capture and each detection's picture wake it (about
   10 s) and cost battery.
 - Its local storage is not read, since each read would wake it: no storage entities.

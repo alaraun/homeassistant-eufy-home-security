@@ -26,12 +26,12 @@ slot; a full camera refuses it).
 
 **Refresh device list** sits on the account's service device and fetches eufy's
 device list once per press (a warm start fetches it only for an account with an on-demand
-station or a lock no station serves, and never signs in: eufy locks the account after
-repeated sign-ins). A press during a refresh or a pending reload makes no call. A
-changed station or paired-device list reloads the entry once, and so do a doorbell's
-MiniBase Chimes that differ from those setup built (no station event names them); the
-devices the list no longer names are removed. A failure raises a translated error and
-goes to reauth or the account's repair issue.
+station or a lock no station serves, and signs in only when the saved session has run out:
+eufy locks the account after repeated sign-ins). A press during a refresh or a pending
+reload makes no call. A changed station or paired-device list reloads the entry once, and
+so do a doorbell's MiniBase Chimes that differ from those setup built (no station event
+names them); the devices the list no longer names are removed. A failure raises a
+translated error and goes to reauth or the account's repair issue.
 """
 
 from __future__ import annotations

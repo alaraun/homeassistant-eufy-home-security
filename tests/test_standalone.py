@@ -512,8 +512,8 @@ async def test_a_standalone_station_sets_up_from_cache_without_waking(
 
     assert fake_station.conn_inits == 0
     # The first "devices" read is the start fetch of an on-demand station, the second the
-    # session probe's at 60 s: cloud reads with the saved session, never a sign-in, and
-    # neither wakes the camera (conn_inits is still 0 above). The polls fetch nothing.
+    # session probe's at 60 s: cloud reads with the saved session, and neither wakes the
+    # camera (conn_inits is still 0 above). The polls fetch nothing.
     assert cloud_calls(fake_cloud)[n:] == ["devices", "devices"]
 
     ent_reg = er.async_get(hass)
