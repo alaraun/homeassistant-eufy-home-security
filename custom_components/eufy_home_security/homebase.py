@@ -254,7 +254,7 @@ class _Paired:
             scope = scope_for_kind(kind)
             flags: list[str] = []
             if scope in MODE_ACTION_FLAGS:
-                flags = list(mode_action_flags(scope, sub.device_type or None))
+                flags = list(mode_action_flags(scope, sub.device_type or None, serial=serial))
             self.ids[serial] = None if device is None else device.id
             self.flags[serial] = flags
             state = states.get(serial)

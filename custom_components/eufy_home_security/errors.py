@@ -281,7 +281,7 @@ def connection_lost_at_setup() -> UpdateFailed:
 def no_station_started(count: int) -> ConfigEntryNotReady:
     """None of the account's local stations came up on its first-ever setup.
 
-    Home Assistant retries the setup, which is cloud-free on the warm cache. The
+    Home Assistant retries the setup, which builds from the warm cache. The
     message holds only the count.
     """
     return ConfigEntryNotReady(f"none of the account's {count} stations came up")

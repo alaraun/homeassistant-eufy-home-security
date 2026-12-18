@@ -1021,6 +1021,46 @@ async def test_a_doorbell_behind_the_homebase_has_its_types_actions_and_takes_a_
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_a_paired_camera_lists_the_light_alarm_by_its_serial(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A camera outside the library's type list offers the light alarm only where the eufy
+    app shows it for its serial: an Indoor Cam (T8400, cloud type 30) has none, a T8417
+    (type 105) keeps it."""
+    indoor_sn, keeps_sn = "T8400P0000000001", "T8417P0000000001"
+    fake_cloud.devices.append(
+        camera_device(indoor_sn, station_sn=fake_station.serial, channel=1, name="Indoor")
+    )
+    fake_cloud.devices.append(
+        camera_device(keeps_sn, station_sn=fake_station.serial, channel=2, name="Yard")
+    )
+    seed_setting(fake_station, _CAMERA_ACTION_AWAY, 9, channel=1, model="T8160")
+    seed_setting(fake_station, "alarm_delay_away", 0, channel=1, model="T8160")
+    seed_setting(fake_station, "leaving_delay_away", 0, channel=1, model="T8160")
+    entry = await set_up_warm(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+
+    result = await _payload(client, hass)
+
+    kind_flags = [f["id"] for f in result["flags"]["camera"]]
+    assert "light_alarm" in kind_flags
+    indoor = next(d for d in result["devices"] if d["name"] == "Indoor")
+    keeps = next(d for d in result["devices"] if d["name"] == "Yard")
+    assert indoor["kind"] == keeps["kind"] == "camera"
+    assert indoor["flags"] == [f for f in kind_flags if f != "light_alarm"]
+    assert "light_alarm" in keeps.get("flags", kind_flags)
+    table = result["mode_tables"]["away"]["devices"][_device_id(hass, indoor_sn)]
+    assert table["flags"]["record"] is True
+    assert "light_alarm" not in table["flags"]
+    assert indoor_sn not in json.dumps(result)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 # ── configuration writes, restart, alarm ─────────────────────────────────────
 
 
