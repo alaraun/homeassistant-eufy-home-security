@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, no video. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, no video; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini. Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -155,11 +155,13 @@ does not reload it automatically.
   station, at every firmware, and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0,
   T85F1, T85L0, T85L1, T85P0, T85P1). From firmware 2.0.0.0 the library builds the
   station of a T8532 or T85M1 on its own only with the [WebRTC
-  stations](#webrtc-stations) option; without it, the lock is left out. It is also left
-  out with the option on when the lock's device-list entry lacks what the WebRTC link
-  needs, and below firmware 2.0.0.0 when its P2P id cannot be read. The library also
-  sends to a T85F2 or T85F3, which get no lock entity yet (the library reads no lock
-  state for them). Declared from the eufy app, not tested on hardware.
+  stations](#webrtc-stations) option, and with the option only when the lock's
+  device-list entry has what the WebRTC link needs. Where its station is left out, as
+  for any of these locks on its own whose P2P id cannot be read, the lock keeps lock and
+  unlock over eufy's MQTT broker, as in the eufy app, unless its device is disabled in
+  Home Assistant; the rest of its station (its camera, settings and events) stays out.
+  The library also sends to a T85F2 or T85F3, which get no lock entity yet (the library
+  reads no lock state for them). Declared from the eufy app, not tested on hardware.
 - The MQTT broker connection is opened only for an account with such a lock: one per
   account entry, following each **Refresh device list**, closed when the entry unloads.
   The integration's requirement includes the library's MQTT client
@@ -211,19 +213,25 @@ does not reload it automatically.
   list at the start and then hourly. A jammed push shows until the lock's next report.
 - A Wi-Fi lock no HomeBase of the entry serves (it has none, or one the integration does
   not build, such as a station reached only over WebRTC) is served over eufy's MQTT
-  broker, on a device of its own. It shows unavailable once its broker connection has been
-  down for 10 s, and available again when the connection is back; before the first change
-  it is available. While the broker connection is not up, a command for the state it
-  already shows returns at once with nothing sent, and any other ends, after up to 10 s,
-  with the lock-unreachable message. After a restart it shows its last state at once, and
-  the device list's copy within seconds of the start. A **Refresh device list** that adds
-  or drops such a lock reloads the entry.
+  broker, on a device of its own; so is a lock on its own whose station is left out
+  (above). It shows unavailable once its broker connection has been down for 10 s, and
+  available again when the connection is back; before the first change it is available.
+  While the broker connection is not up, a command for the state it already shows
+  returns at once with nothing sent, and any other ends, after up to 10 s, with the
+  lock-unreachable message. After a restart it shows its last state at once, and the
+  device list's copy within seconds of the start. A **Refresh device list** that adds or
+  drops such a lock reloads the entry.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the
   serving entry unloads or its list drops the lock, they reload and one takes it over.
   The entry taking it over adds the lock entity once the other entry's is gone; a lock
   still waiting after 2 minutes is logged as a warning naming the entity that holds it.
+  A lock on its own whose station a guest's entry builds (its WebRTC stations option on)
+  while the owner's entry leaves that station out is served by the owner's entry, since
+  the eufy app gives guests no lock control; the guest's entry then loses that station
+  (its camera, settings and events). To keep them in Home Assistant, turn on the WebRTC
+  stations option on the owner's entry too.
 - Based on the eufy app's behaviour, not tested on a real lock.
 
 ## Garage doors
@@ -900,10 +908,14 @@ Experimental: declared from the eufy app, not tested on hardware.
   E38 (T8532) and S4 Max (T85M1) from firmware 2.0.0.0. With the option **Stations and
   live view over WebRTC** off (the default), such a device and the devices paired to it
   are left out, and the repair **eufy device needs an experimental option** names them.
+  A Smart Lock E38 (T8532) or S4 Max (T85M1) on its own keeps lock and unlock over
+  eufy's MQTT broker ([Locks](#locks)); only its camera, settings and events are left
+  out.
 - One of these cameras, doorbells or locks on its own that an earlier release served
   over its local connection is left out until the option is on; the repair names it.
   Where its entry in eufy's device list lacks what the WebRTC link needs, it stays out
-  even with the option on, with the repair **eufy device needs WebRTC**.
+  even with the option on, with the repair **eufy device needs WebRTC** (such a lock
+  keeps its lock and unlock, as above).
 - With the option on, they get the entities of any station and its devices: the alarm
   panel (arm Home, arm Away and disarm), settings, storage (not on a device reached on
   demand) and events. Custom modes and schedules are shown, not set, as for every

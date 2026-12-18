@@ -38,6 +38,7 @@ from eufy_home_security import (
     redact_serial,
 )
 from eufy_home_security.cloud.models import CloudDevice
+from eufy_home_security.devices import model_for_serial
 from eufy_home_security.inclusion import Reach
 from eufy_home_security.lock_commands.actions import LockAction
 from eufy_home_security.mqtt.account import EufyMqttAccount
@@ -88,6 +89,8 @@ CHIME_SN: Final = "T8028P2000000001"
 VACUUM_SN: Final = "T2266P1000000001"
 # A station the eufy app reaches only over WebRTC; its list entry lacks the WebRTC inputs.
 WEBRTC_STATION_SN: Final = "T9000P4000000001"
+# A lock on its own whose station the eufy app reaches only over WebRTC from firmware 2.0.0.0.
+WEBRTC_LOCK_SN: Final = "T8532P5000000001"
 # The lock-state parameter of a lock that is its own station (library guide, Locks).
 LOCK_STATE_PARAM: Final = 6000
 LOCKED: Final = "4"
@@ -606,6 +609,78 @@ async def test_a_lock_behind_a_station_only_webrtc_reaches_leaves_the_repair(
     assert errors.markdown_literal(redact_serial(WEBRTC_STATION_SN)) in listed
     assert errors.markdown_literal(redact_serial(LOCK_SN)) not in listed
     assert hass.states.get(lock_id(hass)) is not None
+    assert len(accounts) == 1
+
+
+def webrtc_lock() -> dict[str, Any]:
+    """A T8532 on its own at firmware 2.0.0.0, its entry with the WebRTC inputs: the library
+    builds its station only with the WebRTC link. Locked in the cloud's copy, with the owner's
+    member record."""
+    model = model_for_serial(WEBRTC_LOCK_SN)
+    assert model is not None
+    return {
+        "device_sn": WEBRTC_LOCK_SN,
+        "device_type": model.cloud_device_type,
+        "parent_sn": WEBRTC_LOCK_SN,
+        "device_channel": 0,
+        "device_name": "Front door",
+        "p2p_did": SYNTHETIC.did,
+        "main_sw_version": "2.0.0.0",
+        "p2p_license": "ABCDEF",
+        "signaling_servers": [SYNTHETIC.station_ip],
+        "member": {**OWNER_RECORD, "short_user_id": "0001"},
+        "params": [{"param_type": LOCK_STATE_PARAM, "param_value": LOCKED}],
+    }
+
+
+async def test_a_lock_on_its_own_left_out_for_the_webrtc_option_locks_over_mqtt(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """Without the WebRTC stations option, a T8532 on its own from firmware 2.0.0.0 keeps its
+    lock over eufy's MQTT broker, as the eufy app locks it: a lock entity, the entry's MQTT
+    account started for it. Its station stays out and the option's repair still names it."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, webrtc_lock())
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+
+    assert [d.reason for d in entry.runtime_data.eufy.skipped_devices] == ["rtc_unavailable"]
+    assert served_by(entry) == {WEBRTC_LOCK_SN: "mqtt"}
+    assert entry.runtime_data.mqtt_locks == (WEBRTC_LOCK_SN,)
+    assert state_of(hass, lock_id(hass, WEBRTC_LOCK_SN)) == HALockState.LOCKED
+    assert [a.calls for a in accounts] == [[("start", (WEBRTC_LOCK_SN,))]]
+    issue = errors.case_issue(
+        hass, errors.skipped_devices_issue_base(entry.entry_id, "station_webrtc_option")
+    )
+    assert issue is not None
+    assert issue.translation_placeholders is not None
+    listed = issue.translation_placeholders["devices"]
+    assert errors.markdown_literal(redact_serial(WEBRTC_LOCK_SN)) in listed
+
+
+async def test_a_disabled_lock_on_its_own_left_out_for_the_webrtc_option_stays_out(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """Such a lock whose device the user disabled is left out by the entry's station
+    selection: served by nothing after the reload, and no MQTT account starts for it."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, webrtc_lock())
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    assert served_by(entry) == {WEBRTC_LOCK_SN: "mqtt"}
+    registry = dr.async_get(hass)
+    device = registry.async_get_device_by_identifier((DOMAIN, WEBRTC_LOCK_SN), entry.entry_id)
+    assert device is not None
+
+    registry.async_update_device(device.id, disabled_by=dr.DeviceEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert served_by(entry) == {WEBRTC_LOCK_SN: "none"}
+    assert entry.runtime_data.mqtt_locks == ()
     assert len(accounts) == 1
 
 
