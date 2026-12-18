@@ -5,6 +5,29 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.30](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.29...v0.4.30) (2026-12-18)
+
+
+### Features
+
+* a camera behind a HomeBase offers the per-mode light alarm only where the eufy app shows it for its model and serial; some indoor cameras, SoloCams, floodlights and wall lights have none ([issue 296](https://github.com/alaraun/homeassistant-eufy-home-security/issues/296)) ([004494d](https://github.com/alaraun/homeassistant-eufy-home-security/commit/004494d1f922c2f1d9935a50ce11131458a731de))
+* a Smart Lock E38 (T8532) or S4 Max (T85M1) on its own locks and unlocks over eufy's MQTT broker without the WebRTC stations option, as the eufy app does ([004494d](https://github.com/alaraun/homeassistant-eufy-home-security/commit/004494d1f922c2f1d9935a50ce11131458a731de))
+* **config_flow:** show eufy's captcha in the sign-in dialogs ([issue 298](https://github.com/alaraun/homeassistant-eufy-home-security/issues/298)) ([#301](https://github.com/alaraun/homeassistant-eufy-home-security/issues/301)) ([ddcc4a4](https://github.com/alaraun/homeassistant-eufy-home-security/commit/ddcc4a452edfe73b7fa7e76affce330c23d96e38))
+* expose T8910 local motion activity and battery voltage by [@screamerbg](https://github.com/screamerbg) in [#293](https://github.com/alaraun/homeassistant-eufy-home-security/issues/293) ([c776e8d](https://github.com/alaraun/homeassistant-eufy-home-security/commit/c776e8ddcc4fbbe4a24983e70f4a4e8493ab18cf))
+* hold-to-talk in the camera card for push-to-talk cameras such as the eufyCam 3, with the reason shown when Talk cannot start; not yet tested on a camera ([e4f858a](https://github.com/alaraun/homeassistant-eufy-home-security/commit/e4f858abe3144c65f9f38e824eab0d46bc2d7365))
+* with eufy-home-security 0.4.27, cameras and doorbells get live view behind a HomeBase 1, a HomeBase Mini and the Wi-Fi chimes and repeater (T8020, T8021, T8023, T8024) where the eufy app streams them over P2P, and the T8217 behind a HomeBase 2; a eufyCam, eufyCam E, eufyCam 2, 2C, 2 Pro or 2C Pro offers no per-mode light alarm, as the eufy app ([issue 296](https://github.com/alaraun/homeassistant-eufy-home-security/issues/296)); a live image over a WebRTC live call is capped at 545 s (was 435 s) ([17cc93d](https://github.com/alaraun/homeassistant-eufy-home-security/commit/17cc93d5b473648bca7c53871a75a8413d48e826))
+* with eufy-home-security 0.4.27, commands wait 20 s for their result with one busy resend (preset, live image and lock command caps resized, a lock or unlock now up to 95 s) ([issue 285](https://github.com/alaraun/homeassistant-eufy-home-security/issues/285)), and cameras, doorbells and locks on their own that the eufy app reaches only over WebRTC are served with the WebRTC stations option; one such device that an earlier release served over its local connection is left out until that option is on ([issue 291](https://github.com/alaraun/homeassistant-eufy-home-security/issues/291)) ([#300](https://github.com/alaraun/homeassistant-eufy-home-security/issues/300)) ([f38876d](https://github.com/alaraun/homeassistant-eufy-home-security/commit/f38876d3ef79aba828dc5bb59154e32427bba112))
+
+
+### Bug Fixes
+
+* a HomeBase 2's recordings list (event videos, the card's Station list) no longer drops recordings that share a start second at a page boundary, contributed to the library by [@screamerbg](https://github.com/screamerbg) (library 0.4.27) ([004494d](https://github.com/alaraun/homeassistant-eufy-home-security/commit/004494d1f922c2f1d9935a50ce11131458a731de))
+* **homebase-card:** adapt device pagination to available card width by [@screamerbg](https://github.com/screamerbg) in [#308](https://github.com/alaraun/homeassistant-eufy-home-security/issues/308) ([4cd9f03](https://github.com/alaraun/homeassistant-eufy-home-security/commit/4cd9f03f8609cd75eb32e03ddb05cbd019bea38d))
+* pin eufy-home-security 0.4.27: a standalone battery camera or doorbell shows the cloud's current guard mode, battery and signal right after a restart or reload instead of the cached copy until the hourly refresh ([004494d](https://github.com/alaraun/homeassistant-eufy-home-security/commit/004494d1f922c2f1d9935a50ce11131458a731de))
+* **repairs:** keep an ignored repair ignored across restarts and reloads while its case stays the same, such as the one naming cameras whose detections the security mode holds back ([#289](https://github.com/alaraun/homeassistant-eufy-home-security/issues/289)) ([ca74040](https://github.com/alaraun/homeassistant-eufy-home-security/commit/ca74040fa96236732ea1bd69caaaf1a57ea0bb8e))
+* **repairs:** let an invitation read that misses a region keep the invitations of that region, so the invitations repair, ignored or not, is no longer replaced by a partial list ([#289](https://github.com/alaraun/homeassistant-eufy-home-security/issues/289)) ([40e8921](https://github.com/alaraun/homeassistant-eufy-home-security/commit/40e8921bb1b74d2d86a087feb080481379e9cab8))
+* stop connecting to user-disabled standalone devices by [@screamerbg](https://github.com/screamerbg) in [#290](https://github.com/alaraun/homeassistant-eufy-home-security/issues/290) ([1a0d1bd](https://github.com/alaraun/homeassistant-eufy-home-security/commit/1a0d1bdca3fa7ec319f886475c3ea8398f18eda2))
+
 ## [0.4.29](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.28...v0.4.29) (2026-12-11)
 
 
