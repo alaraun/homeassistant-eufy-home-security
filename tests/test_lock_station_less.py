@@ -22,7 +22,14 @@ from ipaddress import IPv4Network
 from typing import Any, Final
 
 import pytest
-from conftest import add_entry, entity_id_for, setup_entry, stamp_product_codes, state_of
+from conftest import (
+    add_entry,
+    entity_id_for,
+    setup_entry,
+    stamp_product_codes,
+    state_of,
+    wait_until,
+)
 from eufy_home_security import (
     DEFAULT_STATION_SESSIONS,
     AccountRejectedError,
@@ -664,19 +671,25 @@ async def test_a_disabled_lock_on_its_own_left_out_for_the_webrtc_option_stays_o
     hass_storage: dict[str, Any],
     clouds: dict[str, FakeCloud],
     accounts: list[RecordingMqttAccount],
+    clients: list[EufySecurity],
 ) -> None:
-    """Such a lock whose device the user disabled is left out by the entry's station
-    selection: served by nothing after the reload, and no MQTT account starts for it."""
+    """Disabling such a lock's device reloads the entry, as for a standalone station; the
+    reloaded entry's station selection leaves it out: served by nothing, and no MQTT
+    account starts for it."""
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, webrtc_lock())
     entry = await set_up_account(hass, hass_storage, clouds, cloud)
     assert served_by(entry) == {WEBRTC_LOCK_SN: "mqtt"}
     registry = dr.async_get(hass)
     device = registry.async_get_device_by_identifier((DOMAIN, WEBRTC_LOCK_SN), entry.entry_id)
     assert device is not None
+    before = len(clients)
 
     registry.async_update_device(device.id, disabled_by=dr.DeviceEntryDisabler.USER)
     await hass.async_block_till_done()
-    assert await hass.config_entries.async_reload(entry.entry_id)
+    await wait_until(
+        lambda: len(clients) == before + 1 and entry.state is ConfigEntryState.LOADED,
+        timeout=15,
+    )
     await hass.async_block_till_done()
 
     assert served_by(entry) == {WEBRTC_LOCK_SN: "none"}

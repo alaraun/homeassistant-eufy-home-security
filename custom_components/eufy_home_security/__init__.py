@@ -762,16 +762,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
 
     @callback
     def _async_device_disabled(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
-        """Rebuild the entry when a served standalone device is disabled."""
+        """Rebuild the entry when a served standalone device is disabled: a built standalone
+        station, or a lock on its own served over MQTT because its station is skipped (the
+        station selection leaves both out once disabled)."""
         if event.data["action"] != "update" or "disabled_by" not in event.data["changes"]:
             return
         device = registry.async_get(event.data["device_id"])
         if device is None or device.disabled_by is not dr.DeviceEntryDisabler.USER:
             return
+        listed = eufy.listed_devices
         if any(
             domain == DOMAIN
-            and serial in coordinators
-            and coordinators[serial].station.is_standalone
+            and (
+                (serial in coordinators and coordinators[serial].station.is_standalone)
+                or (serial in mqtt_locks and serial in listed and listed[serial].is_standalone)
+            )
             for domain, serial in device.identifiers
         ):
             router.async_reload_soon("standalone device disabled")
