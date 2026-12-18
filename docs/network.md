@@ -109,21 +109,30 @@ location /api/hls/ {
 
 ## eufy account
 
-- The account must see the HomeBase: the owner's, or one the owner shared it with
-  in the eufy app. A shared home or device shows only after the invitation is
-  accepted; until then the repair **eufy invitation not accepted** names it, also
-  when the account already lists other devices. Its **Fix** shows each open
-  invitation in turn and accepts it from Home Assistant, with the code the sender
-  shared when eufy asks for one, then loads the shared devices; after an accept in
-  the eufy app signed in with that account, **Fix** only loads them. One Home
-  Assistant cannot accept (a home appliance) is passed over and named at the end, to
-  accept in the eufy app. Signing Home Assistant's account in on a phone can end Home
-  Assistant's session; accepting from the repair avoids that. Invitations are read
-  when the account lists no devices, when a start fetches the device list, on
-  **Refresh device list** and at the reload it starts: press it after a new invitation
-  arrives. Accepting is tested
-  with a device invitation that needed a code; a home invitation is accepted the way
-  the eufy app does it, not yet tested.
+- The account must see the HomeBase: the owner's, or one the owner shared it with in
+  the eufy app. A shared home or device shows only after the invitation is accepted;
+  until then the repair **eufy invitation not accepted** names it, also when the
+  account already lists other devices. Its **Fix** shows each open invitation in
+  turn and accepts it from Home Assistant, with the code the sender shared when eufy
+  asks for one, then loads the shared devices; after an accept in the eufy app
+  signed in with that account, **Fix** only loads them. One Home Assistant cannot
+  accept (a home appliance) is passed over and named at the end, to accept in the
+  eufy app. Signing Home Assistant's account in on a phone can end Home Assistant's
+  session; accepting from the repair avoids that. Invitations are read when the
+  account lists no devices, when a start fetches the device list, on **Refresh
+  device list** and at the reload it starts: press it after a new invitation
+  arrives. A read that misses a region or extra country of the account (no answer,
+  or no session there), or cannot ask the region of an invitation the repair names,
+  withdraws only what it can see is gone: the repair gains the invitations it found,
+  drops those whose own region answered without them, and keeps those of the regions
+  that did not answer, also over a reload; after a restart, an ignored repair stays
+  as it is until its regions answer. While it keeps one, its **Fix** says not every
+  region answered instead of finding none open, and reloads the account to sign in
+  to a region Home Assistant has no session in; for an extra country whose sign-in
+  eufy refused it names the **Extra eufy sign-in countries** option instead, as only
+  a change of the extra countries asks that country again. Accepting is tested with
+  a device invitation that needed a code; a home invitation is accepted the way the
+  eufy app does it, not yet tested.
 - A sign-in from another client ends the earlier session of the same account. Give
   Home Assistant its own account, shared from the owner's app, and accept the
   invitation from the repair; share devices added later again.
@@ -173,8 +182,9 @@ location /api/hls/ {
   for devices under every sign-in country on each refresh** is on and **Refresh device
   list** is pressed.
 - With that option on, every device list Home Assistant fetches asks every scope:
-  **Refresh device list**, the session check, and the hourly refresh. A scope whose
-  session has run out costs a sign-in.
+  **Refresh device list**, the session check, the hourly refresh, and the fetch at each
+  start of an account with a station reached on demand or a lock no station serves. A
+  scope whose session has run out costs a sign-in.
 - When no scope lists any device, the repair issue **No eufy devices found** shows;
   see [troubleshooting.md](troubleshooting.md#repair-issues).
 

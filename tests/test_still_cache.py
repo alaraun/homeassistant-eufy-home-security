@@ -25,7 +25,7 @@ from conftest import (
     set_up_warm,
     wait_until,
 )
-from eufy_home_security import DetectionType, EufySecurity, Station
+from eufy_home_security import DetectionType, EufySecurity, LiveRoute, Station
 from eufy_home_security.testing import FakeStation
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.button import SERVICE_PRESS
@@ -385,7 +385,9 @@ async def test_a_standalone_capture_runs_even_when_ending_the_live_view_raised(
     station = cast(
         Station,
         SimpleNamespace(
-            serial=SYNTHETIC.station_sn, is_standalone=True, app_uses_webrtc=lambda _sn: False
+            serial=SYNTHETIC.station_sn,
+            is_standalone=True,
+            live_route=lambda _sn: LiveRoute.P2P,
         ),
     )
 

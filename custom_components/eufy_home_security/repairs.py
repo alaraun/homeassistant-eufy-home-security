@@ -283,6 +283,7 @@ class PendingInvitesFix(RepairsFlow):
         try:
             await entry.runtime_data.eufy.async_accept_invite(invite, code=code)
             self._accepted = True
+            runtime.forget_invite(self.hass, self._entry_id, invite)
         finally:
             self._accepting = False
             if self._removed and self._accepted:
@@ -293,7 +294,35 @@ class PendingInvitesFix(RepairsFlow):
         entry = _loaded_entry(self.hass, self._entry_id)
         if entry is None:
             return self.async_abort(reason="entry_not_loaded")
-        self._invites = list(await runtime.async_pending_invites(entry.runtime_data.eufy) or [])
+        # Every invitation a read returns can be accepted, from a partial read too; the
+        # read updates the last one as a press does, so the reload names no stale one.
+        read = await runtime.async_read_pending(entry.runtime_data.eufy)
+        self._invites = list(read.invites) if read is not None else []
+        if read is not None:
+            shown = runtime.shown_invite_regions(self.hass, self._entry_id)
+            listed = runtime.listed_invites(self.hass, self._entry_id, read)
+            if listed is not None:
+                runtime.remember_invites(self.hass, self._entry_id, listed)
+            if not self._invites and listed != []:
+                # A listed invitation's scope did not answer, so none found does not
+                # mean none is open. The repair stays. A scope without a session that a
+                # sign-in asks again (not asked; suspended and listed) is signed in to by
+                # a reload; a failed request is tried again later. A refused extra
+                # country is not signed in to again (its sign-in would be refused): only
+                # a change of the extra countries asks it again.
+                account = {"account": errors.markdown_literal(self._account())}
+                if read.not_asked or not shown.isdisjoint(read.suspended):
+                    self._reload()
+                    return self.async_abort(
+                        reason="invites_partly_read_reload", description_placeholders=account
+                    )
+                if not shown.isdisjoint(read.refused):
+                    return self.async_abort(
+                        reason="invites_partly_read_refused", description_placeholders=account
+                    )
+                return self.async_abort(
+                    reason="invites_partly_read", description_placeholders=account
+                )
         self._read = list(self._invites)
         if not self._invites:
             return await self.async_step_confirm()

@@ -25,12 +25,13 @@ default preset once idle). Where the model stores presets behind its station
 slot; a full camera refuses it).
 
 **Refresh device list** sits on the account's service device and fetches eufy's
-device list once per press (a warm start never does: eufy locks the account after
-repeated sign-ins). A press during a refresh or a pending reload makes no call. A
-changed station or paired-device list reloads the entry once, and so do a doorbell's
-MiniBase Chimes that differ from those setup built (no station event names them); the
-devices the list no longer names are removed. A failure raises a translated error and
-goes to reauth or the account's repair issue.
+device list once per press (a warm start fetches it only for an account with an on-demand
+station or a lock no station serves, and signs in only when the saved session has run out:
+eufy locks the account after repeated sign-ins). A press during a refresh or a pending
+reload makes no call. A changed station or paired-device list reloads the entry once, and
+so do a doorbell's MiniBase Chimes that differ from those setup built (no station event
+names them); the devices the list no longer names are removed. A failure raises a
+translated error and goes to reauth or the account's repair issue.
 """
 
 from __future__ import annotations
@@ -423,7 +424,9 @@ class EufyRefreshDeviceListButton(ButtonEntity):
                 # Name any invitation the account has not accepted. The answer
                 # stands only for the setup this press ran in: an unload or a reload
                 # during the read makes it stale.
-                invites = await runtime.async_pending_invites(runtime_data.eufy)
+                invites = await runtime.async_pending_invites(
+                    self.hass, self._entry.entry_id, runtime_data.eufy
+                )
                 if (
                     invites is not None
                     and self._entry.state is ConfigEntryState.LOADED

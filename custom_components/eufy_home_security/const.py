@@ -140,7 +140,7 @@ MEDIA_DOCS_URL: Final = "https://www.home-assistant.io/more-info/local-media/set
 DOCS_URL: Final = "https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/"
 # The integration's firewall notes (the lan_reply_blocked repair's link).
 FIREWALL_DOCS_URL: Final = f"{DOCS_URL}network.md#firewall"
-# The first probe waits for the P2P starts to settle and keeps setup itself cloud-free.
+# The first probe waits for the P2P starts to settle and keeps its read out of setup.
 SESSION_PROBE_FIRST_DELAY_SECONDS: Final = 60
 # Four reads a day, next to the library's own 24 hourly ones. Not user-tunable: nobody
 # is invited to a one-minute probe.
@@ -672,17 +672,11 @@ LIVE_SNAPSHOT_TIMEOUT_SECONDS: Final = 59
 # library's hold (snapshots.capture_timeout).
 LIVE_IMAGE_TIMEOUT_SECONDS: Final = 89
 # A live image of a camera the library streams on a WebRTC live call (Station.async_camera_image,
-# LIVE; no full resolution there), above the sum of the steps the library bounds. One call: the
-# answer (60 s, ANSWER_TIMEOUT), ICE (20 s, ICE_TIMEOUT), the open (15 s, LIVE_OPEN_TIMEOUT)
-# and one re-login after a 480 (two attempts of 9 s, 2 x RELOGIN_WAIT): 113 s; a T8223 or
-# T8224 places the station's data call first (answer and ICE, 80 s): 193 s. With a live view
-# opening, the image waits for that open (193 s) and its keyframe (20 s, FIRST_FRAME_TIMEOUT);
-# a view that ends first leaves the image to its own call: 193 s, the first frame (20 s), the
-# keyframe window (0.5 s) and the stop (5 s, STOP_TIMEOUT). 431.5 s in all. Not bounded by the
-# library, so cut by this cap only: candidate gathering, the account and signaling logins, the
-# wait behind another camera's open on the station, a data call placed again, and views that
-# keep ending before their keyframe.
-RTC_LIVE_IMAGE_TIMEOUT_SECONDS: Final = 435
+# LIVE; no full resolution there), above the library's bound for one such image: the job runs
+# until its deadline (RTC_LIVE_IMAGE_TIMEOUT less STOP_TIMEOUT, 535 s), then the own call's
+# live stop (5 s, STOP_TIMEOUT): 540 s, station.RTC_LIVE_IMAGE_TIMEOUT. Only closing a TURN
+# allocation on an unreachable TURN server is outside it, so cut by this cap.
+RTC_LIVE_IMAGE_TIMEOUT_SECONDS: Final = 545
 # The thumbnail tier (Station.async_event_thumbnail): the library's own bounds are the
 # wait for a pending live stop's receipt (20 s), a 15 s history query
 # (StationSession.async_history_record) and a 12 s still fetch (the method's timeout

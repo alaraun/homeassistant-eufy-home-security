@@ -281,7 +281,7 @@ def connection_lost_at_setup() -> UpdateFailed:
 def no_station_started(count: int) -> ConfigEntryNotReady:
     """None of the account's local stations came up on its first-ever setup.
 
-    Home Assistant retries the setup, which is cloud-free on the warm cache. The
+    Home Assistant retries the setup, which builds from the warm cache. The
     message holds only the count.
     """
     return ConfigEntryNotReady(f"none of the account's {count} stations came up")
@@ -2106,6 +2106,27 @@ def pending_invites_issue_base(entry_id: str) -> str:
     return f"{ISSUE_PENDING_INVITES}_{entry_id}"
 
 
+def _pending_invites_issue_id(entry_id: str, invites: Sequence[CloudInvite]) -> str:
+    """The pending-invitations issue of ``invites``: the base, their login scopes
+    (``-``-joined, sorted; region codes, not private) and the digest of the invitations
+    (:func:`case_issue_id`). The scopes are part of each invitation's identity, so the
+    same invitations keep one id and their ignore."""
+    regions = "-".join(sorted({invite.region for invite in invites}))
+    base = f"{pending_invites_issue_base(entry_id)}_{regions}"
+    return case_issue_id(base, map(_invite_identity, invites))
+
+
+def pending_invites_issue_regions(hass: HomeAssistant, entry_id: str) -> set[str]:
+    """The login scopes of the invitations the entry's pending-invitations issue lists,
+    ignored or not, read from its id (stored with an ignore, so they outlive a restart);
+    empty without one."""
+    base = pending_invites_issue_base(entry_id)
+    issue = case_issue(hass, base)
+    if issue is None:
+        return set()
+    return set(issue.issue_id[len(base) + 1 : -len("_00000000")].split("-")) - {""}
+
+
 def _invite_identity(invite: CloudInvite) -> str:
     """What identifies an invitation across listings, in redacted forms only (the issue id
     reaches a diagnostics download): its region and kind, and the home (the last 4 of its
@@ -2182,12 +2203,13 @@ def sync_pending_invites_issue(
     account; the fix reads the invitations afresh). Not persistent, so the home names
     and inviters it holds are never stored or put in a diagnostics download. The id
     carries the invitations (:func:`case_issue_id`): an ignore covers those it was given
-    for, and a new one shows again.
+    for, and a new one shows again. It also carries their login scopes
+    (:func:`pending_invites_issue_regions`).
     """
     if invites is None:
         return
     base = pending_invites_issue_base(entry.entry_id)
-    issue_id = case_issue_id(base, map(_invite_identity, invites)) if invites else None
+    issue_id = _pending_invites_issue_id(entry.entry_id, invites) if invites else None
     _replace_case_issues(hass, base, issue_id)
     if issue_id is None:
         return

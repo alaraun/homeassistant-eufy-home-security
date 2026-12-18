@@ -79,7 +79,7 @@ from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.eufy_home_security import detections, errors, streaming
+from custom_components.eufy_home_security import detections, errors, runtime, streaming
 from custom_components.eufy_home_security.const import (
     CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
@@ -1592,6 +1592,56 @@ async def test_changing_the_streaming_quality_ends_a_running_live_view(
     assert _errors(caplog) == []
     # Nothing reopened the camera by itself; the next viewer does that.
     assert len(fake_station.live_opens) == opens
+
+    response.close()
+    await _unload(hass, entry)
+
+
+async def test_a_slow_live_close_finishes_in_the_background(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A restart whose camera close overruns returns at its cap; the close ends later."""
+    opened: list[Any] = []
+    open_live = Station.async_open_live
+
+    async def _open_live(self: Station, *args: Any, **kwargs: Any) -> Any:
+        stream = await open_live(self, *args, **kwargs)
+        opened.append(stream)
+        return stream
+
+    monkeypatch.setattr(Station, "async_open_live", _open_live)
+    monkeypatch.setattr(streaming, "STREAM_YIELD_TIMEOUT_SECONDS", 0.2)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    client = await hass_client_no_auth()
+    response = await client.get(await _stream_path(hass, _camera_id(hass)))
+    await wait_until(lambda: fake_station.streaming, timeout=20)
+    assert len(opened) == 1
+    close = type(opened[0]).aclose
+    release = asyncio.Event()
+
+    async def _slow_close(self: Any) -> None:
+        await release.wait()
+        await close(self)
+
+    manager = runtime.streaming(entry)
+    assert manager is not None
+    broadcast = manager.broadcast(SYNTHETIC.camera_sn)
+    assert broadcast is not None
+    with monkeypatch.context() as patch, caplog.at_level(logging.DEBUG, logger=LOGGER):
+        patch.setattr(type(opened[0]), "aclose", _slow_close)
+        async with asyncio.timeout(2):
+            await manager.async_restart_camera(SYNTHETIC.camera_sn)
+        assert any("in the background" in r.getMessage() for r in caplog.records)
+        assert fake_station.streaming
+        release.set()
+        await wait_until(lambda: not fake_station.streaming, timeout=10)
+    assert not broadcast.running
 
     response.close()
     await _unload(hass, entry)

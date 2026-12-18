@@ -156,6 +156,7 @@ from eufy_home_security import (
     EufySecurityError,
     HistoryRecord,
     ImageSource,
+    LiveRoute,
     LiveStreamLimitError,
     PinProtectedKeyError,
     PushImage,
@@ -324,10 +325,11 @@ def capture_timeout(full_resolution: bool, *, rtc: bool = False) -> float:
 
 
 def over_webrtc(station: Station, device_sn: str) -> bool:
-    """Whether the live image of ``device_sn`` comes from a WebRTC live call: the eufy app
-    streams the camera over WebRTC (``Station.app_uses_webrtc``), so the library takes its
-    live image only there (``Station.async_camera_image``), never from ``async_snapshot``."""
-    return station.app_uses_webrtc(device_sn)
+    """Whether the library carries the live stream of ``device_sn`` on a WebRTC live call
+    (``Station.live_route``), so its live image comes from that call. Such an image is asked
+    from ``Station.async_camera_image`` and capped with the call's bound
+    (``RTC_LIVE_IMAGE_TIMEOUT_SECONDS``), never with the P2P snapshot cap."""
+    return station.live_route(device_sn) is LiveRoute.RTC_CALL
 
 
 async def async_keyframe_to_jpeg(
