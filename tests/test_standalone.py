@@ -465,8 +465,8 @@ async def test_a_standalone_camera_shows_its_unit_product_name(
 async def test_a_standalone_station_sets_up_from_cache_without_waking(
     hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
 ):
-    """From the cached device list alone: every entity available, no wake, no fetch but the
-    session probe's.
+    """From the cached device list: every entity available, no wake; the only cloud reads are
+    the start fetch of an on-demand station and the session probe.
 
     The cloud copy holds the custom recording power mode, so the settings that apply only
     in it (clip length, retrigger interval) are available too; without it the library reads
@@ -511,10 +511,10 @@ async def test_a_standalone_station_sets_up_from_cache_without_waking(
     assert state_of(hass, batt_id) == "61"
 
     assert fake_station.conn_inits == 0
-    # Setup and the three polls fetched nothing. The one "devices" read is the session
-    # probe's at 60 s: a cloud read with the saved session, never a
-    # sign-in, and it wakes nothing (conn_inits is still 0 above).
-    assert cloud_calls(fake_cloud)[n:] == ["devices"]
+    # The first "devices" read is the start fetch of an on-demand station, the second the
+    # session probe's at 60 s: cloud reads with the saved session, never a sign-in, and
+    # neither wakes the camera (conn_inits is still 0 above). The polls fetch nothing.
+    assert cloud_calls(fake_cloud)[n:] == ["devices", "devices"]
 
     ent_reg = er.async_get(hass)
     for ent in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
@@ -765,7 +765,8 @@ async def test_a_cloud_state_refresh_updates_entities_without_waking(
     batt_id = entity_id_for(hass, "sensor", SN, BATTERY_KEY)
     assert state_of(hass, batt_id) == "40"
     assert fake_station.conn_inits == 0
-    assert fake_cloud.calls.count("devices") == 1
+    # The start fetch, then the refresh.
+    assert fake_cloud.calls.count("devices") == 2
 
 
 async def test_arming_wakes_the_camera_and_confirms(
@@ -863,7 +864,8 @@ async def test_refresh_device_list_brings_in_a_new_standalone_station(
 
     panel = entity_id_for(hass, "alarm_control_panel", SN, GUARD_MODE_KEY)
     assert state_of(hass, panel) == "armed_home"
-    assert fake_cloud.calls.count("devices") == 1
+    # The button's fetch, then the reloaded client's start fetch for its on-demand station.
+    assert fake_cloud.calls.count("devices") == 2
 
 
 async def test_a_confirmed_arm_survives_the_next_poll(

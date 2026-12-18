@@ -461,7 +461,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         The e-mail is normalised, since it is the entry's unique id and the library's
         account name; the password goes to the library exactly as typed and nowhere
         else. The flow's instance claims no station. The discover puts the device
-        list in the account store too, so the entry set up next makes no cloud call.
+        list in the account store too, so the entry set up next builds without a fetch.
 
         Every refusal that can be decided locally comes before the sign-in, because each sign-in
         spends from eufy's small login budget: an empty e-mail, an account already set up, and an

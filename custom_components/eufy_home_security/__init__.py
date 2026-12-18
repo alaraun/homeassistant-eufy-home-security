@@ -290,7 +290,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     """Set up an account: log in from the cache, build its stations, start their sessions.
 
     The password is ``None``: the library logs in with the one the config flow's
-    login cached, and a warm cache performs no cloud round trip at all.
+    login cached, and a warm cache needs no sign-in and no device fetch to build. The
+    library's start then fetches the device list once for an account with an on-demand
+    station or a lock no station serves.
     """
     # Each attempt re-evaluates the stations' stamps and keys: an attempt that raised
     # a mismatch or cipher issue and then failed was never unloaded.
@@ -410,9 +412,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     errors.sync_skipped_devices_issues(hass, entry, eufy.skipped_devices)
     # A shared home or device shows only once its invitation is accepted. Read on a reload the user
     # started, when the account lists no station, or when this setup fetched the list anyway;
-    # otherwise (a warm start makes no cloud call), and when the read fails, the invitations last
-    # read stand, and a read that misses a scope keeps those of that scope (runtime.listed_invites).
-    # The request is taken first, so it is used up by this setup whatever else holds.
+    # otherwise (a warm setup builds from the cached list), and when the read fails, the invitations
+    # last read stand, and a read that misses a scope keeps those of that scope
+    # (runtime.listed_invites). The request is taken first, so it is used up by this setup whatever
+    # else holds.
     invites = None
     if (
         runtime.take_invites_at_setup(hass, entry.entry_id)
