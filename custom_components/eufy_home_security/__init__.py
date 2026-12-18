@@ -757,7 +757,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         )
     # Scheduled last: entry.runtime_data exists before the first
     # tick can read it, and a setup that failed part way arms no probe. The 60 s first
-    # delay keeps setup itself cloud-free.
+    # delay keeps the probe's read out of setup.
     session_probe.async_start_session_probe(hass, entry)
 
     @callback
