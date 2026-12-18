@@ -35,6 +35,8 @@ const SCHED_BUILTIN = ['away', 'home', 'disarmed'];
 const NARROW_W = 460;
 const CAP_NARROW = 6;
 const CAP_WIDE = 8;
+// Minimum horizontal pitch for additional device columns.
+const SLOT_PITCH = 120;
 // Drawing geometry (px): hub radius, row pitch of the device nodes, mode lens height
 const HUB_R = 38;
 const ROW_H = 92;
@@ -835,7 +837,9 @@ class EufyHomebaseCard extends HTMLElement {
   }
 
   // ---------- rendering ----------
-  _cap() { return (this._w || 400) < NARROW_W ? CAP_NARROW : CAP_WIDE; }
+  _cap() {
+    return this._geom((this._w || 400) - (this._inset || 0)).cap;
+  }
   _pages() { return Math.max(1, Math.ceil(this._devs().length / this._cap())); }
   _font(w = 400, px = 12) { if (!this._ff) this._ff = getComputedStyle(this).fontFamily || 'Roboto, sans-serif'; return `${w} ${px}px ${this._ff}`; }
   _fs() { const v = parseFloat(getComputedStyle(this).getPropertyValue('--ha-font-size-s')); return v > 0 ? v : 12; }
@@ -1014,16 +1018,23 @@ class EufyHomebaseCard extends HTMLElement {
 
   // Slot positions on a page: side columns left and right of the hub, row-major order
   _geom(W) {
-    const narrow = W < NARROW_W, cap = narrow ? CAP_NARROW : CAP_WIDE;
-    const per = Math.min(this._devs().length, cap);
-    const rows = per <= 2 ? 1 : narrow ? (per <= 4 ? 2 : 3) : 2;
-    const cols = narrow || per <= 4 ? 1 : 2;
+    const narrow = W < NARROW_W;
+    const count = this._devs().length;
     const pad = 4, hubW = 2 * (HUB_R + 8);
-    const slotW = Math.min(136, Math.floor((W - hubW - 2 * pad - 16) / (2 * cols)));
+    const available = W - hubW - 2 * pad - 16;
+    const maxCols = Math.max(2, Math.floor(available / (2 * SLOT_PITCH)));
+    const wideCols = Math.min(maxCols, Math.max(2, Math.ceil(count / 4)));
+    const cap = narrow ? CAP_NARROW : Math.max(CAP_WIDE, wideCols * 4);
+    const per = Math.min(count, cap);
+    const rows = per <= 2 ? 1 : narrow ? (per <= 4 ? 2 : 3) : 2;
+    const cols = narrow || per <= 4 ? 1 : wideCols;
+    const pitch = available / (2 * cols);
+    const slotW = Math.min(136, Math.floor(pitch));
     const D = Math.max(rows * ROW_H, 166) + 12;
     const cx = W / 2, hubY = Math.round(D / 2) - 8;
     const xs = [];
-    for (let c = 0; c < cols; c++) xs.push(pad + slotW / 2 + c * slotW);
+    const spacing = cols > 2 ? pitch : slotW;
+    for (let c = 0; c < cols; c++) xs.push(pad + spacing * (c + 0.5));
     const order = [...xs, ...xs.map(x => W - x).reverse()];
     const slots = [];
     for (let r = 0; r < rows; r++) {
