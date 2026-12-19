@@ -1039,6 +1039,7 @@ def test_image_labels_say_whether_an_image_is_from_an_event_or_live() -> None:
     from custom_components.eufy_home_security.const import (
         CAPTURE_LIVE_IMAGE_KEY,
         CONF_CAMERA_IMAGE,
+        CONF_REFRESH_KEYFRAME,
         OPTIONS_STEP_INIT,
         REFRESH_IMAGE_KEY,
     )
@@ -1049,6 +1050,7 @@ def test_image_labels_say_whether_an_image_is_from_an_event_or_live() -> None:
         assert _option_texts(step, "data")[CONF_CAMERA_IMAGE] == "Event image", (
             f"{path.name}: the camera image option label is not Event image"
         )
+        assert _option_texts(step, "data")[CONF_REFRESH_KEYFRAME] == "Event image keyframe"
         assert doc["selector"][CONF_CAMERA_IMAGE]["options"] == {
             "hd": "Thumbnail, then HD",
             "thumbnail": "Thumbnail only",
