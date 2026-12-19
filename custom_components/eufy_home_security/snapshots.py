@@ -10,8 +10,8 @@ from a short-lived second session that is always closed
 only decides what Home Assistant shows, and when it asks:
 
 - **Tiers.** A detection's thumbnail is shown first, when the library finds one;
-  the trigger frame of the same detection then replaces it, once HA's ffmpeg decoded
-  it to JPEG. The Camera image option chooses the tiers: **hd**
+  the configured keyframe of the same detection's recording then replaces it, once
+  HA's ffmpeg decoded it to JPEG. The Camera image option chooses the tiers: **hd**
   (the default) runs both, **thumbnail** only the thumbnail (no playback, no decoder),
   **hd_only** only the trigger frame (no thumbnail lookup, so no thumbnail retry). The
   trigger frame is asked for only where the station offers one (``Station.image_sources``:
@@ -1374,7 +1374,6 @@ class SnapshotManager:
         elif (
             frame_only
             and event.authenticated
-            and self._refresh_keyframe == 1
             and camera.source is StillSource.TRIGGER_FRAME
             and camera.recorded_time is not None
             and not camera.shown_on_demand
@@ -1383,8 +1382,9 @@ class SnapshotManager:
             and camera.shown_record_id == event.record_id
             and camera.image is not None
         ):
-            # Reuse the automatic recording frame, but retain the genuine
-            # detection's timestamp, occurrence and historical still.
+            # Both paths select the same configured keyframe. Reuse the automatic
+            # recording frame, retaining the genuine detection's timestamp,
+            # occurrence and historical still.
             self._store(
                 camera,
                 device_sn,
@@ -1398,11 +1398,15 @@ class SnapshotManager:
                 seq=seq,
             )
         else:
-            _LOGGER.debug("Trigger frame of %s: fetching", serial)
+            _LOGGER.debug(
+                "Trigger frame of %s: fetching keyframe %d", serial, self._refresh_keyframe
+            )
             start = time.monotonic()
             try:
                 async with asyncio.timeout(TRIGGER_FRAME_TIMEOUT_SECONDS):
-                    keyframe = await station.async_event_trigger_frame(event, trailing_frames=0)
+                    keyframe = await station.async_event_trigger_frame(
+                        event, trailing_frames=0, keyframe_number=self._refresh_keyframe
+                    )
             except PinProtectedKeyError:
                 self._video_encrypted(device_sn, "Trigger frame")
             except (EufySecurityError, TimeoutError) as err:

@@ -67,6 +67,7 @@ from custom_components.eufy_home_security.const import (
     CAMERA_KEY,
     CONF_CAMERA_IMAGE,
     CONF_LIVE_SNAPSHOT,
+    CONF_REFRESH_KEYFRAME,
     DOMAIN,
     LAST_EVENT_IMAGE_KEY,
     LIVE_SNAPSHOT_COOLDOWN_SECONDS,
@@ -1055,14 +1056,25 @@ async def test_the_camera_names_the_codec_its_video_came_in(
     await _unload(hass, entry)
 
 
+@pytest.mark.parametrize("keyframe", [1, 3])
 async def test_a_detection_without_a_thumbnail_shows_its_trigger_frame(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    keyframe: int,
 ) -> None:
     """Most pushes carry no thumbnail: the trigger frame covers them."""
-    entry = await set_up_warm(hass, seed_warm_cache)
+    calls: list[int] = []
+    real = Station.async_trigger_frame
+
+    async def counting(self: Station, path: str, *args: Any, **kwargs: Any) -> bytes:
+        calls.append(kwargs.get("keyframe_number", 1))
+        return await real(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(Station, "async_trigger_frame", counting)
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_REFRESH_KEYFRAME: keyframe})
     entity_id = _camera_id(hass)
 
     entry.runtime_data.router.handle(
@@ -1074,6 +1086,7 @@ async def test_a_detection_without_a_thumbnail_shows_its_trigger_frame(
     assert image is not None and image.startswith(FOUR_K_JPEG_PREFIX)
     state = hass.states.get(entity_id)
     assert state is not None and state.attributes[ATTR_IMAGE_SOURCE] == "trigger_frame"
+    assert calls == [keyframe]
     assert _commands(fake_station, 1308) == 0
     await _unload(hass, entry)
 

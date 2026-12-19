@@ -56,6 +56,7 @@ from custom_components.eufy_home_security import history, recording_match, recor
 from custom_components.eufy_home_security.const import (
     CONF_CAMERA_IMAGE,
     CONF_EVENT_VIDEOS,
+    CONF_REFRESH_KEYFRAME,
     DOMAIN,
     FFMPEG_DECODE_TIMEOUT_SECONDS,
     MATCHED_FRAME_WAIT_SECONDS,
@@ -1612,23 +1613,29 @@ def _recorded_activity(entry: MockConfigEntry) -> None:
     )
 
 
+@pytest.mark.parametrize("keyframe", [1, 3])
 async def test_activity_and_detection_share_one_recording_frame(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
+    keyframe: int,
 ) -> None:
     """An outstanding detection and a count for its clip need one frame retrieval."""
-    calls: list[str] = []
+    calls: list[tuple[str, int]] = []
     real = Station.async_trigger_frame
 
     async def counting(self: Station, path: str, *args: Any, **kwargs: Any) -> bytes:
-        calls.append(path)
+        calls.append((path, kwargs.get("keyframe_number", 1)))
         return await real(self, path, *args, **kwargs)
 
     monkeypatch.setattr(Station, "async_trigger_frame", counting)
-    entry = await _set_up(hass, seed_warm_cache, {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value})
+    entry = await _set_up(
+        hass,
+        seed_warm_cache,
+        {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value, CONF_REFRESH_KEYFRAME: keyframe},
+    )
     try:
         started = _start()
         record_id = fake_station.add_detection_recording(
@@ -1640,6 +1647,7 @@ async def test_activity_and_detection_share_one_recording_frame(
         await _settled(hass, entry, timeout=12)
         assert _snapshots(entry).shows_frame_of(SYNTHETIC.camera_sn, record_id)
         assert len(calls) == 1
+        assert calls[0][1] == keyframe
         assert len(_stills(hass)) == 1
     finally:
         await _unload(hass, entry)
@@ -1900,19 +1908,21 @@ async def test_activity_uses_latest_coalesced_observation(
         await _unload(hass, entry)
 
 
+@pytest.mark.parametrize("keyframe", [1, 3])
 async def test_late_detection_reuses_activity_frame(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
+    keyframe: int,
 ) -> None:
     """A late detection reuses the frame and retains normal detection history."""
-    calls: list[str] = []
+    calls: list[tuple[str, int]] = []
     real = Station.async_trigger_frame
 
     async def counting(self: Station, path: str, *args: Any, **kwargs: Any) -> bytes:
-        calls.append(path)
+        calls.append((path, kwargs.get("keyframe_number", 1)))
         return await real(self, path, *args, **kwargs)
 
     monkeypatch.setattr(Station, "async_trigger_frame", counting)
@@ -1920,7 +1930,7 @@ async def test_late_detection_reuses_activity_frame(
     entry = await _set_up(
         hass,
         seed_warm_cache,
-        {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value},
+        {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value, CONF_REFRESH_KEYFRAME: keyframe},
     )
     snapshots = _snapshots(entry)
     device_sn = SYNTHETIC.camera_sn
@@ -1934,6 +1944,7 @@ async def test_late_detection_reuses_activity_frame(
 
         assert snapshots.shows_frame_of(device_sn, record_id)
         assert len(calls) == 1
+        assert calls[0][1] == keyframe
         assert not _stills(hass)
 
         image = snapshots.image_for(device_sn)

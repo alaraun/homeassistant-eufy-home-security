@@ -15,7 +15,7 @@ sit in nine collapsible sections.
 | Camera activity polling | Enable fast camera activity polling | Off | Check camera and supported motion sensor activity more frequently; see [Optional faster camera activity polling](#optional-faster-camera-activity-polling) |
 | | Activity polling interval (seconds) | 10 | 1–44 seconds when enabled; HomeBases and continuously connected standalone cameras |
 | Camera images | Event image | Thumbnail, then HD | What a detection, **Refresh event image** and Recording Activity show; see [Camera images](#camera-images) |
-| | Refresh event image keyframe | 1 | 1–5. Selects the keyframe for Refresh event image and automatic Recording Activity refreshes unless Event image is Thumbnail only. Later keyframes take longer and can delay image fetches for other cameras on the same HomeBase. Short recordings use their last keyframe; detection images are unchanged |
+| | Event image keyframe | 1 | 1–5. Selects the stored recording's HD keyframe for Detection, Recording Activity and Refresh event image. Later keyframes take longer and can delay image fetches for other cameras on the same HomeBase. Short recordings use their last keyframe; thumbnails, cloud push pictures and live captures are unchanged |
 | | Live snapshot for cameras without a detection image | Off | A camera with live video and without a detection image takes one live still, at most every 5 min. Wakes battery cameras |
 | | Capture live image at full resolution | Off | **Capture live image** waits until the stream reaches the camera's full resolution and shows that picture, not the first, smaller one a woken camera sends (a T8170 starts at 1280×720). Takes longer, at most 30 s more, and keeps a battery camera awake that long. Image fetches for other cameras on the same HomeBase wait meanwhile |
 | Live view and recording | Sessions per HomeBase | 6 | 2–9. Connections Home Assistant holds to each HomeBase; each live view beyond the first needs one |
@@ -468,7 +468,7 @@ another still to the event history. Thumbnail-only mode is unchanged.
 
 | Choice | A detection shows |
 |---|---|
-| Thumbnail, then HD | the 640×360 thumbnail, then the first frame of the event's recording, at the recording's resolution |
+| Thumbnail, then HD | the 640×360 thumbnail, then the selected keyframe of the event's recording, at the recording's resolution |
 | Thumbnail only | the thumbnail |
 | HD only | the recording's frame only; nothing for an event without a recording |
 
@@ -478,7 +478,7 @@ camera.
 A HomeBase 2 detection arrives by [Cloud push](#cloud-push), which names no recording.
 Home Assistant then looks for the camera's recording that started within 10 s of the
 detection (else the one running at its time) and, once that recording has finished,
-shows its first frame as the HD image (Thumbnail, then HD and HD only, with no
+shows its selected keyframe as the HD image (Thumbnail, then HD and HD only, with no
 thumbnail before it; Thumbnail only shows none). The recording is found about the
 camera's clip length plus 30 s after the detection's time, and the search ends 3
 minutes after that time; fetching the frame adds a few seconds. With no such recording
@@ -515,14 +515,14 @@ wake costs battery), and the choice works like this:
 | **Refresh event image** | HomeBase camera: the newest event the HomeBase recorded for that camera in the last 7 days (the HomeBase is not searched further back), per the Event image choice; with no event in that window the image stays. Standalone camera: its newest event thumbnail | HomeBase camera: no. Standalone camera: yes |
 | **Capture live image** | what the camera sees now; only a camera whose live image the library takes (live video, over a WebRTC live call too; [devices.md](devices.md#other-models)) | yes |
 
-The **Refresh event image keyframe** option selects which keyframe of the stored
-recording **Refresh event image** and automatic Recording Activity refreshes show
-(unless Event image is Thumbnail only): 1, the default, is the first. Keyframe
-spacing depends on camera and recording, so a numbered keyframe is not a fixed
-second. Each later keyframe plays more of the recording: the refresh takes longer
-(about 2.4 s more for keyframe 5 on a HomeBase 2), and image fetches for other
-cameras on the same HomeBase wait meanwhile. A recording with fewer keyframes uses
-its last one. Detection images always use the first keyframe.
+The **Event image keyframe** option selects which keyframe of a stored HomeBase
+recording provides the HD event image for Detection, Recording Activity and
+**Refresh event image**: 1, the default, is the first. Keyframe spacing depends on
+camera and recording, so a numbered keyframe is not a fixed second. Each later
+keyframe plays more of the recording: retrieval takes longer (about 2.4 s more
+for keyframe 5 on a HomeBase 2), and image fetches for other cameras on the same
+HomeBase wait meanwhile. A recording with fewer keyframes uses its last one.
+Thumbnails, cloud push pictures and live captures are unchanged.
 
 Event pictures protected by the eufy app's **Video Encryption** (Local Advanced
 Encryption) cannot be shown: the camera keeps its previous image, and a repair names
@@ -1010,7 +1010,7 @@ cloud push.
   [Camera images](#camera-images)). Not with the Event image
   choice HD only. Declared from the eufy app's behaviour, not tested on a HomeBase 2.
 - A HomeBase 2 detection's recording is found by camera and time once it has finished:
-  then its first frame replaces the event image and, with **Save event videos**, its
+  then its selected keyframe replaces the event image and, with **Save event videos**, its
   video is copied ([Camera images](#camera-images)). Not tested on a HomeBase 2.
 - A standalone camera's detection image follows [Camera images](#camera-images):
   each detection wakes the camera.
