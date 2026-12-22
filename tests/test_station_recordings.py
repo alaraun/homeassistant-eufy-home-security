@@ -13,7 +13,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 from conftest import (
@@ -686,6 +686,192 @@ async def test_another_cameras_ref_and_cursor_are_refused_and_a_row_without_a_re
     assert page["error"]["code"] == "invalid_format"
     assert _videos(hass) == []
     await _unload(hass, entry)
+
+
+# ── history days ─────────────────────────────────────────────────────────────
+
+
+def _compact(day: date) -> str:
+    return day.strftime("%Y%m%d")
+
+
+def _month_of(day: date) -> str:
+    return day.strftime("%Y-%m")
+
+
+def _dates_queried(fake_station: FakeStation) -> list[tuple[str, str]]:
+    """The (start, end) of every calendar query the station received, in order."""
+    return [
+        (str(q["payload"]["start_date"]), str(q["payload"]["end_date"]))
+        for q in fake_station.history_date_queries
+    ]
+
+
+async def _days(client: MockHAClientWebSocket, entity_id: str, month: Any) -> dict[str, Any]:
+    return await _ws(client, station_recordings.WS_DAYS, entity_id=entity_id, month=month)
+
+
+async def test_the_days_of_a_month_with_history_come_from_one_station_query(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The month from its first day to today, or a past month to its last day, in one
+    station-wide query; days the station answers without activity are left out."""
+    today = dt_util.now().date()
+    first = today.replace(day=1)
+    before = first - timedelta(days=1)
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    entity_id = _camera(hass)
+
+    fake_station.history_date_items = [
+        {"days": _compact(today), "count": 2},
+        {"days": _compact(first), "count": 0},
+    ]
+    reply = await _days(client, entity_id, _month_of(today))
+    assert reply["result"] == {"supported": True, "days": [today.isoformat()]}
+    assert _dates_queried(fake_station) == [(_compact(first), _compact(today))]
+
+    fake_station.history_date_items = [
+        {"days": _compact(before), "count": 1},
+        {"days": _compact(before.replace(day=15)), "count": 0},
+        {"days": _compact(before.replace(day=1)), "count": 4},
+    ]
+    reply = await _days(client, entity_id, _month_of(before))
+    assert reply["result"]["days"] == [before.replace(day=1).isoformat(), before.isoformat()]
+    assert _dates_queried(fake_station)[-1] == (_compact(before.replace(day=1)), _compact(before))
+    await _unload(hass, entry)
+
+
+async def test_the_days_of_a_month_are_reused_for_a_minute_and_a_later_month_asks_nothing(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second request within ``LIST_CACHE_SECONDS`` is answered without a query; once
+    it expired, the station is asked again. A month after today has no days."""
+    today = dt_util.now().date()
+    fake_station.history_date_items = [{"days": _compact(today), "count": 1}]
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    entity_id = _camera(hass)
+    month = _month_of(today)
+
+    first = await _days(client, entity_id, month)
+    again = await _days(client, entity_id, month)
+    assert first["result"] == again["result"] == {"supported": True, "days": [today.isoformat()]}
+    assert len(fake_station.history_date_queries) == 1
+
+    fake_station.history_date_items = []
+    _expire_listings(monkeypatch)
+    assert (await _days(client, entity_id, month))["result"]["days"] == []
+    assert len(fake_station.history_date_queries) == 2
+
+    later = (today.replace(day=28) + timedelta(days=5)).replace(day=1)
+    reply = await _days(client, entity_id, _month_of(later))
+    assert reply["result"] == {"supported": True, "days": []}
+    assert len(fake_station.history_date_queries) == 2
+    await _unload(hass, entry)
+
+
+class _DaysStation:
+    """A stand-in station for the history days: its serial, always connected, fixed days."""
+
+    def __init__(self, serial: str, days: list[date]) -> None:
+        self.serial = serial
+        self.connected = True
+        self.days = days
+        self.queries = 0
+
+    async def async_list_history_dates(
+        self, start_date: date, end_date: date, *, timeout: float | None = None
+    ) -> list[date]:
+        self.queries += 1
+        return self.days
+
+
+async def test_history_days_are_reused_per_station_never_across_stations(
+    hass: HomeAssistant,
+) -> None:
+    """Cameras on two HomeBases each get their own station's days for the same range;
+    a second camera on the same HomeBase reuses its answer."""
+    manager = station_recordings.StationRecordings(hass, cast(Any, None), cast(Any, None))
+    first, second = (
+        _DaysStation(SYNTHETIC.station_sn, [date(2026, 12, 1)]),
+        _DaysStation(HOMEBASE_2_SN, [date(2026, 12, 2)]),
+    )
+
+    def camera(station: _DaysStation, device_sn: str) -> Any:
+        return station_recordings._Camera(
+            "camera.stand_in", cast(Any, None), cast(Any, station), device_sn, manager
+        )
+
+    start, end = date(2026, 12, 1), date(2026, 12, 31)
+    assert await manager.async_history_days(camera(first, SYNTHETIC.camera_sn), start, end) == [
+        date(2026, 12, 1)
+    ]
+    assert await manager.async_history_days(camera(second, OTHER_SN), start, end) == [
+        date(2026, 12, 2)
+    ]
+    assert await manager.async_history_days(camera(first, OTHER_SN), start, end) == [
+        date(2026, 12, 1)
+    ]
+    assert (first.queries, second.queries) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (DeviceTimeoutError("no answer"), "unavailable"),
+        (AccountRejectedError(1306, -104), "account_rejected"),
+    ],
+)
+async def test_history_days_errors_name_what_failed(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    code: str,
+) -> None:
+    """A month that is no ``YYYY-MM`` is ``invalid_format`` and asks nothing;
+    ``not_found`` for an entity that is no camera of this integration; a library error
+    maps to the listing's codes (the sharing hint for -104); ``unavailable`` once the
+    entry is unloaded."""
+    entry = await _set_up(hass, seed_warm_cache)
+    coordinator = entry.runtime_data.coordinators[SYNTHETIC.station_sn]
+    client = await hass_ws_client(hass)
+    entity_id = _camera(hass)
+    month = _month_of(dt_util.now().date())
+
+    day = "2026-12-01"  # hygiene: ok (a day is no month)
+    for bad in ("2026-13", "2026-00", "2026-1", day, "2026-W05", "december", 202612, None):
+        reply = await _days(client, entity_id, bad)
+        assert reply["error"]["code"] == "invalid_format", bad
+    for other in ("camera.nowhere", panel_entity_id(hass)):
+        assert (await _days(client, other, month))["error"]["code"] == "not_found", other
+    assert fake_station.history_date_queries == []
+
+    async def failing(self: Station, *args: Any, **kwargs: Any) -> list[date]:
+        raise error
+
+    monkeypatch.setattr(Station, "async_list_history_dates", failing)
+    reply = await _days(client, entity_id, month)
+    assert reply["error"]["code"] == code
+    if code == "account_rejected":
+        hint = f"{errors.station_display_name(coordinator)} does not accept this eufy account"
+        assert reply["error"]["message"].startswith(hint)
+
+    await _unload(hass, entry)
+    assert (await _days(client, entity_id, month))["error"]["code"] == "unavailable"
 
 
 # ── fetch ────────────────────────────────────────────────────────────────────

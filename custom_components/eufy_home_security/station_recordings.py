@@ -1,6 +1,6 @@
 """A HomeBase's own recordings of a camera, listed and fetched on request, for the card.
 
-Three websocket commands and one view, registered once per Home Assistant instance:
+Four websocket commands and one view, registered once per Home Assistant instance:
 
 - ``eufy_home_security/recordings`` ``{entity_id, days?, limit?, before?, day?}`` lists
   the camera's recordings on the station's disk, newest first: start, end, length, size,
@@ -20,6 +20,12 @@ Three websocket commands and one view, registered once per Home Assistant instan
   (``more`` False). A listing or page is reused for ``LIST_CACHE_SECONDS`` per camera
   and arguments, and identical queries in flight share one. A standalone camera keeps no
   recordings on a station: ``supported`` False, nothing is queried.
+- ``eufy_home_security/recordings/days`` ``{entity_id, month}`` answers the days of one
+  month (``YYYY-MM``, up to today) that hold history on the camera's station, as
+  ``YYYY-MM-DD`` (``Station.async_list_history_dates``, one query). The query is
+  station-wide: a day can hold only another device's or a sensor's history, and rows
+  without video count. Reused for ``LIST_CACHE_SECONDS`` per station and range; a month
+  after today asks nothing. A standalone camera: ``supported`` False, nothing is queried.
 - ``eufy_home_security/recordings/fetch`` ``{entity_id, ref}`` stores one recording in
   the event history exactly as the event-videos sync does
   (``recordings.StoredRecordings``: same name, same Store, so the sync never fetches it
@@ -52,6 +58,7 @@ Serials, paths, record ids and refs are never logged.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import logging
 import time
 from collections import OrderedDict
@@ -110,6 +117,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 WS_LIST: Final = f"{DOMAIN}/recordings"
+WS_DAYS: Final = f"{DOMAIN}/recordings/days"
 WS_FETCH: Final = f"{DOMAIN}/recordings/fetch"
 WS_PLAY: Final = f"{DOMAIN}/recordings/play"
 THUMB_URL: Final = "/api/" + DOMAIN + "/recording_thumb/{entity_id}/{ref}"
@@ -229,6 +237,8 @@ class StationRecordings:
         self.plays = plays
         self._listings: dict[_ListKey, tuple[float, Page]] = {}
         self._listing: dict[_ListKey, asyncio.Task[Page]] = {}
+        # Per (station serial, first day, last day): when asked and the days with history.
+        self._days: dict[tuple[str, date, date], tuple[float, list[date]]] = {}
         self._thumbs: OrderedDict[tuple[str, str], bytes] = OrderedDict()
         # Per (camera, ref): the row's record id and start, so a stored file is found
         # while the station is silent.
@@ -327,6 +337,33 @@ class StationRecordings:
         for row in reversed(page.rows):
             self._remember(camera, row)
         return page
+
+    async def async_history_days(self, camera: _Camera, start: date, end: date) -> list[date]:
+        """The days from ``start`` to ``end`` (both included) with any history on the
+        camera's station, whichever device or sensor it is of; reused per station."""
+        key = (camera.station.serial, start, end)
+        cached = self._days.get(key)
+        if cached is not None and _clock() - cached[0] < LIST_CACHE_SECONDS:
+            return cached[1]
+        if not camera.station.connected:
+            raise RecordingError(ERR_UNAVAILABLE, "The HomeBase is not connected")
+        try:
+            async with asyncio.timeout(LIST_TIMEOUT_SECONDS):
+                days = await camera.station.async_list_history_dates(start, end)
+        except AccountRejectedError as err:
+            raise _account_refused(camera) from err
+        except (EufySecurityError, TimeoutError) as err:
+            _LOGGER.debug(
+                "History days of %s: query failed (%s)",
+                redact_serial(camera.station.serial),
+                type(err).__name__,
+            )
+            raise RecordingError(ERR_UNAVAILABLE, "The HomeBase did not answer") from err
+        now = _clock()
+        for old in [k for k, (at, _) in self._days.items() if now - at >= LIST_CACHE_SECONDS]:
+            del self._days[old]
+        self._days[key] = (now, days)
+        return days
 
     def _remember(self, camera: _Camera, row: HistoryRecord) -> None:
         """Note ``row``'s record id and start under its ref, the oldest dropped past
@@ -614,6 +651,14 @@ def _days_to(day: date) -> int:
     return min(max(back, MIN_LIST_DAYS), MAX_LIST_DAYS)
 
 
+def _month(value: Any) -> date:
+    """The first day of a ``YYYY-MM`` month."""
+    try:
+        return date.fromisoformat(f"{value}-01")
+    except ValueError as err:
+        raise vol.Invalid("expected a month as YYYY-MM") from err
+
+
 def _default_days(entry: EufyConfigEntry) -> int:
     value = entry.options.get(CONF_EVENT_HISTORY_DAYS, DEFAULT_EVENT_HISTORY_DAYS)
     days = value if isinstance(value, int) and not isinstance(value, bool) else 1
@@ -672,6 +717,37 @@ async def _ws_list(
             "more": page.more,
             "next": page.next,
         },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_DAYS,
+        vol.Required(ATTR_ENTITY_ID): cv.entity_id,
+        vol.Required("month"): _month,
+    }
+)
+@websocket_api.async_response
+async def _ws_days(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The days of one month, up to today, with any history on the camera's station."""
+    try:
+        camera = _camera(hass, msg[ATTR_ENTITY_ID])
+        if camera.station.is_standalone:
+            connection.send_result(msg["id"], {"supported": False, "days": []})
+            return
+        start: date = msg["month"]
+        last = start.replace(day=calendar.monthrange(start.year, start.month)[1])
+        end = min(last, dt_util.now().date())
+        days = (
+            await camera.recordings.async_history_days(camera, start, end) if start <= end else []
+        )
+    except RecordingError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(
+        msg["id"], {"supported": True, "days": [day.isoformat() for day in days]}
     )
 
 
@@ -780,6 +856,7 @@ def async_setup(hass: HomeAssistant) -> None:
         return
     hass.data[_REGISTERED] = True
     websocket_api.async_register_command(hass, _ws_list)
+    websocket_api.async_register_command(hass, _ws_days)
     websocket_api.async_register_command(hass, _ws_fetch)
     websocket_api.async_register_command(hass, _ws_play)
     hass.http.register_view(RecordingThumbView())
