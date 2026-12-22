@@ -329,7 +329,7 @@
         "abort": {
           "entry_not_loaded": "The eufy account or this device is not loaded in Home Assistant right now. Wait until it has finished loading, then open this repair again.",
           "reset_failed": "Home Assistant could not allow another key fetch, so nothing changed and this repair stays open. Try again later.",
-          "override_no_rejected_reply": "Home Assistant has no rejected answer from this device to check the keys against: the device has not answered since the integration started. Nothing changed. Start a live view of it or capture an image (a battery camera, doorbell or lock on its own connects only then), or wait until Home Assistant has tried it again, then open this repair again.",
+          "override_no_rejected_reply": "Home Assistant has no rejected answer from this device to check the keys against: the device has not answered since the integration started. Nothing changed. Send it a command, change one of its settings, start a live view of it or capture an image (a battery camera, doorbell or lock on its own connects only for one of these), or wait until Home Assistant has tried it again, then open this repair again.",
           "override_not_ecies": "This device uses an older connection method, for which Home Assistant cannot check whether a key fits. Nothing changed.",
           "override_named_key_works": "eufy's key for this device works (again), so there is nothing to replace. Nothing changed. Open this repair again and choose to fetch eufy's key once more.",
           "override_no_matching_key": "None of the owner's keys fits this device. Nothing changed. What is left to try is removing the device in the eufy app and adding it again.",
