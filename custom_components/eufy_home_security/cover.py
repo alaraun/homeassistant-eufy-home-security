@@ -10,12 +10,13 @@ The state is the library's door state, followed on the door's ``GarageDoorChange
 nothing is polled for it. Open and close start the library's door command as a
 background task of the entry and return at once: the door shows opening or closing from
 the library's events until the door's next report. The camera takes one door command at
-a time: while one waits, the same command of the same door does nothing, and any other
-command of either door is refused before anything is sent; only an unload ends the wait.
-The library reads the door's state from the camera before each command, so the door's
-own state decides: a door that reads the asked state gets no command. A command that
-ends without the asked state (the door reported another state, the read or the report
-did not come, the camera refused it, or the read found the position unknown) logs one
+a time: while one runs (its read or its wait for the report), the same command of the
+same door does nothing, and any other command of either door is refused before anything
+is sent; only an unload ends the wait. The library reads the door's state from the
+camera before each command, so the door's own state decides: a door that reads the
+asked state gets no command. A command that ends without the asked state (the door
+reported another state, the read, the camera's answer to the command or the report did
+not come, the camera refused it, or the read found the position unknown) logs one
 warning, and the door shows the state it reports. A door shown with an unknown position
 refuses open and close before anything is sent: the eufy app's "operate" command, which
 runs the motor whichever way, is not offered.
