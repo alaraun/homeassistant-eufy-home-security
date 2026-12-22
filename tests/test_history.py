@@ -999,3 +999,25 @@ async def test_the_folder_command_refuses_other_entities_and_an_unloaded_account
 
     assert not other["success"] and other["error"]["code"] == "not_found", other
     assert not unloaded["success"] and unloaded["error"]["code"] == "unavailable", unloaded
+
+
+async def test_the_folder_command_answers_a_user_who_is_not_an_admin(
+    hass: HomeAssistant,
+    hass_ws_client: Any,
+    hass_read_only_access_token: str,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A dashboard user without admin rights gets the folder too: the card asks for every
+    user that can browse the media folder."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    camera = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, "camera")
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id({"type": history.WS_HISTORY_FOLDER, "entity_id": camera})
+    reply = await client.receive_json()
+    await client.close()
+
+    assert reply["success"], reply
+    assert reply["result"] == {"folder": CAMERA_NAME}
+    await _unload(hass, entry)
