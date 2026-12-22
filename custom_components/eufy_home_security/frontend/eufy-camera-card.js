@@ -3816,7 +3816,16 @@ class EufyCameraCard extends HTMLElement {
       : `${hShown.length ? `<div class="hstrip${/[^\d\s.:]/.test(clockTime(this._hass, new Date(2000, 0, 1, 22, 5))) ? ' wide' : ''}" data-tab="${this._htab}-${hf.pic ? 'p' : ''}${hf.vid ? 'v' : ''}">${hShown.map(histTile).join('')}${hMore}</div>` : `<div class="hmsg">${escapeHtml(hEmpty)}</div>`}`;
     // The open calendar covers the bar and the list, which are inert meanwhile
     const hBody = sOpen ? stationBody : localBody;
-    const histBody = this._hcal && this._hcal.tab === this._htab ? `<div class="hcov" inert>${hBar}${hBody}</div>${this._calHtml()}` : `${hBar}${hBody}`;
+    const calHere = !!this._hcal && this._hcal.tab === this._htab;
+    const histBody = calHere ? `<div class="hcov" inert>${hBar}${hBody}</div>${this._calHtml()}` : `${hBar}${hBody}`;
+    // A calendar whose sub-tab is no longer shown (a listing refresh dropped the last preset) is dropped, its late
+    // answers too; focus inside it moves to the day button
+    if (this._hcal && !calHere) {
+      const a = this.shadowRoot.activeElement, back = !!a && !!a.closest && !!a.closest('.hcal');
+      this._hcal = null;
+      this._hcalSeq += 1;
+      if (back) Promise.resolve().then(() => this._focus('hday'));
+    }
     const setMark = setOpen ? '' : (rows.some(r => r.st.status === 'failed') ? 'err' : (rows.some(r => r.staged || r.st.status === 'pending') ? 'stg' : ''));
     // Without the header, Cancel / Set overlay the section tabs' right end while something is staged
     const lower = !showHist && !hasSet ? '' : `
