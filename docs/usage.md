@@ -697,8 +697,9 @@ from then on is copied into the event history as an MP4:
 
 Whatever the option, the recordings a HomeBase keeps for a camera are listed on
 request (the camera card's **Station** list, over the websocket commands
-`eufy_home_security/recordings`, `eufy_home_security/recordings/play` and
-`eufy_home_security/recordings/fetch`). Each can be played or saved:
+`eufy_home_security/recordings`, `eufy_home_security/recordings/days`,
+`eufy_home_security/recordings/play` and `eufy_home_security/recordings/fetch`). Each
+can be played or saved:
 
 - **Play** streams the recording to the viewer and saves nothing. Home Assistant
   repackages the recording's video and sound into HLS in memory (no re-encoding,
