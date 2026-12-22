@@ -514,7 +514,7 @@ another still to the event history. Thumbnail-only mode is unchanged.
 
 | Choice | A detection shows |
 |---|---|
-| Thumbnail, then HD | the 640×360 thumbnail, then the selected keyframe of the event's recording, at the recording's resolution |
+| Thumbnail, then HD | the 640×360 thumbnail, then the event recording's keyframe set by **Event image keyframe**, at the recording's resolution |
 | Thumbnail only | the thumbnail |
 | HD only | the recording's frame only; nothing for an event without a recording |
 
@@ -569,6 +569,14 @@ keyframe plays more of the recording: retrieval takes longer (about 2.4 s more
 for keyframe 5 on a HomeBase 2), and image fetches for other cameras on the same
 HomeBase wait meanwhile. A recording with fewer keyframes uses its last one.
 Thumbnails, cloud push pictures and live captures are unchanged.
+
+On a HomeBase 3 over the LAN, a finished recording's keyframe 1 took a median of
+0.7 s and keyframe 3 1.3 s (five recordings). On the three recordings with a fifth
+keyframe, keyframe 5 took a median of 2.8 s (at most 3.1 s), 1.3 to 2.3 s more than
+keyframe 1 of the same recording. One set of measurements. In the HD image modes a
+HomeBase 3 detection asks for its frame while the recording is still being written,
+which was not measured; Home Assistant gives up on a detection's frame retrieval
+after 45 s.
 
 Event pictures protected by the eufy app's **Video Encryption** (Local Advanced
 Encryption) cannot be shown: the camera keeps its previous image, and a repair names
