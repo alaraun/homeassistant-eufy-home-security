@@ -763,24 +763,26 @@ async def test_diagnostics_list_the_lock_under_unserved_devices(
     assert LOCK_SN not in str(data)
 
 
+@pytest.mark.parametrize("service", ["unlock", "lock"], ids=["other_state", "state_shown"])
 async def test_the_lock_is_available_and_a_command_while_its_connection_is_down_is_refused(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     clouds: dict[str, FakeCloud],
     accounts: list[RecordingMqttAccount],
+    service: str,
 ) -> None:
-    """Before any change of its broker connection it is available; an unlock while the
-    account serves it no connection yet is the library's refusal, mapped, not a silent
-    skip, and leaves the shown state as it was."""
+    """Before any change of its broker connection it is available; a command while the
+    account serves it no connection yet, also one for the locked state it shows, is the
+    library's refusal, mapped, not a silent skip, and leaves the shown state as it was."""
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
     await set_up_account(hass, hass_storage, clouds, cloud)
     await start_fetch_done(hass, cloud)
 
     shown = state_of(hass, lock_id(hass))
-    assert shown not in (STATE_UNAVAILABLE, None)
+    assert shown == HALockState.LOCKED
     with pytest.raises(HomeAssistantError) as raised:
         await hass.services.async_call(
-            LOCK_DOMAIN, "unlock", {ATTR_ENTITY_ID: lock_id(hass)}, blocking=True
+            LOCK_DOMAIN, service, {ATTR_ENTITY_ID: lock_id(hass)}, blocking=True
         )
     assert raised.value.translation_key == EXC_LOCK_UNREACHABLE
     assert accounts[0].requests == []

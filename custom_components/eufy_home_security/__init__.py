@@ -433,7 +433,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     }
     # Each station's storage record, on a schedule of its own (see storage.py). Not for
     # a station that connects on demand: a storage read is a P2P command, every
-    # command wakes a battery camera, and a 30-minute timer would wake it 48 times a
+    # command wakes a battery device, and a 30-minute timer would wake it 48 times a
     # day. It gets no storage entities (storage.forget_unscheduled removes earlier rows);
     # every consumer of this dict tolerates a station missing from it.
     storage: dict[str, StorageCoordinator] = {

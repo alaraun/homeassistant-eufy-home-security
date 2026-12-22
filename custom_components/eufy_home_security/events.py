@@ -30,13 +30,13 @@ shows or what the user must be told:
   asks for a fresh read, plus a storage read when the last one failed or never
   happened. A session closed by this integration (``CLOSED``), put to sleep after a
   command (``IDLE``) or lost while Home Assistant stops is not an outage. A station
-  that connects on demand (a battery camera without a HomeBase) holds no session
-  between commands, so its connection events never touch availability: that follows
-  the cached state and ``SubDeviceState.online``. A session lost to a rejected key
-  raises the station's key-rejected issue, one lost to a key eufy serves unusable
-  (``CipherUnusableError``) its key-unusable issue, one lost to a handshake reply the
-  library does not read (``UnsupportedConnInitError``) its connection-unsupported
-  issue, and a restored one clears them.
+  that connects on demand (a battery camera or lock without a HomeBase) holds no
+  session between commands, so its connection events never touch availability: that
+  follows the cached state and ``SubDeviceState.online``. A session lost to a
+  rejected key raises the station's key-rejected issue, one lost to a key eufy serves
+  unusable (``CipherUnusableError``) its key-unusable issue, one lost to a handshake
+  reply the library does not read (``UnsupportedConnInitError``) its
+  connection-unsupported issue, and a restored one clears them.
   One lost for a key the cloud does not hold (``CREDENTIALS_UNAVAILABLE``) raises the
   station's cipher-unavailable issue (cipher-key-missing for a keyless answer), which
   a restored session clears too.
