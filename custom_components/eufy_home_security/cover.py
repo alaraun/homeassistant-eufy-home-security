@@ -43,6 +43,7 @@ from eufy_home_security import (
     CommandRejectedError,
     DeviceTimeoutError,
     DoorNotMovedError,
+    DoorStateReadError,
     DoorStateUnknownError,
     EufySecurityError,
     GarageDoor,
@@ -277,14 +278,22 @@ class EufyGarageDoor(EufyPushAvailability, EufyDeviceEntity, CoverEntity):
                 action,
                 err.state,
             )
+        except DoorStateReadError:
+            # A DeviceTimeoutError (no answer, station unreachable or link lost during the
+            # read): caught first, as only this one says nothing was sent.
+            _LOGGER.warning(
+                "%s: the door's state read before the %s command got no answer or the camera "
+                "could not be reached, so no command was sent; it shows its last reported "
+                "position",
+                self.entity_id,
+                action,
+            )
         except DeviceTimeoutError:
-            # The library raises it for its state read before the command, for a command
-            # the camera did not acknowledge, and for the door's report after it; the
-            # type does not tell them apart.
+            # After the send: the camera did not acknowledge the command, or the door
+            # sent no report after it; the type does not tell the two apart.
             _LOGGER.warning(
                 "%s: no answer in time for the %s command: the camera did not answer the "
-                "state read before it (no command was sent), or did not answer the command, "
-                "or the door reported no new position after it; it shows its last "
+                "command, or the door reported no new position after it; it shows its last "
                 "reported position",
                 self.entity_id,
                 action,

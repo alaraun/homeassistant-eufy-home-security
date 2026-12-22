@@ -38,9 +38,12 @@ from eufy_home_security import (
     DevicesChanged,
     EufySecurity,
     EventSource,
+    LockBatteryChanged,
+    LockStateSource,
     SecurityEvent,
     ServedByOtherAccountError,
     StationClaims,
+    UnsupportedError,
     entity_unique_id,
     redact_serial,
 )
@@ -61,22 +64,36 @@ from eufy_home_security.testing.mqtt import FakeMqttBroker, FakeMqttLock, make_m
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockState as HALockState
+from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_RESTORED, STATE_UNAVAILABLE
+from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
+    ATTR_ENTITY_ID,
+    ATTR_RESTORED,
+    ATTR_UNIT_OF_MEASUREMENT,
+    PERCENTAGE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityCategory,
+)
 from homeassistant.core import CoreState, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import DATA_DISPATCHER, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.eufy_home_security import errors, runtime
+from custom_components.eufy_home_security import detections, errors, runtime
+from custom_components.eufy_home_security import entity as entity_module
 from custom_components.eufy_home_security import lock as lock_platform
 from custom_components.eufy_home_security.const import (
+    BATTERY_KEY,
     CONNECTION_LOSS_GRACE_SECONDS,
     DOMAIN,
     EXC_LOCK_SERVED_BY_NO_ACCOUNT,
@@ -101,6 +118,8 @@ WEBRTC_LOCK_SN: Final = "T8532P5000000001"
 # The lock-state parameter of a lock that is its own station (library guide, Locks).
 LOCK_STATE_PARAM: Final = 6000
 LOCKED: Final = "4"
+# The battery parameter of a lock without a camera on its own (library guide, Locks).
+LOCK_BATTERY_PARAM: Final = 6001
 # A lock push reporting a mechanical fault.
 JAMMED_PUSH: Final = 517
 # A second account of the same Home Assistant, and an owner that is neither account.
@@ -1054,6 +1073,232 @@ async def test_an_unlock_over_the_broker_is_confirmed_by_the_locks_report(
         await broker.async_stop()
 
 
+def battery_id(hass: HomeAssistant, serial: str = LOCK_SN) -> str:
+    return entity_id_for(hass, SENSOR_DOMAIN, serial, BATTERY_KEY)
+
+
+def battery_lock(level: str) -> dict[str, Any]:
+    """A Wi-Fi lock whose device-list entry names ``level`` as its battery level."""
+    lock = wifi_lock()
+    lock["params"] = [
+        *lock["params"],
+        {"param_type": LOCK_BATTERY_PARAM, "param_value": level, "update_time": 1.7e9},
+    ]
+    return lock
+
+
+async def test_a_station_less_lock_shows_its_battery_level_and_keeps_it_over_a_restart(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A battery sensor on the lock's own device shows the device list's level; after a
+    reload with no device-list fetch it shows the level the library kept in its cache."""
+    del accounts
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass, cloud)
+
+    entity_id = battery_id(hass)
+    assert state_of(hass, entity_id) == "55"
+    attributes = state_attributes(hass, entity_id)
+    assert attributes[ATTR_DEVICE_CLASS] == "battery"
+    assert attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, LOCK_SN), entry.entry_id)
+    row = er.async_get(hass).async_get(entity_id)
+    assert device is not None
+    assert row is not None
+    assert (row.device_id, row.config_entry_id) == (device.id, entry.entry_id)
+
+    async def no_fetch(self: EufySecurity) -> int:
+        del self
+        return 0
+
+    monkeypatch.setattr(EufySecurity, "async_refresh_cloud_state", no_fetch)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert state_of(hass, entity_id) == "55"
+
+
+async def test_a_station_less_lock_that_reported_no_level_shows_unknown(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """No battery level in the device list and no report: the sensor exists and shows
+    unknown, not unavailable."""
+    del accounts
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
+    await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass, cloud)
+
+    assert state_of(hass, battery_id(hass)) == STATE_UNKNOWN
+
+
+async def test_a_station_less_lock_the_library_gives_no_battery_gets_no_battery_sensor(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``EufySecurity.has_battery`` False for the lock: no battery sensor; the lock is
+    built as before."""
+    del accounts
+
+    def no_battery(self: EufySecurity, device_sn: str) -> bool:
+        del self
+        return device_sn != LOCK_SN
+
+    monkeypatch.setattr(EufySecurity, "has_battery", no_battery)
+    await set_up_account(
+        hass,
+        hass_storage,
+        clouds,
+        lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55")),
+    )
+
+    assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
+    unique_id = entity_unique_id(LOCK_SN, BATTERY_KEY)
+    assert er.async_get(hass).async_get_entity_id(SENSOR_DOMAIN, DOMAIN, unique_id) is None
+
+
+async def test_the_battery_sensor_follows_the_locks_report_over_the_broker(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lock's own status report over the broker names a new level: the sensor shows it
+    (``LockBatteryChanged``), the device list's older level before it."""
+    pki = make_mqtt_pki()
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    cloud.mqtt_answer = pki.register_answer()
+    broker = FakeMqttBroker(pki)
+    await broker.async_start()
+    lock = FakeMqttLock(
+        broker=broker,
+        serial=LOCK_SN,
+        product_code="T85L0",
+        owner_user_id=SYNTHETIC.account_id,
+        state_code=4,
+        battery=37,
+    )
+    lock.attach()
+    monkeypatch.setattr(
+        runtime,
+        "EufyMqttAccount",
+        functools.partial(EufyMqttAccount, port=broker.port, server_ca_pem=pki.ca_pem),
+    )
+    try:
+        entry = await set_up_account(hass, hass_storage, clouds, cloud)
+        account = entry.runtime_data.lock_mqtt
+        assert isinstance(account, EufyMqttAccount)
+        await account.async_wait_connected(5)
+        await broker.wait_for(lambda: any(t.endswith("/res") for _, t, _ in broker.subscriptions))
+        assert state_of(hass, battery_id(hass)) == "55"
+
+        await lock.async_report(4)
+        await wait_until(lambda: state_of(hass, battery_id(hass)) == "37")
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    finally:
+        await broker.async_stop()
+
+
+async def test_a_station_less_lock_with_an_unknown_battery_rule_gets_a_battery_sensor(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``EufySecurity.has_battery`` None (a model without a settings list): the sensor is
+    built and shows the device list's level."""
+    del accounts
+
+    def unknown(self: EufySecurity, device_sn: str) -> bool | None:
+        del self, device_sn
+        return None
+
+    monkeypatch.setattr(EufySecurity, "has_battery", unknown)
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass, cloud)
+
+    assert state_of(hass, battery_id(hass)) == "55"
+
+
+async def test_an_unloaded_entry_leaves_no_battery_listener(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """The battery sensor listens on its signal while loaded and not after the unload."""
+    del accounts
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    signal = detections.lock_battery_signal(entry.entry_id, LOCK_SN)
+    assert hass.data.get(DATA_DISPATCHER, {}).get(signal)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not hass.data.get(DATA_DISPATCHER, {}).get(signal)
+
+
+async def test_a_battery_sensor_of_a_lock_the_list_no_longer_names_shows_unknown(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``EufySecurity.lock_battery`` raises ``UnsupportedError`` (the latest list no longer
+    names the lock, the reload not run yet): the sensor shows unknown."""
+    del accounts
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass, cloud)
+    assert state_of(hass, battery_id(hass)) == "55"
+
+    def gone(self: EufySecurity, device_sn: str) -> None:
+        del self
+        raise UnsupportedError("not listed", device_sn=device_sn)
+
+    monkeypatch.setattr(EufySecurity, "lock_battery", gone)
+    async_dispatcher_send(
+        hass,
+        detections.lock_battery_signal(entry.entry_id, LOCK_SN),
+        LockBatteryChanged(device_sn=LOCK_SN, level=40, source=LockStateSource.CLOUD),
+    )
+    await hass.async_block_till_done()
+
+    assert state_of(hass, battery_id(hass)) == STATE_UNKNOWN
+
+
+async def test_the_station_less_battery_sensor_is_a_diagnostic_measurement(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """A measurement (long-term statistics) in the diagnostic category, as a station's
+    battery sensor."""
+    del accounts
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    await set_up_account(hass, hass_storage, clouds, cloud)
+    entity_id = battery_id(hass)
+
+    assert state_attributes(hass, entity_id)[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    row = er.async_get(hass).async_get(entity_id)
+    assert row is not None
+    assert row.entity_category is EntityCategory.DIAGNOSTIC
+
+
 # ── several entries listing one lock ─────────────────────────────────────────
 
 
@@ -1313,6 +1558,34 @@ def hand_over_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
+def battery_rows(hass: HomeAssistant, serial: str = LOCK_SN) -> list[tuple[str | None, str | None]]:
+    """(config entry, state) of each battery sensor row of ``serial``."""
+    unique_id = entity_unique_id(serial, BATTERY_KEY)
+    return [
+        (row.config_entry_id, state_of(hass, row.entity_id))
+        for row in er.async_get(hass).entities.values()
+        if row.platform == DOMAIN and row.domain == SENSOR_DOMAIN and row.unique_id == unique_id
+    ]
+
+
+def live_battery_entry_ids(hass: HomeAssistant, serial: str = LOCK_SN) -> list[str | None]:
+    """The config entry of each battery sensor row of ``serial`` an entity writes."""
+    return [
+        entry_id
+        for entry_id, state in battery_rows(hass, serial)
+        if state not in (None, STATE_UNAVAILABLE)
+    ]
+
+
+def sensor_add_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Home Assistant's errors adding a sensor entity (a unique id another entity holds)."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.ERROR and record.name == "homeassistant.components.sensor"
+    ]
+
+
 async def wait_for(event: asyncio.Event) -> None:
     async with asyncio.timeout(10):
         await event.wait()
@@ -1359,8 +1632,8 @@ async def test_the_lock_entry_adds_the_lock_once_the_stations_entry_dropped_its_
 ) -> None:
     """C's list drops the lock and A's reload (C released the claim) finishes while C still
     has its lock entity: C's discover not returned yet, C's reload not unloaded. A adds the
-    lock once C's entity is gone, not as a second entity of the same unique id; its own
-    entity removed later is not taken for another hand-over."""
+    lock and its battery sensor once C's entities are gone, not as second entities of the
+    same unique ids; its own entity removed later is not taken for another hand-over."""
     del accounts
     station_cloud, station_entry, lock_entry = await lock_and_station_entries(
         hass, hass_storage, clouds, fake_station
@@ -1387,6 +1660,8 @@ async def test_the_lock_entry_adds_the_lock_once_the_stations_entry_dropped_its_
     assert served_by(lock_entry) == {LOCK_SN: "mqtt"}
     assert lock_entry_ids(hass) == [lock_entry.entry_id]
     assert hand_over_errors(caplog) == []
+    assert live_battery_entry_ids(hass) == [lock_entry.entry_id]
+    assert sensor_add_errors(caplog) == []
 
     # Its entity going later, with A loaded, is no hand-over to act on.
     er.async_get(hass).async_remove(lock_id(hass))
@@ -1431,18 +1706,18 @@ async def test_the_stations_entry_adds_the_lock_once_the_lock_entry_dropped_its_
 
 
 def held_lock_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """The lock platform's warnings about a lock another entry's entity still holds."""
+    """The warnings about an entity of a lock another entry's entity still holds."""
     return [
         record.getMessage()
         for record in caplog.records
-        if record.name == "custom_components.eufy_home_security.lock"
+        if record.name == "custom_components.eufy_home_security.entity"
         and record.levelno == logging.WARNING
     ]
 
 
 @dataclass
 class _Later:
-    """A timer the lock platform scheduled: its delay, its action, whether it was cancelled."""
+    """A timer the hand-over wait scheduled: its delay, its action, whether it was cancelled."""
 
     delay: float
     action: Callable[[Any], None]
@@ -1450,8 +1725,9 @@ class _Later:
 
 
 def record_call_later(monkeypatch: pytest.MonkeyPatch) -> list[_Later]:
-    """The lock platform's ``async_call_later`` timers, run by the test instead of the clock
-    (moving the clock would also end Home Assistant's wait on a held unload)."""
+    """The lock platform's and the hand-over wait's ``async_call_later`` timers, run by the
+    test instead of the clock (moving the clock would also end Home Assistant's wait on a
+    held unload)."""
     timers: list[_Later] = []
 
     def call_later(_hass: HomeAssistant, delay: float, action: Callable[[Any], None]) -> Any:
@@ -1464,6 +1740,7 @@ def record_call_later(monkeypatch: pytest.MonkeyPatch) -> list[_Later]:
         return cancel
 
     monkeypatch.setattr(lock_platform, "async_call_later", call_later)
+    monkeypatch.setattr(entity_module, "async_call_later", call_later)
     return timers
 
 

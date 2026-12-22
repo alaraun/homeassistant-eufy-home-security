@@ -44,6 +44,7 @@ from eufy_home_security import (
     GarageDoorChanged,
     GuardMode,
     ImageSource,
+    LockBatteryChanged,
     LockStateChanged,
     ManagedAlarmChanged,
     MotionActivity,
@@ -757,6 +758,14 @@ def lock_signal(entry_id: str, device_sn: str) -> SignalType[LockStateChanged]:
     The name is never logged or stored.
     """
     return SignalType(f"{DOMAIN}_lock_state_changed_{entry_id}_{device_sn}")
+
+
+def lock_battery_signal(entry_id: str, device_sn: str) -> SignalType[LockBatteryChanged]:
+    """The dispatcher signal of one station-less lock's battery level changes in one entry.
+
+    The name is never logged or stored.
+    """
+    return SignalType(f"{DOMAIN}_lock_battery_changed_{entry_id}_{device_sn}")
 
 
 def mqtt_connection_signal(entry_id: str, device_sn: str) -> SignalType[MqttConnectionChanged]:

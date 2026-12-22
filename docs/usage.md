@@ -252,6 +252,12 @@ does not reload it automatically.
   broker needs no connection to it. Its storage is not read: storage entities it had are
   removed at the next start. A T853A or T85M2 on its own keeps its connection, as the
   library has no bundled settings for its model.
+- The **Battery** of a lock without a camera that is its own station (T8500, T8501, T8502,
+  T8503, T8504, T8506, T8510, T8520) reads the level the eufy app reads for a lock on its
+  own. Where the lock reports that level as 0, 255 or empty, the sensor shows unknown,
+  even if the lock also reports the level it gives behind a HomeBase; a lock that does not
+  report the first at all shows the second, which the eufy app does not show then.
+  Declared from the eufy app, not tested on hardware.
 - A Wi-Fi lock no HomeBase of the entry serves (it has none, or one the integration does
   not build, such as a station reached only over WebRTC) is served over eufy's MQTT
   broker, on a device of its own; so is a lock on its own whose station is left out
@@ -261,12 +267,21 @@ does not reload it automatically.
   lock-unreachable message, also one for the state the lock already shows. After a
   restart it shows its last state at once, and the device list's copy within seconds of
   the start. A **Refresh device list** that adds or drops such a lock reloads the entry.
+- **Battery** diagnostic sensor of such a lock, where the library gives its model a
+  battery level: the newer of the level in eufy's device list (read at the start and then
+  hourly, as for its state, also while the broker connection is down) and the level the
+  lock names in its own reports over the broker. It shows unknown until a level has been
+  read, and keeps the last level while the lock is silent or its broker connection is
+  down. After a restart it shows the last level at once; the first start after updating to
+  this version shows unknown until the device list is read at the start. The lock is not
+  woken for it. Declared from the eufy app, not tested on hardware.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the
   serving entry unloads or its list drops the lock, they reload and one takes it over.
-  The entry taking it over adds the lock entity once the other entry's is gone; a lock
-  still waiting after 2 minutes is logged as a warning naming the entity that holds it.
+  The entry taking it over adds the lock entity once the other entry's is gone, and so
+  the **Battery** of a lock it serves over the broker; an entity still waiting after 2
+  minutes is logged as a warning naming the entity that holds it.
   A lock on its own whose station a guest's entry builds (its WebRTC stations option on)
   while an entry that is not a guest of the lock (the owner's or an admin's) leaves that
   station out for its link is served by that entry, since the eufy app gives guests no
@@ -293,9 +308,10 @@ does not reload it automatically.
   refused command, or no report logs one warning, and the door shows the state it last
   reported.
 - Open and close first read the door's state from the camera, so the door's own state
-  decides, not an older one Home Assistant still shows: a door that reads the asked
-  state gets no command and shows that state. When the camera does not answer the read,
-  or the door reads unknown, no command is sent and one warning is logged.
+  decides, not an older one Home Assistant still shows: a door that reads the asked state
+  gets no command and shows that state. When the camera does not answer the read (or
+  cannot be reached for it), or the door reads unknown, no command is sent and one warning
+  says so.
 - The camera takes one door command at a time. While one runs (its read or its wait for
   the report), the same command of the same door again does nothing; the opposite
   command is refused with "The garage door is still moving. Try again when it has

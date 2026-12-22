@@ -969,7 +969,7 @@ wheels = [
 
 [[package]]
 name = "eufy-home-security"
-version = "0.4.27"
+version = "0.4.28"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -978,9 +978,9 @@ dependencies = [
     { name = "protobuf" },
     { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ef/46/ea2e6aa5c196a7a07d3a3c7936b589d58094cff0b0e928470a7f07632f5b/eufy_home_security-0.4.27.tar.gz", hash = "sha256:25a649d3b3d625ac1cfc12caba032ecd603d30277c6107d20e1ceceeb3ec0679", size = 1649438, upload-time = "2026-12-18T07:05:45.753Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/68/d6/500b0cfa1ebe0f4a4679f353ccfb5a051d896dfeb353e21dedeefde79e56/eufy_home_security-0.4.28.tar.gz", hash = "sha256:2a3abf8e6c5b7ed4ccf35f7622dbc08c2c8267225dee7e5811f5a12e68d6f610", size = 1667901, upload-time = "2026-12-22T21:27:17.444Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/e5/19bc8ffb0e37bd93b915224530f921fca8103868686a95bf062ff7db4da7/eufy_home_security-0.4.27-py3-none-any.whl", hash = "sha256:2557030a4d5797acaa58c747a8900f02f1f86445d181c6c730b5ed17b58096fe", size = 1903550, upload-time = "2026-12-18T07:05:43.654Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/09/3801f1d7a857b74ba414ca6bdeeec6690a8b41a0edf0a47d96160089c59b/eufy_home_security-0.4.28-py3-none-any.whl", hash = "sha256:ca41ff87f2e71ffe7088c2f679949e7b9dcc66f7cb3ede7f0d3eae45e848c906", size = 1920871, upload-time = "2026-12-22T21:27:15.865Z" },
 ]
 
 [package.optional-dependencies]
@@ -1321,7 +1321,7 @@ dev = [
 dev = [
     { name = "aioice", specifier = ">=0.15.1,<0.16" },
     { name = "av", specifier = "==19.0.0" },
-    { name = "eufy-home-security", extras = ["mqtt", "rtc"], specifier = "==0.4.27" },
+    { name = "eufy-home-security", extras = ["mqtt", "rtc"], specifier = "==0.4.28" },
     { name = "mypy" },
     { name = "pytest-homeassistant", specifier = "==2026.11.0" },
     { name = "pytest-timeout" },

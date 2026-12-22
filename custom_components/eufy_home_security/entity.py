@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import logging
+from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, override
 
-from homeassistant.core import callback
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_RESTORED
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from eufy_home_security import (
@@ -20,6 +26,7 @@ from eufy_home_security import (
     UnsupportedConnInitError,
     UnsupportedError,
     entity_unique_id,
+    redact_serial,
 )
 from eufy_home_security.devices.model_settings import Value
 
@@ -32,6 +39,7 @@ from .const import (
     ATTR_SECTION,
     ATTR_VALUE_SOURCE,
     DOMAIN,
+    LOCK_HELD_WARNING_SECONDS,
     PICTURE_CHANGING_SETTINGS,
 )
 from .coordinator import StationCoordinator
@@ -39,6 +47,8 @@ from .settings import SettingEntitySpec, member_in_use, setting_platform
 
 if TYPE_CHECKING:
     from .runtime import EufyConfigEntry
+
+_LOGGER = logging.getLogger(__name__)
 
 type SettingValue = Value
 """A setting's public value (``Setting.validate``): a bool, a number, text or a JSON object."""
@@ -97,6 +107,70 @@ def async_add_when_reported(
     _check()
     if pending:
         entry.async_on_unload(coordinator.async_add_listener(_check))
+
+
+@callback
+def async_free_entities[E: Entity](
+    hass: HomeAssistant,
+    entry: EufyConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    domain: str,
+    entities: Sequence[tuple[str, E]],
+) -> list[E]:
+    """The ``entities`` (each with its device's serial) of platform ``domain`` no live
+    entity of another entry holds the unique id of. Each other one is added once that
+    entity is removed or left unavailable by its entry's unload, unless this entry is
+    unloading then; one still waiting after ``LOCK_HELD_WARNING_SECONDS`` is logged as a
+    WARNING.
+
+    A lock moves between entries by the library's claims, and the entry that gains it can
+    set up before the entry that lost it removes its entities; Home Assistant ignores an
+    entity whose unique id a live one holds.
+    """
+    registry = er.async_get(hass)
+    free: list[E] = []
+    held: dict[str, tuple[str, E]] = {}
+    for serial, entity in entities:
+        entity_id = registry.async_get_entity_id(domain, DOMAIN, str(entity.unique_id))
+        if entity_id is not None and _is_live(hass, entity_id):
+            _LOGGER.debug("Entity added once %s of another entry goes", entity_id)
+            held[entity_id] = (serial, entity)
+        else:
+            free.append(entity)
+    if held:
+
+        @callback
+        def _async_changed(event: Event[EventStateChangedData]) -> None:
+            entity_id = event.data["entity_id"]
+            if (
+                entity_id in held
+                and not _is_live(hass, entity_id)
+                and entry.state is not ConfigEntryState.UNLOAD_IN_PROGRESS
+            ):
+                async_add_entities([held.pop(entity_id)[1]])
+
+        @callback
+        def _async_still_held(_now: datetime) -> None:
+            for entity_id, (serial, _) in held.items():
+                _LOGGER.warning(
+                    "The %s entity of %s is not added: %s of another entry still holds its "
+                    "unique ID after %s s; it is added once that entity is removed",
+                    domain,
+                    redact_serial(serial),
+                    entity_id,
+                    LOCK_HELD_WARNING_SECONDS,
+                )
+
+        entry.async_on_unload(async_track_state_change_event(hass, list(held), _async_changed))
+        entry.async_on_unload(async_call_later(hass, LOCK_HELD_WARNING_SECONDS, _async_still_held))
+    return free
+
+
+def _is_live(hass: HomeAssistant, entity_id: str) -> bool:
+    """Whether ``entity_id`` has a state an entity writes (not the unavailable state an
+    unloaded entry leaves, marked restored)."""
+    state = hass.states.get(entity_id)
+    return state is not None and not state.attributes.get(ATTR_RESTORED)
 
 
 class EufyStationEntity(CoordinatorEntity[StationCoordinator]):

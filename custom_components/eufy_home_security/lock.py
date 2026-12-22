@@ -52,15 +52,12 @@ from typing import TYPE_CHECKING, Any, Final, override
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockEntity
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_RESTORED
-from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.event import async_call_later
 
 from eufy_home_security import (
     EufySecurityError,
@@ -70,7 +67,6 @@ from eufy_home_security import (
     MqttConnectionChanged,
     UnsupportedError,
     entity_unique_id,
-    redact_serial,
 )
 
 from . import detections, errors
@@ -80,11 +76,10 @@ from .const import (
     CONNECTION_LOSS_GRACE_SECONDS,
     DOMAIN,
     LOCK_COMMAND_TIMEOUT_SECONDS,
-    LOCK_HELD_WARNING_SECONDS,
     LOCK_KEY,
 )
 from .coordinator import StationCoordinator
-from .entity import EufyDeviceEntity, EufyPushAvailability
+from .entity import EufyDeviceEntity, EufyPushAvailability, async_free_entities
 
 if TYPE_CHECKING:
     from .runtime import EufyConfigEntry
@@ -128,68 +123,11 @@ async def async_setup_entry(
         if detections.has_lock(serial, device.product_code)
     ]
     locks.extend(EufyStationLessLock(entry, serial) for serial in runtime_data.mqtt_locks)
-    async_add_entities(_async_free_locks(hass, entry, async_add_entities, locks))
-
-
-@callback
-def _async_free_locks(
-    hass: HomeAssistant,
-    entry: EufyConfigEntry,
-    async_add_entities: AddConfigEntryEntitiesCallback,
-    locks: list[_EufyLockBase],
-) -> list[_EufyLockBase]:
-    """The ``locks`` no live entity of another entry holds the unique id of. Each other one
-    is added once that entity is removed or left unavailable by its entry's unload, unless
-    this entry is unloading then; one still waiting after ``LOCK_HELD_WARNING_SECONDS`` is
-    logged as a WARNING.
-
-    A lock moves between entries by the library's claims, and the entry that gains it can
-    set up before the entry that lost it removes its entity; Home Assistant ignores an
-    entity whose unique id a live one holds.
-    """
-    registry = er.async_get(hass)
-    free: list[_EufyLockBase] = []
-    held: dict[str, _EufyLockBase] = {}
-    for lock in locks:
-        entity_id = registry.async_get_entity_id(LOCK_DOMAIN, DOMAIN, str(lock.unique_id))
-        if entity_id is not None and _is_live(hass, entity_id):
-            _LOGGER.debug("Lock added once %s of another entry goes", entity_id)
-            held[entity_id] = lock
-        else:
-            free.append(lock)
-    if held:
-
-        @callback
-        def _async_changed(event: Event[EventStateChangedData]) -> None:
-            entity_id = event.data["entity_id"]
-            if (
-                entity_id in held
-                and not _is_live(hass, entity_id)
-                and entry.state is not ConfigEntryState.UNLOAD_IN_PROGRESS
-            ):
-                async_add_entities([held.pop(entity_id)])
-
-        @callback
-        def _async_still_held(_now: datetime) -> None:
-            for entity_id, lock in held.items():
-                _LOGGER.warning(
-                    "Lock %s is not added: %s of another entry still holds its unique ID "
-                    "after %s s; it is added once that entity is removed",
-                    redact_serial(lock._serial),
-                    entity_id,
-                    LOCK_HELD_WARNING_SECONDS,
-                )
-
-        entry.async_on_unload(async_track_state_change_event(hass, list(held), _async_changed))
-        entry.async_on_unload(async_call_later(hass, LOCK_HELD_WARNING_SECONDS, _async_still_held))
-    return free
-
-
-def _is_live(hass: HomeAssistant, entity_id: str) -> bool:
-    """Whether ``entity_id`` has a state an entity writes (not the unavailable state an
-    unloaded entry leaves, marked restored)."""
-    state = hass.states.get(entity_id)
-    return state is not None and not state.attributes.get(ATTR_RESTORED)
+    async_add_entities(
+        async_free_entities(
+            hass, entry, async_add_entities, LOCK_DOMAIN, [(lock._serial, lock) for lock in locks]
+        )
+    )
 
 
 class _EufyLockBase(LockEntity):
