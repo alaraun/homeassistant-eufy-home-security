@@ -183,21 +183,22 @@ does not reload it automatically.
 - The state is the library's one reading of the lock: its station's reports, eufy's
   device list's copy, pushes and the lock's own reports over its station or the broker,
   the newest winning.
-- A command counts only once the lock reports the asked state: the call waits for that
-  report, up to 95 s in all (connecting and sending included). Once the lock has taken
-  the command it shows **Locking** or **Unlocking** until its next report. As in the
-  eufy app, a lock that does not answer fails after 20 s, and one that answers but does
-  not report the asked state after another 30 s. An automation's lock or unlock step
-  waits up to 95 s; a step stopped meanwhile leaves the command running. A lock that
-  refuses the command, reports a jammed bolt or reports nothing in time ends the call
-  with an error. A refusal in the lock's answer shows no move; a lock that refuses in
-  its status report after taking the command ends the **Locking** or **Unlocking** it
-  showed at once. A lock that took the command but whose call failed otherwise keeps
-  showing **Locking** or **Unlocking** until its next report, at most 30 s after it took
-  the command, then the state it last reported; a refused command leaves such a move of
-  an earlier command as it is. The shown state is always the lock's own report. A push
-  dated before the command does not confirm it, so on a lock whose clock runs behind the
-  confirmation can take the whole 30 s.
+- A command counts once the lock reports the asked state (for a lock that already showed
+  it, see below): the call waits for that report, up to 95 s in all (connecting and
+  sending included). Once the lock has taken the command it shows **Locking** or
+  **Unlocking** until its next report. As in the eufy app, a lock that does not answer
+  fails after 20 s, and one that answers but does not report the asked state after
+  another 30 s. An automation's lock or unlock step waits up to 95 s; a step stopped
+  meanwhile leaves the command running. A lock that refuses the command, reports a
+  jammed bolt or reports nothing in time ends the call with an error, except as below
+  for a lock that already showed the asked state. A refusal in the lock's answer shows
+  no move; a lock that refuses in its status report after taking the command ends the
+  **Locking** or **Unlocking** it showed at once. A lock that took the command but whose
+  call failed otherwise keeps showing **Locking** or **Unlocking** until its next
+  report, at most 30 s after it took the command, then the state it last reported; a
+  refused command leaves such a move of an earlier command as it is. The shown state is
+  always the lock's own report. A push dated before the command does not confirm it, so
+  on a lock whose clock runs behind the confirmation can take the whole 30 s.
 - A command is sent also when the lock already shows the asked state, as that state can
   be old (eufy's copy, a push, a door opened by hand meanwhile). Which answer a lock
   that is already there gives is not known. Its "already locked" (or "already unlocked")
