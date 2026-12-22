@@ -89,7 +89,8 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
 - `digital_zoom` (on unless set to `false`): see Zoom on the picture below.
 - `layout: auto` switches to the compact layout (one column of settings rows) below 400 px card width.
 - Without `history_folder` the card lists the folder the integration writes the camera's files to: its name, plus
-  the serial's last 4 when two cameras' names come out the same (see [Event history](usage.md#event-history)).
+  the serial's last 4 when two cameras of one account have names that come out the same (see
+  [Event history](usage.md#event-history)).
   `history_folder` is needed only when the camera was renamed after its files were saved.
 - Colours come from the HA theme, light or dark: tabs, switches, sliders and fields use HA's own control
   colours. The controls drawn over the picture stay white on dark glass.

@@ -628,9 +628,9 @@ media → eufy_home_security**, and so are event videos and recorded clips:
 <media>/eufy_home_security/<camera>/<date>_<time>_<camera>_<kind>.mp4
 ```
 
-- `<camera>`: the camera's name in Home Assistant, made file-safe. Two cameras whose
-  names come out the same each get `_` and the last 4 characters of their serial
-  (`Front_1234`); the camera card asks for that folder (websocket
+- `<camera>`: the camera's name in Home Assistant, made file-safe. Two cameras of one
+  account whose names come out the same each get `_` and the last 4 characters of
+  their serial (`Front_1234`); the camera card asks for that folder (websocket
   `eufy_home_security/history_folder`, `{entity_id}`, answers `{folder}`).
 - `<kind>`: `motion`, `person`, `identified_person`, `stranger`, `pet`, `vehicle`,
   `event`, `live` or `preset_<n>`.
