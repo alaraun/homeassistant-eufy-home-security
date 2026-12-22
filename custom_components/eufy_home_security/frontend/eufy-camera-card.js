@@ -201,7 +201,8 @@ const isoMonths = (iso, k) => {
   return isoDate(new Date(Date.UTC(y, m - 1 + k, Math.min(d, last), 12)));
 };
 const isoWeekday = iso => new Date(`${iso}T12:00:00Z`).getUTCDay();
-// The first day of the week from HA's profile (0 Sunday … 6 Saturday); 'language' asks the browser for the language's
+// The first day of the week from HA's profile (0 Sunday … 6 Saturday); 'language' asks the browser for the language's.
+// A browser without Intl week info (Firefox) gets Monday there, where HA's own picker may start on Sunday
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const firstWeekday = (hass) => {
   const loc = (hass && hass.locale) || {};
