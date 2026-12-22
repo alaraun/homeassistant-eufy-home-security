@@ -570,11 +570,12 @@ for keyframe 5 on a HomeBase 2), and image fetches for other cameras on the same
 HomeBase wait meanwhile. A recording with fewer keyframes uses its last one.
 Thumbnails, cloud push pictures and live captures are unchanged.
 
-On a HomeBase 3 over the LAN, a finished recording's keyframe 1 took a median of 0.7
-s, keyframe 3 1.3 s and keyframe 5 2.1 s (at most 3.1 s); keyframe 5 took 1.0 to 2.4
-s more than keyframe 1 of the same recording. One set of measurements. In the HD
-image modes a HomeBase 3 detection asks for its frame while the recording is still
-being written, which was not measured; a detection waits at most 45 s for its frame.
+On a HomeBase 3 over the LAN, a finished recording's keyframe 1 took a median of
+0.7 s and keyframe 3 1.3 s (five recordings). On the three recordings with a fifth
+keyframe, keyframe 5 took a median of 2.8 s (at most 3.1 s), 1.3 to 2.4 s more than
+keyframe 1 of the same recording. One set of measurements. In the HD image modes a
+HomeBase 3 detection asks for its frame while the recording is still being written,
+which was not measured; a detection waits at most 45 s for its frame.
 
 Event pictures protected by the eufy app's **Video Encryption** (Local Advanced
 Encryption) cannot be shown: the camera keeps its previous image, and a repair names
