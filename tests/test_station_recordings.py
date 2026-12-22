@@ -713,7 +713,9 @@ async def test_today_is_home_assistants_day_across_both_midnights(
     await _unload(hass, entry)
 
 
-@pytest.mark.parametrize(("back", "lists"), [(29, True), (30, False)], ids=["oldest", "older"])
+@pytest.mark.parametrize(
+    ("back", "lists"), [(29, True), (30, False), (31, False)], ids=["oldest", "older", "much_older"]
+)
 @pytest.mark.parametrize(("ha_hour", "host"), _ZONE_CELLS, ids=_ZONE_IDS)
 async def test_the_listing_bounds_count_home_assistants_days(
     hass: HomeAssistant,
