@@ -2653,6 +2653,7 @@ class EufyCameraCard extends HTMLElement {
       const stops = [...this.content.querySelectorAll('.hcal .hcn:not(:disabled), .hcal .hcd[tabindex="0"]')];
       const i = stops.indexOf(t);
       ev.preventDefault();
+      this._hcal.wait = false;
       if (stops.length) stops[i < 0 ? 0 : (i + (ev.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
       return;
     }
