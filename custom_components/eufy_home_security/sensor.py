@@ -89,6 +89,7 @@ from .entity import (
     EufyDeviceEntity,
     EufySettingEntity,
     async_add_when_reported,
+    async_free_entities,
     device_field_reported,
 )
 from .settings import (
@@ -475,12 +476,20 @@ async def async_setup_entry(
     """Add each device's diagnostics, every readable setting it has no control for, the
     ringtone and volume of every chime the library does not write, and the battery level
     of each lock no station serves where the library gives it one."""
-    entities: list[SensorEntity] = []
     eufy = entry.runtime_data.eufy
-    entities.extend(
-        EufyStationLessLockBattery(entry, serial)
-        for serial in entry.runtime_data.mqtt_locks
-        if eufy.has_battery(serial) is not False
+    # A lock can move here from another entry that still holds its battery's unique id.
+    entities: list[SensorEntity] = list(
+        async_free_entities(
+            hass,
+            entry,
+            async_add_entities,
+            Platform.SENSOR,
+            [
+                (serial, EufyStationLessLockBattery(entry, serial))
+                for serial in entry.runtime_data.mqtt_locks
+                if eufy.has_battery(serial) is not False
+            ],
+        )
     )
     for coordinator in entry.runtime_data.coordinators.values():
         entities.extend(
@@ -559,7 +568,8 @@ class EufyStationLessLockBattery(SensorEntity):
     ``EufySecurity.lock_battery``, the newer of the device list's copy (the cached list's
     at start) and the lock's own report over eufy's MQTT broker, written on each
     ``LockBatteryChanged``; unknown while the lock has reported no level. Nothing is
-    polled and the lock is never woken for it."""
+    polled and the lock is never woken for it. Added once another entry's entity of the
+    same unique id is gone, as the lock entity is (``async_free_entities``)."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False

@@ -274,8 +274,9 @@ does not reload it automatically.
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the
   serving entry unloads or its list drops the lock, they reload and one takes it over.
-  The entry taking it over adds the lock entity once the other entry's is gone; a lock
-  still waiting after 2 minutes is logged as a warning naming the entity that holds it.
+  The entry taking it over adds the lock entity once the other entry's is gone, and so
+  the **Battery** of a lock it serves over the broker; an entity still waiting after 2
+  minutes is logged as a warning naming the entity that holds it.
   A lock on its own whose station a guest's entry builds (its WebRTC stations option on)
   while an entry that is not a guest of the lock (the owner's or an admin's) leaves that
   station out for its link is served by that entry, since the eufy app gives guests no

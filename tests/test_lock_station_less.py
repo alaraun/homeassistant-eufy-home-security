@@ -83,6 +83,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
+from custom_components.eufy_home_security import entity as entity_module
 from custom_components.eufy_home_security import errors, runtime
 from custom_components.eufy_home_security import lock as lock_platform
 from custom_components.eufy_home_security.const import (
@@ -1460,6 +1461,34 @@ def hand_over_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
+def battery_rows(hass: HomeAssistant, serial: str = LOCK_SN) -> list[tuple[str | None, str | None]]:
+    """(config entry, state) of each battery sensor row of ``serial``."""
+    unique_id = entity_unique_id(serial, BATTERY_KEY)
+    return [
+        (row.config_entry_id, state_of(hass, row.entity_id))
+        for row in er.async_get(hass).entities.values()
+        if row.platform == DOMAIN and row.domain == SENSOR_DOMAIN and row.unique_id == unique_id
+    ]
+
+
+def live_battery_entry_ids(hass: HomeAssistant, serial: str = LOCK_SN) -> list[str | None]:
+    """The config entry of each battery sensor row of ``serial`` an entity writes."""
+    return [
+        entry_id
+        for entry_id, state in battery_rows(hass, serial)
+        if state not in (None, STATE_UNAVAILABLE)
+    ]
+
+
+def sensor_add_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Home Assistant's errors adding a sensor entity (a unique id another entity holds)."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.ERROR and record.name == "homeassistant.components.sensor"
+    ]
+
+
 async def wait_for(event: asyncio.Event) -> None:
     async with asyncio.timeout(10):
         await event.wait()
@@ -1506,8 +1535,8 @@ async def test_the_lock_entry_adds_the_lock_once_the_stations_entry_dropped_its_
 ) -> None:
     """C's list drops the lock and A's reload (C released the claim) finishes while C still
     has its lock entity: C's discover not returned yet, C's reload not unloaded. A adds the
-    lock once C's entity is gone, not as a second entity of the same unique id; its own
-    entity removed later is not taken for another hand-over."""
+    lock and its battery sensor once C's entities are gone, not as second entities of the
+    same unique ids; its own entity removed later is not taken for another hand-over."""
     del accounts
     station_cloud, station_entry, lock_entry = await lock_and_station_entries(
         hass, hass_storage, clouds, fake_station
@@ -1534,6 +1563,8 @@ async def test_the_lock_entry_adds_the_lock_once_the_stations_entry_dropped_its_
     assert served_by(lock_entry) == {LOCK_SN: "mqtt"}
     assert lock_entry_ids(hass) == [lock_entry.entry_id]
     assert hand_over_errors(caplog) == []
+    assert live_battery_entry_ids(hass) == [lock_entry.entry_id]
+    assert sensor_add_errors(caplog) == []
 
     # Its entity going later, with A loaded, is no hand-over to act on.
     er.async_get(hass).async_remove(lock_id(hass))
@@ -1578,18 +1609,18 @@ async def test_the_stations_entry_adds_the_lock_once_the_lock_entry_dropped_its_
 
 
 def held_lock_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """The lock platform's warnings about a lock another entry's entity still holds."""
+    """The warnings about an entity of a lock another entry's entity still holds."""
     return [
         record.getMessage()
         for record in caplog.records
-        if record.name == "custom_components.eufy_home_security.lock"
+        if record.name == "custom_components.eufy_home_security.entity"
         and record.levelno == logging.WARNING
     ]
 
 
 @dataclass
 class _Later:
-    """A timer the lock platform scheduled: its delay, its action, whether it was cancelled."""
+    """A timer the hand-over wait scheduled: its delay, its action, whether it was cancelled."""
 
     delay: float
     action: Callable[[Any], None]
@@ -1597,8 +1628,9 @@ class _Later:
 
 
 def record_call_later(monkeypatch: pytest.MonkeyPatch) -> list[_Later]:
-    """The lock platform's ``async_call_later`` timers, run by the test instead of the clock
-    (moving the clock would also end Home Assistant's wait on a held unload)."""
+    """The lock platform's and the hand-over wait's ``async_call_later`` timers, run by the
+    test instead of the clock (moving the clock would also end Home Assistant's wait on a
+    held unload)."""
     timers: list[_Later] = []
 
     def call_later(_hass: HomeAssistant, delay: float, action: Callable[[Any], None]) -> Any:
@@ -1611,6 +1643,7 @@ def record_call_later(monkeypatch: pytest.MonkeyPatch) -> list[_Later]:
         return cancel
 
     monkeypatch.setattr(lock_platform, "async_call_later", call_later)
+    monkeypatch.setattr(entity_module, "async_call_later", call_later)
     return timers
 
 
