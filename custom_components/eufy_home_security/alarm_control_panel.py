@@ -761,8 +761,8 @@ class EufyGuardModePanel(EufyStationEntity, AlarmControlPanelEntity, RestoreEnti
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         """Disarm; the panel shows disarming until the station answers.
 
-        Writes ``DISARMED`` (63): ``OFF`` is a mode the station reports but the
-        library refuses to send.
+        Writes ``DISARMED`` (63), which every station takes. ``OFF`` (6), where the
+        station offers it, is set through the security mode select.
         """
         del code
         await self._async_set_guard_mode(GuardMode.DISARMED, AlarmControlPanelState.DISARMING)

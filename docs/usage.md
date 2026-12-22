@@ -52,9 +52,13 @@ does not reload it automatically.
   panel shows the new mode once the HomeBase confirms it.
 - The panel shows Schedule and the Custom modes but does not set them.
 - The **Security mode** select of a HomeBase or standalone camera sets every mode it has
-  except Off and Geofencing, Schedule and the Custom modes included, under their names
-  (in an automation: `select.select_option`). It shows the selected mode (Schedule while
-  a schedule runs); the panel shows the mode in force.
+  except Geofencing, Schedule and the Custom modes included, under their names (in an
+  automation: `select.select_option`). Off (all alarms off, a mode beside Disarmed) is
+  offered where the eufy app offers it, such as a HomeBase with a keypad paired (writing
+  it is not tested on hardware); elsewhere it shows only while it is in force and is
+  refused. Disarm on the panel sets Disarmed; for Off use the select. A custom mode
+  titled "Off" keeps that name, and Off is then `Off (Off)`. It shows the selected mode
+  (Schedule while a schedule runs); the panel shows the mode in force.
 - A mode changed in the eufy app is reflected by the next scheduled station read
   (45 seconds by default, faster when configured), or sooner if the HomeBase reports it.
 - **Entry delay:** when an armed HomeBase starts its alarm delay for a trigger (an
