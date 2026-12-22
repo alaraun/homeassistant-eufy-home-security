@@ -24,12 +24,14 @@ from homeassistant.const import CONF_EMAIL, CONF_NAME, CONF_PASSWORD, UnitOfTime
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import UnknownFlow, section
 from homeassistant.generated.countries import COUNTRIES
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.selector import (
     BooleanSelector,
     CountrySelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -49,7 +51,9 @@ from eufy_home_security import (
     KeyExchangeRefusedError,
     LoginChallengeError,
     SessionReplacedError,
+    StorageError,
     async_forget_account,
+    redact_serial,
 )
 from eufy_home_security.cloud.const import REKEY_CODES, CloudCode
 from eufy_home_security.station import MANAGED_ALARM_MAX_DURATION_S
@@ -96,6 +100,7 @@ from .const import (
     ERROR_INVALID_EMAIL,
     ERROR_INVALID_VERIFY_CODE,
     ERROR_SESSION_REPLACED,
+    ISSUE_KEY_REJECTED,
     MAX_ALARM_TIMEOUT_MINUTES,
     MAX_DETECTION_HOLD_SECONDS,
     MAX_EVENT_HISTORY_DAYS,
@@ -1080,9 +1085,10 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
-    """The entry's twenty-one options, in nine collapsible sections, stored flat.
+    """The entry's twenty-one options, in nine collapsible sections, stored flat, and the
+    removal of a station's key override.
 
-    Three things worth knowing about this class:
+    Four things worth knowing about this class:
 
     - Home Assistant reloads the entry only when the submitted options differ from
       the stored ones. Every option but the recording length and the sessions per
@@ -1096,17 +1102,27 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
       forbids one beside this class and raises when the flow finishes;
       an AST gate in ``tests/test_packaging.py``
       keeps it that way, so the two reload paths can never both exist.
+    - While a station of the loaded entry holds a key override (the key-rejected
+      repair's other choice), the flow opens on a menu: the options form, or removing an
+      override. Without one it opens on the form, as before.
     """
+
+    _menu_shown = False
+    # The stations with a key override when the removal form was shown: choice -> serial.
+    _overrides: Mapping[str, str] = MappingProxyType({})
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Show the options in their sections, and save exactly the twenty-one they offer
-        flat: ten bools, eight ints, a choice, a country and a country list.
+        flat: ten bools, eight ints, a choice, a country and a country list. Opens on
+        the menu first while a station holds a key override.
 
         The saved mapping is rebuilt from those twenty-one keys rather than passing
         ``user_input`` through, so a submission carrying more than the schema asked
         for cannot persist anything else into the entry's options. The selectors
         have already refused a duration outside its range.
         """
+        if user_input is None and not self._menu_shown and self._key_overrides():
+            return await self.async_step_menu()
         if user_input is not None:
             flat: dict[str, Any] = {
                 key: user_input[name][key]
@@ -1193,3 +1209,82 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
         self.automatic_reload = False
         if self.config_entry.state is ConfigEntryState.LOADED:
             runtime.apply_session_budget(self.config_entry, runtime.session_budget(data))
+
+    async def async_step_menu(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """The options form, or removing a station's key override."""
+        self._menu_shown = True
+        return self.async_show_menu(
+            step_id="menu", menu_options=[OPTIONS_STEP_INIT, "remove_key_override"]
+        )
+
+    def _key_overrides(self) -> dict[str, str]:
+        """The loaded entry's stations with a key override, by the choice that names
+        each: its registered device's id, else its redacted serial."""
+        entry = self.config_entry
+        if entry.state is not ConfigEntryState.LOADED:
+            return {}
+        eufy = entry.runtime_data.eufy
+        registry = dr.async_get(self.hass)
+        found: dict[str, str] = {}
+        for serial in eufy.stations:
+            if eufy.key_override(serial) is None:
+                continue
+            device = registry.async_get_device_by_identifier((DOMAIN, serial), entry.entry_id)
+            found[device.id if device is not None else redact_serial(serial)] = serial
+        return found
+
+    def _override_label(self, choice: str) -> str:
+        device = dr.async_get(self.hass).async_get(choice)
+        return (errors.station_label(device) if device is not None else "") or choice
+
+    async def async_step_remove_key_override(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick a station; on submit, remove its key override, reload the entry and report
+        the result read back from the reloaded client.
+
+        Home Assistant's ``Store`` logs a failed write and raises nothing, so only the
+        reloaded client, which reads the store again, tells whether the removal was
+        saved. A ``StorageError`` from the library removed nothing: the form again.
+        """
+        form_errors: dict[str, str] = {}
+        if user_input is not None and (serial := self._overrides.get(user_input["station"])):
+            label = errors.markdown_literal(self._override_label(user_input["station"]))
+            entry = self.config_entry
+            try:
+                await entry.runtime_data.eufy.async_remove_key_override(serial)
+            except StorageError:
+                form_errors["base"] = "remove_failed"
+            else:
+                await self.hass.config_entries.async_reload(entry.entry_id)
+                placeholders = {"station": label}
+                if entry.state is not ConfigEntryState.LOADED:
+                    return self.async_abort(
+                        reason="key_override_unchecked", description_placeholders=placeholders
+                    )
+                if entry.runtime_data.eufy.key_override(serial) is not None:
+                    return self.async_abort(
+                        reason="key_override_still_stored", description_placeholders=placeholders
+                    )
+                return self.async_abort(
+                    reason="key_override_removed", description_placeholders=placeholders
+                )
+        self._overrides = MappingProxyType(self._key_overrides())
+        if not self._overrides:
+            return await self.async_step_init()
+        choices = [
+            SelectOptionDict(value=choice, label=self._override_label(choice))
+            for choice in self._overrides
+        ]
+        return self.async_show_form(
+            step_id="remove_key_override",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("station", default=next(iter(self._overrides))): SelectSelector(
+                        SelectSelectorConfig(options=choices, mode=SelectSelectorMode.DROPDOWN)
+                    )
+                }
+            ),
+            errors=form_errors,
+            description_placeholders={"docs_url": errors.issue_docs_url(ISSUE_KEY_REJECTED)},
+        )

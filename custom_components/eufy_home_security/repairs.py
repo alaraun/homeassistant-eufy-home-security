@@ -36,6 +36,8 @@ from eufy_home_security import (
     CloudInvite,
     EufySecurityError,
     InviteCodeError,
+    KeyOverrideError,
+    KeyOverrideRefusal,
     KeyRejectedCause,
     NoCachedSessionError,
     SessionReplacedError,
@@ -68,11 +70,20 @@ _CODE: Final = "code"
 # The placeholder of each fix form's link to its troubleshooting row: the fix dialog
 # shows the description, not the issue's learn-more link.
 _DOCS_URL: Final = "docs_url"
-# The key-rejected fix's form per library finding (KeyRejectedError.cause); any other: confirm.
+# The key-rejected fix's retry form per library finding (KeyRejectedError.cause); any
+# other: confirm. Each listed finding also offers the key override (library guide, "A key
+# filed under another cipher": every cause but unwrap_failed).
 _KEY_REJECTED_STEPS: Final[Mapping[str, str]] = {
     KeyRejectedCause.KEY_MISMATCH: "confirm_no_key_opens",
     KeyRejectedCause.KEY_UNDER_OTHER_ID: "confirm_other_key_opens",
     KeyRejectedCause.EARLIER_KEY_COPY: "confirm_earlier_key_opens",
+}
+# The key-override abort per KeyOverrideError.reason.
+_OVERRIDE_REFUSALS: Final[Mapping[KeyOverrideRefusal, str]] = {
+    KeyOverrideRefusal.NO_REJECTED_REPLY: "override_no_rejected_reply",
+    KeyOverrideRefusal.NOT_ECIES: "override_not_ecies",
+    KeyOverrideRefusal.NAMED_KEY_WORKS: "override_named_key_works",
+    KeyOverrideRefusal.NO_MATCHING_KEY: "override_no_matching_key",
 }
 
 
@@ -144,17 +155,21 @@ class SessionReplacedFix(RepairsFlow):
 
 
 class KeyRejectedFix(RepairsFlow):
-    """Allow one more key fetch for a station that rejects its re-fetched key.
+    """Allow one more key fetch for a station that rejects its re-fetched key, or let it
+    use another key of its owner that opens its reply.
 
-    The library fetches a rejected station key again at most once, then latches.
-    On confirmation this releases that station's latch through the loaded client's
-    ``async_reset_key_refresh`` and reloads the entry, so the station's next
-    rejected handshake may fetch its key once more; the library's per-station
-    cipher cooldown still applies. The fix itself fetches nothing and never signs
+    The library fetches a rejected station key again at most once, then latches. The
+    retry releases that station's latch through the loaded client's
+    ``async_reset_key_refresh`` and reloads the entry, so the station's next rejected
+    handshake may fetch its key once more; the library's per-station cipher cooldown
+    still applies. The retry form's step id follows the rejection's ``cause`` in the
+    issue data (:meth:`_step`), so each finding has its own text with its cipher ids.
+
+    For every finding but ``unwrap_failed`` the fix opens on a menu that also offers the
+    key override (``async_enable_key_override``): the eufy app has no such step, so it is
+    the user's choice. It runs on the loaded client, which holds the rejected reply, and
+    only then reloads; the new client connects with the stored key. Neither choice signs
     in. The station is found through its device, so the issue holds no serial.
-    The step id follows the rejection's ``cause`` in the issue data (:meth:`_step`), so
-    each finding has its own text with its cipher ids; a submit of any of them does the
-    same.
     """
 
     def __init__(self, entry_id: str, device_id: str, finding: Mapping[str, object]) -> None:
@@ -163,8 +178,22 @@ class KeyRejectedFix(RepairsFlow):
         self._finding = finding
 
     async def async_step_init(self, user_input: dict[str, str] | None = None) -> RepairsFlowResult:
-        """Open straight on the confirmation."""
-        return await self.async_step_confirm()
+        """Open on the menu for a finding the override can serve, else on the retry."""
+        if str(self._finding.get("cause")) not in _KEY_REJECTED_STEPS:
+            return await self.async_step_confirm()
+        return await self.async_step_menu()
+
+    async def async_step_menu(self, user_input: dict[str, str] | None = None) -> RepairsFlowResult:
+        """The finding's retry form, or the key override."""
+        retry = self._step(self._finding.get("cause"))
+        return self.async_show_menu(
+            step_id="menu",
+            menu_options=[retry, "use_matching_key"],
+            description_placeholders={
+                "station": self._station(),
+                _DOCS_URL: errors.issue_docs_url(ISSUE_KEY_REJECTED),
+            },
+        )
 
     @staticmethod
     def _step(cause: object) -> str:
@@ -172,30 +201,40 @@ class KeyRejectedFix(RepairsFlow):
         held under another cipher id does, an earlier copy of its own does, or none made."""
         return _KEY_REJECTED_STEPS.get(str(cause), "confirm")
 
+    def _station(self) -> str:
+        device = dr.async_get(self.hass).async_get(self._device_id)
+        return errors.station_label(device) if device is not None else ""
+
+    def _serial(self) -> tuple[EufyConfigEntry, str] | None:
+        """The loaded entry and the station's serial, from its registered device."""
+        entry = _loaded_entry(self.hass, self._entry_id)
+        device = dr.async_get(self.hass).async_get(self._device_id)
+        if entry is None or device is None:
+            return None
+        serial = next(
+            (identifier for domain, identifier in device.identifiers if domain == DOMAIN), None
+        )
+        return None if serial is None else (entry, serial)
+
     async def async_step_confirm(
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Ask first; on submit, release the station's latch and reload the entry."""
-        device = dr.async_get(self.hass).async_get(self._device_id)
         if user_input is None:
             ids = ("cipher_id", "matching_cipher_id", "other_keys_tried")
             return self.async_show_form(
                 step_id=self._step(self._finding.get("cause")),
                 data_schema=vol.Schema({}),
                 description_placeholders={
-                    "station": errors.station_label(device) if device is not None else "",
+                    "station": self._station(),
                     **{key: _text(self._finding.get(key)) for key in ids},
                     _DOCS_URL: errors.issue_docs_url(ISSUE_KEY_REJECTED),
                 },
             )
-        entry = _loaded_entry(self.hass, self._entry_id)
-        if entry is None or device is None:
+        found = self._serial()
+        if found is None:
             return self.async_abort(reason="entry_not_loaded")
-        serial = next(
-            (identifier for domain, identifier in device.identifiers if domain == DOMAIN), None
-        )
-        if serial is None:
-            return self.async_abort(reason="entry_not_loaded")
+        entry, serial = found
         try:
             await entry.runtime_data.eufy.async_reset_key_refresh(serial)
         except EufySecurityError as err:
@@ -210,6 +249,36 @@ class KeyRejectedFix(RepairsFlow):
     async_step_confirm_no_key_opens = async_step_confirm
     async_step_confirm_other_key_opens = async_step_confirm
     async_step_confirm_earlier_key_opens = async_step_confirm
+
+    async def async_step_use_matching_key(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Ask first; on submit, store the key override on the loaded client, then reload."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="use_matching_key",
+                data_schema=vol.Schema({}),
+                description_placeholders={
+                    "station": self._station(),
+                    _DOCS_URL: errors.issue_docs_url(ISSUE_KEY_REJECTED),
+                },
+            )
+        found = self._serial()
+        if found is None:
+            return self.async_abort(reason="entry_not_loaded")
+        entry, serial = found
+        try:
+            # Before the reload: the running client holds the reply the key is checked on.
+            await entry.runtime_data.eufy.async_enable_key_override(serial)
+        except KeyOverrideError as err:
+            return self.async_abort(reason=_OVERRIDE_REFUSALS[err.reason])
+        except EufySecurityError as err:
+            _LOGGER.warning(
+                "Storing a key override failed (%s); the repair stays open", type(err).__name__
+            )
+            return self.async_abort(reason="override_failed")
+        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_create_entry(data={})
 
 
 class PendingInvitesFix(RepairsFlow):
