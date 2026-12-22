@@ -277,12 +277,14 @@ class EufyGarageDoor(EufyPushAvailability, EufyDeviceEntity, CoverEntity):
                 err.state,
             )
         except DeviceTimeoutError:
-            # The library raises it for its state read before the command and for the
-            # door's report after it; the two cannot be told apart.
+            # The library raises it for its state read before the command, for a command
+            # the camera did not acknowledge, and for the door's report after it; the
+            # type does not tell them apart.
             _LOGGER.warning(
                 "%s: no answer in time for the %s command: the camera did not answer the "
-                "state read before it (nothing was sent), or the door reported no new "
-                "position after it; it shows its last reported position",
+                "state read before it (nothing was sent), or did not answer the command, "
+                "or the door reported no new position after it; it shows its last "
+                "reported position",
                 self.entity_id,
                 action,
             )
