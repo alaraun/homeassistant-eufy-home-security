@@ -1095,7 +1095,7 @@ class EufyCameraCard extends HTMLElement {
     const rows = [];
     for (let i = 0; i < cells.length; i += 7) rows.push(`<div class="hcr">${cells.slice(i, i + 7).join('')}</div>`);
     const nav = (k, icon, label, off) => `<button class="hcn" type="button" data-hcalm="${k}" data-focus="hcal-m${k}" aria-label="${label}"${off ? ' disabled' : ''}><ha-icon icon="${icon}"></ha-icon></button>`;
-    return `<div class="hcal${station ? '' : ' up'}" role="dialog" aria-label="Go to a day">
+    return `<div class="hcal${station ? '' : ' up'}" role="dialog" aria-modal="true" aria-label="Go to a day">
           <div class="hch">${nav(-1, 'mdi:chevron-left', 'Previous month', C.month <= C.min.slice(0, 7))}<span class="hct" aria-live="polite">${escapeHtml(title)}</span>${nav(1, 'mdi:chevron-right', 'Next month', C.month >= C.max.slice(0, 7))}${this._hday ? '<button class="hcn txt" type="button" data-hcalclear data-focus="hcal-clear" aria-label="Back to the newest">Newest</button>' : ''}<button class="hcn" type="button" data-hcalx data-focus="hcal-close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
           <div class="hcw" aria-hidden="true">${heads}</div>
           <div class="hcg" role="group" aria-label="${escapeHtml(title)}"${loading ? ' aria-busy="true"' : ''}>${rows.join('')}</div>
@@ -2632,6 +2632,15 @@ class EufyCameraCard extends HTMLElement {
     // History calendar: Escape closes it; on a day, arrows move a day or a week, Home / End to the week's ends,
     // Page Up / Down a month
     if (this._hcal && ev.key === 'Escape') { ev.preventDefault(); this._closeCal(true); return; }
+    // Tab and Shift+Tab cycle inside the open calendar (its enabled header buttons and the day in the tab order), so
+    // focus never leaves it while it is open
+    if (this._hcal && ev.key === 'Tab' && t && t.closest && t.closest('.hcal')) {
+      const stops = [...this.content.querySelectorAll('.hcal .hcn:not(:disabled), .hcal .hcd[tabindex="0"]')];
+      const i = stops.indexOf(t);
+      ev.preventDefault();
+      if (stops.length) stops[i < 0 ? 0 : (i + (ev.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+      return;
+    }
     if (this._hcal && t && t.dataset && t.dataset.hcald) {
       const d = t.dataset.hcald, off = (isoWeekday(d) - firstWeekday(this._hass) + 7) % 7;
       const to = { ArrowLeft: isoAdd(d, -1), ArrowRight: isoAdd(d, 1), ArrowUp: isoAdd(d, -7), ArrowDown: isoAdd(d, 7),
