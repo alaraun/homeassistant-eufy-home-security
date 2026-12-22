@@ -150,7 +150,7 @@ def _fix_flow_keys() -> dict[str, str]:
 
 
 def test_every_fix_form_passes_its_issue_docs_url() -> None:
-    """Each form of a fix flow passes ``docs_url`` for the issue it fixes."""
+    """Each form and menu of a fix flow passes ``docs_url`` for the issue it fixes."""
     flows = _fix_flow_keys()
     assert set(flows.values()) == {key for key, text in _issues().items() if "fix_flow" in text}
     tree = ast.parse((INTEGRATION_ROOT / "repairs.py").read_text())
@@ -162,7 +162,7 @@ def test_every_fix_form_passes_its_issue_docs_url() -> None:
             for node in ast.walk(cls)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "async_show_form"
+            and node.func.attr in ("async_show_form", "async_show_menu")
         ]
         assert forms, cls.name
         for form in forms:

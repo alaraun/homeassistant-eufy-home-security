@@ -401,8 +401,12 @@ async def test_the_key_rejected_fix_releases_the_latch_and_reloads(
     (issue_id,) = _key_rejected_issues(hass, entry)
 
     result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    assert result["type"] is FlowResultType.MENU
+    # No held key opens the station's reply: the library's finding picks the retry text.
+    result = await manager.async_configure(
+        result["flow_id"], {"next_step_id": "confirm_no_key_opens"}
+    )
     assert result["type"] is FlowResultType.FORM
-    # No held key opens the station's reply: the library's finding picks the text.
     assert result["step_id"] == "confirm_no_key_opens"
     placeholders = result["description_placeholders"]
     assert placeholders is not None
@@ -596,8 +600,9 @@ async def test_the_key_rejected_fix_names_the_librarys_finding(
     step: str,
     shown: tuple[str, str, str],
 ) -> None:
-    """Each ``KeyRejectedError.cause`` has its own form with the cipher ids it found (no
-    key), and submitting any of them allows one more fetch."""
+    """Each ``KeyRejectedError.cause`` has its own retry form with the cipher ids it found
+    (no key), reached through the menu where the key override is offered too, and
+    submitting any of them allows one more fetch."""
     seed_warm_cache()
     entry = add_entry(hass)
     assert await setup_entry(hass, entry)
@@ -606,6 +611,10 @@ async def test_the_key_rejected_fix_names_the_librarys_finding(
     (issue_id,) = _key_rejected_issues(hass, entry)
 
     result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    if step != "confirm":
+        assert result["type"] is FlowResultType.MENU
+        assert result["menu_options"] == [step, "use_matching_key"]
+        result = await manager.async_configure(result["flow_id"], {"next_step_id": step})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == step
     placeholders = result["description_placeholders"]
@@ -652,10 +661,11 @@ async def test_a_later_rejection_with_another_finding_replaces_the_fix_text(
     other_id = _rejected(KeyRejectedCause.KEY_UNDER_OTHER_ID, (42, 77, 1))
 
     async def shown_step() -> str:
+        """The retry form the fix's menu offers."""
         (issue_id,) = _key_rejected_issues(hass, entry)
         result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
         manager.async_abort(result["flow_id"])
-        return str(result["step_id"])
+        return cast(list[str], result["menu_options"])[0]
 
     router.handle(_rejection(mismatch))
     assert await shown_step() == "confirm_no_key_opens"
