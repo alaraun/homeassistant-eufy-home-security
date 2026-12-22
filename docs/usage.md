@@ -199,14 +199,17 @@ does not reload it automatically.
   dated before the command does not confirm it, so on a lock whose clock runs behind the
   confirmation can take the whole 30 s.
 - A command is sent also when the lock already shows the asked state, as that state can
-  be old (eufy's copy, a push, a door opened by hand meanwhile). A lock that is already
-  there usually ends the call at its answer. One that takes the command and reports
-  nothing shows **Locking** (or **Unlocking**) for up to 30 s, then the asked state, so
-  an automation that locks a locked door can take that long, or fail when the lock is
-  out of reach. When Home Assistant knows the state only from eufy's servers (after a
-  restart, or for a lock not heard since its connection came up), such a command ends
-  after the 30 s with the message that the lock did not report the asked state in time,
-  a repeated one too, until the lock is heard again.
+  be old (eufy's copy, a push, a door opened by hand meanwhile). Which answer a lock
+  that is already there gives is not known. Its "already locked" (or "already unlocked")
+  answer ends the call at once; a T8530, or a T8520 whose serial's 7th character is not
+  8 or 9, has no such answer and may refuse the command instead (the refused-command
+  message). One that takes the command and reports nothing shows **Locking** (or
+  **Unlocking**) for up to 30 s, then the asked state, so an automation that locks a
+  locked door can take that long, or fail when the lock is out of reach. When Home
+  Assistant knows the state only from eufy's servers (after a restart, or for a lock not
+  heard since its connection came up), such a command ends after the 30 s with the
+  message that the lock did not report the asked state in time, a repeated one too,
+  until the lock is heard again.
 - Refused before anything is sent, with a message that says why:
   - a lock whose command the library does not send (T8500, T8510: Bluetooth frames
     through the station; T8504: no command route; a T8506 whose serial's 7th character
