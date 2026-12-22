@@ -253,8 +253,11 @@ does not reload it automatically.
   removed at the next start. A T853A or T85M2 on its own keeps its connection, as the
   library has no bundled settings for its model.
 - The **Battery** of a lock without a camera that is its own station (T8500, T8501, T8502,
-  T8503, T8504, T8506, T8510, T8520) shows the level the eufy app reads for a lock on its
-  own. Declared from the eufy app, not tested on hardware.
+  T8503, T8504, T8506, T8510, T8520) reads the level the eufy app reads for a lock on its
+  own. Where the lock reports that level as 0, 255 or empty, the sensor shows unknown,
+  even if the lock also reports the level it gives behind a HomeBase; a lock that does not
+  report the first at all shows the second, which the eufy app does not show then.
+  Declared from the eufy app, not tested on hardware.
 - A Wi-Fi lock no HomeBase of the entry serves (it has none, or one the integration does
   not build, such as a station reached only over WebRTC) is served over eufy's MQTT
   broker, on a device of its own; so is a lock on its own whose station is left out
