@@ -23,7 +23,7 @@ sit in nine collapsible sections.
 | Event history | Event history (days) | 7 | 0–365. Days of camera images and videos kept in the media folder; 0 keeps none |
 | | Save event videos | Off | Copies each HomeBase recording from then on into the event history; see [Event videos](#event-videos) |
 | eufy account | eufy sign-in country | Home Assistant's country | The country your eufy app signs in with; eufy lists a device only under the country it was set up or shared under. A change asks eufy once more for the devices. See [network.md](network.md#eufy-sign-in-country) |
-| | Check the eufy session every 6 hours | On | One cloud read (not a sign-in) that notices when another client ended Home Assistant's session |
+| | Check the eufy session every 6 hours | On | One cloud read with the saved session that notices when another client ended Home Assistant's session; skipped while that session has run out, a sign-in only when eufy answers it as expired |
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
@@ -223,12 +223,12 @@ does not reload it automatically.
   drops such a lock reloads the entry.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
-  account, else the entry set up first. The others build nothing for it; when the serving
-  entry unloads or its list drops the lock, they reload and one takes it over. The entry
-  taking it over adds the lock entity once the other entry's is gone; a lock still
-  waiting after 2 minutes is logged as a warning naming the entity that holds it. A lock
-  on its own whose station a guest's entry builds (its WebRTC stations option on) while
-  an entry that is not a guest of the lock (the owner's or an admin's) leaves that
+  account, else the entry set up first. The others build nothing for it; when the
+  serving entry unloads or its list drops the lock, they reload and one takes it over.
+  The entry taking it over adds the lock entity once the other entry's is gone; a lock
+  still waiting after 2 minutes is logged as a warning naming the entity that holds it.
+  A lock on its own whose station a guest's entry builds (its WebRTC stations option on)
+  while an entry that is not a guest of the lock (the owner's or an admin's) leaves that
   station out for its link is served by that entry, since the eufy app gives guests no
   lock control; the guest's entry then loses that station (its camera, settings and
   events). To keep them in Home Assistant, turn on the WebRTC stations option on that
@@ -880,11 +880,11 @@ hardware.
   such as the Battery Doorbell 8212. A camera or doorbell the eufy app reaches only over
   WebRTC (such as the SoloCam E50 or eufyCam E52) is served as in [WebRTC
   stations](#webrtc-stations). The points below are for one reached on demand.
-- Home Assistant keeps no connection to it, so it sleeps. Guard mode, battery and
-  signal come from eufy's cloud: read at each start or reload of the integration (one
+- Home Assistant keeps no connection to it, so it sleeps. Guard mode, battery and signal
+  come from eufy's cloud: read at each start or reload of the integration (one
   device-list read for the account with its saved session, a sign-in only when that
-  session has run out, as for the hourly refresh) and then hourly, so they can be up to
-  an hour old.
+  session has run out or eufy no longer accepts it, as for the hourly refresh) and then
+  hourly, so they can be up to an hour old.
 - Arming, every button, every capture and each detection's picture wake it (about
   10 s) and cost battery.
 - Its local storage is not read, since each read would wake it: no storage entities.
@@ -969,7 +969,7 @@ Experimental: declared from the eufy app, not tested on hardware.
 - A live view opened while a call placed for such a picture runs waits for that call to
   end, up to 180 s; the call of a T8223 or T8224 can take longer, and the view then
   fails (open it again). A call refused with 480 ends the HomeBase's other live views
-  over WebRTC, as the library signs in again.
+  over WebRTC, as the library logs in to the WebRTC server again.
 - The diagnostics download names each camera's live grade and its reason under
   `live_support`.
 
