@@ -297,7 +297,7 @@
         "step": {
           "menu": {
             "title": "Fix the connection to {station}",
-            "description": "{station} rejects the key eufy serves for it, so Home Assistant cannot connect to it. Choose what to try; either choice reloads the eufy account. A reload clears what the diagnostics need: to report the problem, download them before you choose.\n\nSee [Troubleshooting]({docs_url}) for more on this repair.",
+            "description": "{station} rejects the key eufy serves for it, so Home Assistant cannot connect to it. Choose what to try; a choice that changes something reloads the eufy account. A reload clears what the diagnostics need: to report the problem, download them before you choose.\n\nSee [Troubleshooting]({docs_url}) for more on this repair.",
             "menu_options": {
               "confirm_no_key_opens": "Fetch eufy's key once more",
               "confirm_other_key_opens": "Fetch eufy's key once more",
