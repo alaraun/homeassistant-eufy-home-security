@@ -2296,6 +2296,24 @@ def test_off_is_named_after_the_other_settable_modes(
     assert list(choices.items()) == list(expected.items())
 
 
+def test_a_reported_off_the_station_does_not_offer_is_named_apart_from_a_custom_off() -> None:
+    """Off reported but not settable (no keypad), Custom 1 titled "Off": the custom mode
+    keeps "Off" and the reported Off is shown as "Off (Off)", after the settable modes."""
+
+    class _Config:
+        settable_modes = (GuardMode.AWAY, GuardMode.CUSTOM_1)
+
+        def mode_name(self, code: GuardMode | int) -> str:
+            return "Off" if code == GuardMode.CUSTOM_1 else str(GuardMode(code).label)
+
+    choices = select.mode_choices(_Config(), GuardMode.OFF)  # type: ignore[arg-type]
+    assert list(choices.items()) == [
+        ("Away", GuardMode.AWAY),
+        ("Off", GuardMode.CUSTOM_1),
+        ("Off (Off)", GuardMode.OFF),
+    ]
+
+
 # ── stale setting rows (a library release drops or moves settings) ───────────
 
 
