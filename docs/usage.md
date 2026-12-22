@@ -185,17 +185,28 @@ does not reload it automatically.
   the newest winning.
 - A command counts only once the lock reports the asked state: the call waits for that
   report, up to 95 s in all (connecting and sending included). Once the lock has taken
-  the command it shows **Locking** or **Unlocking** until its next report. As in the eufy
-  app, a lock that does not answer fails after 20 s, and one that answers but does not
-  report the asked state after another 30 s. An automation's lock or unlock step waits up
-  to 95 s; a step stopped meanwhile leaves the command running. A lock that refuses the
-  command, reports a jammed bolt or reports nothing in time ends the call with an error.
-  A refusal in the lock's answer shows no move; a lock that refuses in its status report
-  after taking the command ends the **Locking** or **Unlocking** it showed at once. A lock
-  that took the command but whose call failed otherwise keeps showing **Locking** or
-  **Unlocking** until its next report, at most 30 s after it took the command, then the
-  state it last reported; a refused command leaves such a move of an earlier command as
-  it is. The shown state is always the lock's own report.
+  the command it shows **Locking** or **Unlocking** until its next report. As in the
+  eufy app, a lock that does not answer fails after 20 s, and one that answers but does
+  not report the asked state after another 30 s. An automation's lock or unlock step
+  waits up to 95 s; a step stopped meanwhile leaves the command running. A lock that
+  refuses the command, reports a jammed bolt or reports nothing in time ends the call
+  with an error. A refusal in the lock's answer shows no move; a lock that refuses in
+  its status report after taking the command ends the **Locking** or **Unlocking** it
+  showed at once. A lock that took the command but whose call failed otherwise keeps
+  showing **Locking** or **Unlocking** until its next report, at most 30 s after it took
+  the command, then the state it last reported; a refused command leaves such a move of
+  an earlier command as it is. The shown state is always the lock's own report. A push
+  dated before the command does not confirm it, so on a lock whose clock runs behind the
+  confirmation can take the whole 30 s.
+- A command is sent also when the lock already shows the asked state, as that state can
+  be old (eufy's copy, a push, a door opened by hand meanwhile). A lock that is already
+  there usually ends the call at its answer. One that takes the command and reports
+  nothing shows **Locking** (or **Unlocking**) for up to 30 s, then the asked state, so
+  an automation that locks a locked door can take that long, or fail when the lock is
+  out of reach. When Home Assistant knows the state only from eufy's servers (after a
+  restart, or for a lock not heard since its connection came up), such a command ends
+  after the 30 s with the message that the lock did not report the asked state in time,
+  a repeated one too, until the lock is heard again.
 - Refused before anything is sent, with a message that says why:
   - a lock whose command the library does not send (T8500, T8510: Bluetooth frames
     through the station; T8504: no command route; a T8506 whose serial's 7th character
@@ -226,11 +237,10 @@ does not reload it automatically.
   broker, on a device of its own; so is a lock on its own whose station is left out
   (above). It shows unavailable once its broker connection has been down for 10 s, and
   available again when the connection is back; before the first change it is available.
-  While the broker connection is not up, a command for the state it already shows
-  returns at once with nothing sent, and any other ends, after up to 10 s, with the
-  lock-unreachable message. After a restart it shows its last state at once, and the
-  device list's copy within seconds of the start. A **Refresh device list** that adds or
-  drops such a lock reloads the entry.
+  While the broker connection is not up, a command ends, after up to 10 s, with the
+  lock-unreachable message, also one for the state the lock already shows. After a
+  restart it shows its last state at once, and the device list's copy within seconds of
+  the start. A **Refresh device list** that adds or drops such a lock reloads the entry.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the
