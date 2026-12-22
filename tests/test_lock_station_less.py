@@ -697,6 +697,45 @@ async def test_a_disabled_lock_on_its_own_left_out_for_the_webrtc_option_stays_o
     assert len(accounts) == 1
 
 
+async def test_disabling_a_station_less_wifi_lock_served_over_mqtt_reloads_nothing(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+    clients: list[EufySecurity],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Wi-Fi lock no station serves is served over MQTT but is no standalone station:
+    the station selection does not apply to it, so disabling its device schedules no
+    reload and builds no new client."""
+    del accounts
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass, cloud)
+    assert entry.runtime_data.mqtt_locks == (LOCK_SN,)
+    assert not entry.runtime_data.eufy.listed_devices[LOCK_SN].is_standalone
+    reloads: list[str] = []
+    router = entry.runtime_data.router
+    original = router.async_reload_soon
+
+    def record(reason: str) -> None:
+        reloads.append(reason)
+        original(reason)
+
+    monkeypatch.setattr(router, "async_reload_soon", record)
+    registry = dr.async_get(hass)
+    device = registry.async_get_device_by_identifier((DOMAIN, LOCK_SN), entry.entry_id)
+    assert device is not None
+    before = len(clients)
+
+    registry.async_update_device(device.id, disabled_by=dr.DeviceEntryDisabler.USER)
+    await hass.async_block_till_done()
+
+    assert reloads == []
+    assert len(clients) == before
+    assert entry.state is ConfigEntryState.LOADED
+
+
 async def test_diagnostics_list_the_lock_under_unserved_devices(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
