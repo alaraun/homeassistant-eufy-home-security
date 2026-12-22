@@ -195,6 +195,39 @@ async def test_a_command_is_sent_and_shows_the_reported_state(
     assert state_of(hass, _lock_id(hass)) == shown
 
 
+@pytest.mark.usefixtures("short_lock_waits")
+@pytest.mark.parametrize(
+    ("service", "before", "after", "waiting", "shown"), _COMMANDS, ids=["lock", "unlock"]
+)
+async def test_a_command_for_the_state_shown_is_sent(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_lock: FakeLock,
+    seed_warm_cache: Callable[..., None],
+    service: str,
+    before: str,
+    after: str,
+    waiting: str,
+    shown: str,
+) -> None:
+    """The lock already shows the asked state from its station's report on this
+    connection, which can be old: the command still goes to the lock. A report that only
+    repeats that state confirms nothing, so the call ends without an error after the
+    library's state wait, the entity showing the moving state meanwhile."""
+    del before
+    _seed(fake_station, fake_lock, after)
+    await set_up_warm(hass, seed_warm_cache)
+    assert state_of(hass, _lock_id(hass)) == shown
+    states = record_states(hass, _lock_id(hass))
+
+    async with asyncio.timeout(5):
+        await _call(hass, service)
+
+    assert [str(action.name).lower() for _, action, _ in fake_lock.received] == [service]
+    assert _shown(states) == [waiting, shown]
+    assert state_of(hass, _lock_id(hass)) == shown
+
+
 async def _held_command(
     hass: HomeAssistant, fake_lock: FakeLock, service: str, waiting: str
 ) -> asyncio.Task[None]:

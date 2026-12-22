@@ -424,8 +424,8 @@ def arm_failed(
       was down or refused. Nothing here signs in.
     - Anything else (``CommunicationError``, or a ``ProtocolError`` met while the
       session came back up): the station could not be reached. With ``on_demand``
-      (a battery camera without a HomeBase) the message says the camera may be
-      asleep: a wake takes about ten seconds and may fail.
+      (a battery camera or lock without a HomeBase) the message says the device may
+      be asleep: a wake takes about ten seconds and may fail.
 
     Placeholders: ``target``, the requested mode's lower-case name, and, for the
     station's own answers and refusals, ``station``, ``station_name`` (the station's
@@ -607,7 +607,7 @@ def siren_failed(
     - ``KeyRejectedError``, ``CipherUnusableError``, ``CloudError``: the station's key
       repairs or the cloud, as for a setting write.
     - Anything else (``DeviceTimeoutError``, ``CommunicationError``): the station did not
-      answer; with ``on_demand`` the camera may be asleep.
+      answer; with ``on_demand`` the device may be asleep.
 
     Placeholders: ``target``, the entity's name, never a serial or library text; and
     for the account refusal ``station`` (``station_name``), with the target named as

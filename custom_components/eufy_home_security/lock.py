@@ -9,8 +9,7 @@ entity once the entity of the entry that lost it is gone. Such a lock has no sta
 session: it follows its broker connection (``MqttConnectionChanged`` naming it),
 unavailable once a drop has lasted ``CONNECTION_LOSS_GRACE_SECONDS`` and available again
 when the connection is back. Before the first change it is available. While its MQTT
-connection is not up, a command for the state the reading already shows returns at once
-with nothing sent, and any other is refused with the library's error after its connect
+connection is not up, a command is refused with the library's error after its connect
 wait.
 
 The state is the library's one merged reading of the lock (``EufySecurity.lock_state``:
@@ -24,16 +23,18 @@ at most its 30 s state wait after the take.
 
 Lock and unlock go through the library (``EufySecurity.async_lock`` / ``async_unlock``)
 where its ``lock_control`` says the lock is writable; elsewhere they raise
-``errors.lock_not_writable`` with the library's reason and send nothing. A command runs as
-a background task of the entry and the service call waits for it: it ends once the lock
-reports the asked state, or with the library's error. The library caps the whole call,
-connect and send included, at ``LOCK_COMMAND_TIMEOUT_SECONDS`` (95 s) and keeps the eufy
-app's waits within it (20 s for the station's result, 20 s for the lock's answer, 30 s for
-its state), so an automation step waits up to 95 s. A second lock or unlock of the same
-lock while a command runs is refused before anything is sent. A caller that stops waiting
-leaves the command running. The shown state is always the lock's reading, never the call's
-return. The entry's unload cancels a waiting command, as it does every background task of
-the entry.
+``errors.lock_not_writable`` with the library's reason and send nothing. A command for the
+state the reading already shows is sent too, as that reading can be old. A command runs as
+a background task of the entry and the service call waits for it: it ends once the library
+confirms the asked state (the lock's report; for a lock already there that reports
+nothing, the end of its 30 s state wait), or with the library's error. The library caps
+the whole call, connect and send included, at ``LOCK_COMMAND_TIMEOUT_SECONDS`` (95 s) and
+keeps the eufy app's waits within it (20 s for the station's result, 20 s for the lock's
+answer, 30 s for its state), so an automation step waits up to 95 s. A second lock or
+unlock of the same lock while a command runs is refused before anything is sent. A caller
+that stops waiting leaves the command running. The shown state is always the lock's
+reading, never the call's return. The entry's unload cancels a waiting command, as it does
+every background task of the entry.
 
 States map as the library's guide suggests: passage mode shows unlocked, privacy mode
 locked, a bolt stopped between its positions or a reported fault jammed; initial,
@@ -280,13 +281,13 @@ class _EufyLockBase(LockEntity):
 
     @override
     async def async_lock(self, **kwargs: Any) -> None:
-        """Lock; returns once the lock reports locked, else raises the mapped error."""
+        """Lock; returns once the library confirms locked, else raises the mapped error."""
         del kwargs  # no code: the library sends the account's own command
         await self._async_command(_LOCK, self._entry.runtime_data.eufy.async_lock)
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
-        """Unlock; returns once the lock reports unlocked, else raises the mapped error."""
+        """Unlock; returns once the library confirms unlocked, else raises the mapped error."""
         del kwargs  # no code: the library sends the account's own command
         await self._async_command(_UNLOCK, self._entry.runtime_data.eufy.async_unlock)
 

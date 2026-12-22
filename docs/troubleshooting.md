@@ -118,7 +118,7 @@ Assistant, until the device is enabled again.
 The four key repairs above (rejects its key, has no key, sends no key, no usable key)
 clear by themselves at the next connection to the device that succeeds. While one is
 open, a station Home Assistant keeps a connection to has its entities unavailable; a
-camera or doorbell reached on demand
+camera, doorbell or lock reached on demand
 ([usage.md](usage.md#standalone-battery-cameras-and-doorbells)) keeps its entities on
 its last known state, but its commands, captures and live view fail.
 
@@ -145,12 +145,13 @@ eufy's key for a device** removes it and reloads. Home Assistant reports the rem
 only after the reload has read it back from its storage.
 
 The choice ends without changing anything when Home Assistant holds no rejected answer
-of the device (it has not answered since the integration started: start a live view or
-capture an image of it, since a battery camera or doorbell connects only then, or wait
-until it was tried again), when the device uses the older connection method, for which a
-key cannot be checked, when eufy's key works (again; use the other choice), or when none
-of the owner's keys fits (left to try: remove the device in the eufy app and add it
-again). The repair stays open in each case.
+of the device (it has not answered since the integration started: send it a command,
+change one of its settings, start a live view or capture an image of it, since a battery
+camera, doorbell or lock on its own connects only for one of these, or wait until it was
+tried again), when the device uses the older connection method, for which a key cannot
+be checked, when eufy's key works (again; use the other choice), or when none of the
+owner's keys fits (left to try: remove the device in the eufy app and add it again). The
+repair stays open in each case.
 
 ## Setting errors
 
@@ -179,7 +180,7 @@ See [Local camera activity events](usage.md#local-camera-activity-events).
 1. Its **Detections in current mode** sensor reads `not_sent_in_mode`: the security mode
    in force holds its detections back; see
    [usage.md](usage.md#detections-in-the-security-mode).
-2. A camera or doorbell reached on demand (see
+2. A camera, doorbell or video lock reached on demand (see
    [usage.md](usage.md#standalone-battery-cameras-and-doorbells)) or a camera on a
    HomeBase 2 needs [Cloud push](usage.md#cloud-push).
 3. Check the camera's detection settings in the eufy app (motion detection on, the
@@ -203,8 +204,8 @@ link took.
   [network.md](network.md#homebase-sessions).
 - **Sign-out by another client** is noticed within 6 hours, or at the next command
   that needs eufy.
-- **Cameras and doorbells reached on demand and a HomeBase 2** report detections only with
-  [Cloud push](usage.md#cloud-push) on.
+- **Cameras, doorbells and video locks reached on demand and a HomeBase 2** report
+  detections only with [Cloud push](usage.md#cloud-push) on.
 - **A HomeBase 2 detection's HD image and video** come only once its recording has
   finished (about the clip length plus 30 s), found by camera and time: no recording of
   the camera that started within 10 s of the detection or was running at its time, by 3

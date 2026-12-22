@@ -183,19 +183,34 @@ does not reload it automatically.
 - The state is the library's one reading of the lock: its station's reports, eufy's
   device list's copy, pushes and the lock's own reports over its station or the broker,
   the newest winning.
-- A command counts only once the lock reports the asked state: the call waits for that
-  report, up to 95 s in all (connecting and sending included). Once the lock has taken
-  the command it shows **Locking** or **Unlocking** until its next report. As in the eufy
-  app, a lock that does not answer fails after 20 s, and one that answers but does not
-  report the asked state after another 30 s. An automation's lock or unlock step waits up
-  to 95 s; a step stopped meanwhile leaves the command running. A lock that refuses the
-  command, reports a jammed bolt or reports nothing in time ends the call with an error.
-  A refusal in the lock's answer shows no move; a lock that refuses in its status report
-  after taking the command ends the **Locking** or **Unlocking** it showed at once. A lock
-  that took the command but whose call failed otherwise keeps showing **Locking** or
-  **Unlocking** until its next report, at most 30 s after it took the command, then the
-  state it last reported; a refused command leaves such a move of an earlier command as
-  it is. The shown state is always the lock's own report.
+- A command counts once the lock reports the asked state (for a lock that already showed
+  it, see below): the call waits for that report, up to 95 s in all (connecting and
+  sending included). Once the lock has taken the command it shows **Locking** or
+  **Unlocking** until its next report. As in the eufy app, a lock that does not answer
+  fails after 20 s, and one that answers but does not report the asked state after
+  another 30 s. An automation's lock or unlock step waits up to 95 s; a step stopped
+  meanwhile leaves the command running. A lock that refuses the command, reports a
+  jammed bolt or reports nothing in time ends the call with an error, except as below
+  for a lock that already showed the asked state. A refusal in the lock's answer shows
+  no move; a lock that refuses in its status report after taking the command ends the
+  **Locking** or **Unlocking** it showed at once. A lock that took the command but whose
+  call failed otherwise keeps showing **Locking** or **Unlocking** until its next
+  report, at most 30 s after it took the command, then the state it last reported; a
+  refused command leaves such a move of an earlier command as it is. The shown state is
+  always the lock's own report. A push dated before the command does not confirm it, so
+  on a lock whose clock runs behind the confirmation can take the whole 30 s.
+- A command is sent also when the lock already shows the asked state, as that state can
+  be old (eufy's copy, a push, a door opened by hand meanwhile). Which answer a lock
+  that is already there gives is not known. Its "already locked" (or "already unlocked")
+  answer ends the call at once; a T8530, or a T8520 whose serial's 7th character is not
+  8 or 9, has no such answer and may refuse the command instead (the refused-command
+  message). One that takes the command and reports nothing shows **Locking** (or
+  **Unlocking**) for up to 30 s, then the asked state, so an automation that locks a
+  locked door can take that long, or fail when the lock is out of reach. When Home
+  Assistant knows the state only from eufy's servers (after a restart, or for a lock not
+  heard since its connection came up), such a command ends after the 30 s with the
+  message that the lock did not report the asked state in time, a repeated one too,
+  until the lock is heard again.
 - Refused before anything is sent, with a message that says why:
   - a lock whose command the library does not send (T8500, T8510: Bluetooth frames
     through the station; T8504: no command route; a T8506 whose serial's 7th character
@@ -221,16 +236,31 @@ does not reload it automatically.
 - The state follows the lock's reports and pushes; nothing is polled for a lock of a
   HomeBase. For a lock no HomeBase serves (below), the library also reads eufy's device
   list at the start and then hourly. A jammed push shows until the lock's next report.
+- A lock that is its own station (no HomeBase: a T8500, T8501, T8502, T8503, T8504,
+  T8506, T8510, T8520, T8530, T8531, T8532, T85M0, T85M1 or T85V0) is reached on demand,
+  as a [battery camera on its own](#standalone-battery-cameras-and-doorbells) is: Home
+  Assistant keeps no connection to it, so it sleeps. Its state comes from pushes, its
+  reports over eufy's MQTT broker (a T8531, T8532, T85M0, T85M1 or T85V0) and eufy's
+  device list, read at the start and then hourly, so turn on [Cloud push](#cloud-push)
+  for a fresh state; while it sleeps, its rings, detections and tamper alerts also come
+  only by push. When the list holds no lock state for it and no push has come, it shows
+  unknown. A lock or unlock through its station (a T8501, T8502, T8503, T8506 (not one
+  whose serial's 7th character is 8), T8520 or T8530) wakes it first, which takes a few
+  seconds, as do its settings and live view, and opens a new connection each time: such
+  a command for the state it shows that the lock takes without reporting ends with an
+  error after 30 s unless its last report was a push of that state (above). One over the
+  broker needs no connection to it. Its storage is not read: storage entities it had are
+  removed at the next start. A T853A or T85M2 on its own keeps its connection, as the
+  library has no bundled settings for its model.
 - A Wi-Fi lock no HomeBase of the entry serves (it has none, or one the integration does
   not build, such as a station reached only over WebRTC) is served over eufy's MQTT
   broker, on a device of its own; so is a lock on its own whose station is left out
   (above). It shows unavailable once its broker connection has been down for 10 s, and
   available again when the connection is back; before the first change it is available.
-  While the broker connection is not up, a command for the state it already shows
-  returns at once with nothing sent, and any other ends, after up to 10 s, with the
-  lock-unreachable message. After a restart it shows its last state at once, and the
-  device list's copy within seconds of the start. A **Refresh device list** that adds or
-  drops such a lock reloads the entry.
+  While the broker connection is not up, a command ends, after up to 10 s, with the
+  lock-unreachable message, also one for the state the lock already shows. After a
+  restart it shows its last state at once, and the device list's copy within seconds of
+  the start. A **Refresh device list** that adds or drops such a lock reloads the entry.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the
@@ -880,8 +910,8 @@ hardware.
 
 ## Standalone battery cameras and doorbells
 
-- A camera or doorbell without a HomeBase is its own device with an alarm panel,
-  battery, signal, camera and buttons.
+- A camera, doorbell or video lock without a HomeBase is its own device with an alarm
+  panel, battery, signal, camera and buttons.
 - It is reached on demand when its model is on the eufy app's on-demand list (such as
   the T8170, the SoloCam C20 or a 4G Starlight Camera) or is marked as a battery device
   (such as the Solar Wall Light Cam S120 or most battery doorbells). Other models keep a
@@ -889,7 +919,8 @@ hardware.
   Wall Light Cam S100 or the eufyCam C31, and battery models without bundled settings,
   such as the Battery Doorbell 8212. A camera or doorbell the eufy app reaches only over
   WebRTC (such as the SoloCam E50 or eufyCam E52) is served as in [WebRTC
-  stations](#webrtc-stations). The points below are for one reached on demand.
+  stations](#webrtc-stations). Which locks on their own are reached on demand is listed
+  under [Locks](#locks). The points below are for one reached on demand.
 - Home Assistant keeps no connection to it, so it sleeps. Guard mode, battery and signal
   come from eufy's cloud: read at each start or reload of the integration (one
   device-list read for the account with its saved session, a sign-in only when that
