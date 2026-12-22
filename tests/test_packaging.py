@@ -1053,7 +1053,9 @@ def test_image_labels_say_whether_an_image_is_from_an_event_or_live() -> None:
         assert _option_texts(step, "data")[CONF_CAMERA_IMAGE] == "Event image", (
             f"{path.name}: the camera image option label is not Event image"
         )
-        assert _option_texts(step, "data")[CONF_REFRESH_KEYFRAME] == "Event image keyframe"
+        assert _option_texts(step, "data")[CONF_REFRESH_KEYFRAME] == "Event image keyframe", (
+            f"{path.name}: the keyframe option label is not Event image keyframe"
+        )
         assert doc["selector"][CONF_CAMERA_IMAGE]["options"] == {
             "hd": "Thumbnail, then HD",
             "thumbnail": "Thumbnail only",
