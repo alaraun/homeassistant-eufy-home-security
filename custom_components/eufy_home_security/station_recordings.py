@@ -17,11 +17,12 @@ Four websocket commands and one view, registered once per Home Assistant instanc
   camera is ``invalid_format``. ``day`` (``YYYY-MM-DD``) pages only that day's
   recordings: the window reaches back to it (up to ``MAX_LIST_DAYS`` back from Home
   Assistant's today; an older day lists nothing and asks nothing), and a later day than
-  Home Assistant's today is that today. Without ``limit``, ``before`` or ``day``, the
-  whole window in one answer (``more`` False). A listing or page is reused for
-  ``LIST_CACHE_SECONDS`` per camera and arguments, and identical queries in flight share
-  one. A standalone camera keeps no recordings on a station: ``supported`` False,
-  nothing is queried.
+  Home Assistant's today is that today, listed up to the host's today, where the
+  library's window ends until it counts in Home Assistant's zone. Without ``limit``,
+  ``before`` or ``day``, the whole window in one answer (``more`` False). A listing or
+  page is reused for ``LIST_CACHE_SECONDS`` per camera and arguments, and identical
+  queries in flight share one. A standalone camera keeps no recordings on a station:
+  ``supported`` False, nothing is queried.
 - ``eufy_home_security/recordings/days`` ``{entity_id, month}`` answers the days of one
   month (``YYYY-MM``, up to Home Assistant's today) that hold history on the camera's
   station, as ``YYYY-MM-DD`` (``Station.async_list_history_dates``, one query). The
