@@ -973,7 +973,8 @@ class EufyCameraCard extends HTMLElement {
     this._openPicker(btn);
   }
 
-  // Focus on open: the shown day, else (a local sub-tab) its newest marked day, else today
+  // Focus on open: the shown day, else (a local sub-tab) its newest marked day, else today. A local sub-tab opened
+  // before its listing arrived (wait) moves to the newest marked day once it does, unless the focus was moved
   _openCal() {
     this._hcalSeq += 1;
     this._hcalDays = new Map();
@@ -983,7 +984,8 @@ class EufyCameraCard extends HTMLElement {
     const newest = marks && marks.size ? [...marks].sort().pop() : null;
     const inside = d => !!d && d >= min && d <= max;
     const focus = inside(this._hday) ? this._hday : (inside(newest) ? newest : max);
-    Object.assign(this._hcal, { min, max, focus, month: focus.slice(0, 7) });
+    const wait = !inside(this._hday) && this._htab !== 'station' && !marks;
+    Object.assign(this._hcal, { min, max, focus, month: focus.slice(0, 7), wait });
     this._calLoad(this._hcal.month);
     this.render();
     this._focus(`hcal-${focus}`);
@@ -1045,6 +1047,7 @@ class EufyCameraCard extends HTMLElement {
   // Moves the calendar's focus to day `iso` (kept within its bounds), showing that day's month
   _calMove(iso) {
     const C = this._hcal;
+    C.wait = false;
     const day = iso < C.min ? C.min : (iso > C.max ? C.max : iso);
     C.focus = day;
     if (day.slice(0, 7) !== C.month) { C.month = day.slice(0, 7); this._calLoad(C.month); }
@@ -1060,15 +1063,25 @@ class EufyCameraCard extends HTMLElement {
     const C = this._hcal, h = this._hass;
     const lang = (h.locale && h.locale.language) || h.language || 'en';
     const fmt = (o) => { try { return new Intl.DateTimeFormat(lang, { timeZone: 'UTC', ...o }); } catch (e) { return new Intl.DateTimeFormat('en', { timeZone: 'UTC', ...o }); } };
+    // Bounds follow the folder listing as it arrives or changes
+    Object.assign(C, this._calBounds());
+    const station = C.tab === 'station';
+    const local = station ? null : this._calMarks();
+    if (C.wait && local) {
+      C.wait = false;
+      const newest = local.size ? [...local].sort().pop() : null;
+      if (newest && newest >= C.min && newest <= C.max && newest !== C.focus) {
+        const a = this.shadowRoot.activeElement, here = !!a && !!a.closest && !!a.closest('.hcal');
+        C.focus = newest;
+        C.month = newest.slice(0, 7);
+        if (here) Promise.resolve().then(() => this._focus(`hcal-${newest}`));
+      }
+    }
     const [y, m] = C.month.split('-').map(Number);
     const at = d => new Date(Date.UTC(y, m - 1, d, 12));
     const n = new Date(Date.UTC(y, m, 0, 12)).getUTCDate();
     const fw = firstWeekday(h);
-    // Bounds follow the folder listing as it arrives or changes
-    Object.assign(C, this._calBounds());
-    const station = C.tab === 'station';
     const got = station ? this._hcalDays.get(C.month) : null;
-    const local = station ? null : this._calMarks();
     const failed = station && !!got && got.st === 'err';
     const loading = station ? !got || got.st === 'loading' : !local;
     const marks = loading || failed ? null : (station ? got.days : local);
@@ -2520,6 +2533,7 @@ class EufyCameraCard extends HTMLElement {
     if (cm) {
       const C = this._hcal;
       if (C && !cm.disabled) {
+        C.wait = false;
         const k = Number(cm.dataset.hcalm), to = isoMonths(C.focus, k);
         C.month = isoMonths(`${C.month}-01`, k).slice(0, 7);
         C.focus = to < C.min ? C.min : (to > C.max ? C.max : to);
