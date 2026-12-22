@@ -514,7 +514,7 @@ another still to the event history. Thumbnail-only mode is unchanged.
 
 | Choice | A detection shows |
 |---|---|
-| Thumbnail, then HD | the 640×360 thumbnail, then the selected keyframe of the event's recording, at the recording's resolution |
+| Thumbnail, then HD | the 640×360 thumbnail, then the event recording's keyframe set by **Event image keyframe**, at the recording's resolution |
 | Thumbnail only | the thumbnail |
 | HD only | the recording's frame only; nothing for an event without a recording |
 
