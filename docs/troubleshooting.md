@@ -13,9 +13,10 @@ logger:
 Or at runtime: **Settings → Devices & services → Anker eufy Home Security → ⋮ →
 Enable debug logging**.
 
-Passwords, codes and captcha answers are logged as `***`. Serials are shortened to
-their model prefix and last 4 characters, account ids and tokens to their last 4.
-Read a log before sharing it.
+Passwords, codes, captcha answers, a device's HomeKit setup code and setup link and a
+station's P2P license are logged as `***`. Serials are shortened to their model prefix
+and last 4 characters; account ids, tokens, MAC addresses (a station's Wi-Fi MAC
+included), family ids and cpuids to their last 4. Read a log before sharing it.
 
 ## Adding the account
 
