@@ -314,6 +314,100 @@ async def test_close_shows_closing_then_the_reported_state(
     assert _warnings(caplog) == []
 
 
+# (state shown, state the camera reads, door commands sent, states written)
+_READ_CASES: Final[tuple[tuple[int, int, list[int], list[CoverState]], ...]] = (
+    (DOOR1_CLOSED, DOOR1_OPEN, [0], [CoverState.OPEN, CoverState.CLOSING, CoverState.CLOSED]),
+    (DOOR1_OPEN, DOOR1_CLOSED, [], [CoverState.CLOSED]),
+)
+
+
+@pytest.mark.parametrize(
+    ("door_params", "read", "sent", "written"),
+    [
+        (_block(state=shown, motors=DOOR1_BOUND, sensors=DOOR1_BOUND), read, sent, written)
+        for shown, read, sent, written in _READ_CASES
+    ],
+    ids=["shown-closed-reads-open", "shown-open-reads-closed"],
+)
+async def test_a_close_goes_by_the_state_the_camera_reads_first(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+    read: int,
+    sent: list[int],
+    written: list[CoverState],
+) -> None:
+    """The door changed with no report (a lost notify): close reads the camera first, so
+    a door that is open gets the close and one already closed gets nothing."""
+    fake_station.garage_report_delay = 0.3
+    await set_up_warm(hass, seed_warm_cache)
+    entity_id = _door_id(hass)
+    fake_station.params[GARAGE_TYPE][STATE_PARAM] = str(read)
+    states = record_states(hass, entity_id)
+
+    await _call(hass, "close_cover", entity_id)
+    await wait_until(lambda: state_of(hass, entity_id) == CoverState.CLOSED)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [c["data"]["type"] for c in _door_commands(fake_station)] == sent
+    assert states == written
+    assert _warnings(caplog) == []
+
+
+async def test_a_read_the_camera_does_not_answer_sends_nothing(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No answer to the state read before the open: nothing is sent, one warning says the
+    read may be what failed, and the door shows its last reported state."""
+    monkeypatch.setattr(garage_module, "PARAM_QUERY_TIMEOUT", 0.3)
+    await set_up_warm(hass, seed_warm_cache)
+    entity_id = _door_id(hass)
+    fake_station.answer_params = False
+    states = record_states(hass, entity_id)
+
+    await _call(hass, "open_cover", entity_id)
+    await wait_until(lambda: len(_warnings(caplog)) == 1)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert _door_commands(fake_station) == []
+    assert states == []
+    assert state_of(hass, entity_id) == CoverState.CLOSED
+    message = _warnings(caplog)[0].getMessage()
+    assert "did not answer the state read before it (nothing was sent)" in message
+    assert GARAGE_SN not in caplog.text
+
+
+async def test_a_door_that_reads_unknown_sends_nothing_and_says_so(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Shown closed, read unknown: the door shows unknown, nothing is sent, and one
+    warning gives the translated reason."""
+    await set_up_warm(hass, seed_warm_cache)
+    entity_id = _door_id(hass)
+    fake_station.params[GARAGE_TYPE][STATE_PARAM] = str(DOOR1_UNKNOWN)
+
+    await _call(hass, "open_cover", entity_id)
+    await wait_until(lambda: len(_warnings(caplog)) == 1)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert _door_commands(fake_station) == []
+    assert state_of(hass, entity_id) == "unknown"
+    assert [r.getMessage() for r in _warnings(caplog)] == [
+        (
+            f"{entity_id}: the open command was not sent: The garage door's position is"
+            " unknown. Use the eufy app to move it"
+        )
+    ]
+
+
 async def _hold_open(hass: HomeAssistant, fake_station: FakeStation, entity_id: str) -> None:
     """Open ``entity_id`` against a camera that only takes the command: it waits."""
     fake_station.garage_moves = False
