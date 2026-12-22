@@ -960,6 +960,7 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
             "with Capture live image from a live call, as the live view",
             "no sound",
             "not authenticated",
+            "watch parts of it",
         ):
             assert fact.lower() in webrtc_text.lower(), (
                 f"{path.name}: the WebRTC stations description does not say {fact!r}"

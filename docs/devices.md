@@ -145,7 +145,8 @@ Behind a HomeBase 3 or HomeBase Mini, a camera the eufy app streams over WebRTC 
 live view with the experimental [WebRTC stations](usage.md#live-view-over-webrtc-behind-a-homebase)
 option where the library opens it on the WebRTC live call (for example a Video Doorbell
 S4, T8215, T8217, T8223 or T8224), with **Capture live image** from that call, without
-sound and not authenticated ([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).
+sound, not authenticated and only partly encrypted
+([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).
 Declared from the eufy app, not tested on hardware.
 A camera with several lenses opens its live view as the eufy app does: with its lenses
 stacked in one picture where the app does so, 8:9 (taller than wide). The card's default

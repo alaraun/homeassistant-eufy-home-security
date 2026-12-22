@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, no video; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, without sound and not authenticated ([below](#live-view-over-webrtc-behind-a-homebase)). Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, no video; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, without sound, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)). Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -964,9 +964,10 @@ Experimental: declared from the eufy app, not tested on hardware.
 - Such a view fails after 20 s without a first picture and ends after 10 s without one.
 - Such a view has no sound: the library drops the call's audio. Its video is expected to
   play, but is not tested on hardware.
-- Such a view is not authenticated, as in the eufy app: someone on the network path, or
-  a host that forges the station's address, can disturb it, end it or replace its
-  picture. Do not base a security decision on it.
+- Such a view is not authenticated and only partly encrypted, as in the eufy app:
+  someone on the network path can watch parts of it, and someone on the path or a host
+  that forges the station's address can disturb it, end it or replace its picture. Do not
+  base a security decision on it.
 - **Capture live image** and the live still (the live snapshot option) take the picture
   from the live call: the next keyframe of a live view open on that camera, else a call
   placed for the picture and ended after it, which wakes a battery camera. Such a
