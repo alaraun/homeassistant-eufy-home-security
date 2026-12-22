@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.22-2';
+const CARD_VERSION = '2026.12.22-3';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -122,6 +122,8 @@ const IMG_CACHE = 40;
 const STILL_WIDTHS = [640, 960, 1280, 1920];
 // The integration's still history in HA's media folder: <media>/eufy_home_security/<camera name>/<file>.jpg
 const HISTORY_ROOT = 'media-source://media_source/local/eufy_home_security';
+// The integration's answer { folder }: the camera's folder under HISTORY_ROOT, as its files are written
+const HISTORY_FOLDER_WS = 'eufy_home_security/history_folder';
 // Tiles or station rows a History sub-tab shows first, and how many each Show more adds
 const HISTORY_PAGE = 10;
 // HA's date picker (ha-date-input) is lazy-loaded by HA: a card-helpers input_datetime row imports it. Loaded once per
@@ -883,10 +885,9 @@ class EufyCameraCard extends HTMLElement {
   _st(id) { return id && this._hass ? this._hass.states[id] : undefined; }
 
   // ================== HISTORY ==================
-  // The camera's folder name as the integration writes it: the device name, runs of other than letters,
-  // digits, `_` and `-` as one `_`, trimmed of `_`, at most 60 characters
+  // The camera's folder derived from its device name as the integration cleans it: runs of other than letters,
+  // digits, `_` and `-` as one `_`, trimmed of `_`, at most 60 characters (no serial tail for a shared name)
   _historyFolder() {
-    if (this._config.history_folder) return String(this._config.history_folder);
     const d = this._entities().device;
     const n = d && (d.name_by_user || d.name);
     const s = String(n || '').replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 60).replace(/^_+|_+$/g, '');
@@ -903,14 +904,29 @@ class EufyCameraCard extends HTMLElement {
       kind, video, thumb: child.thumbnail || null };
   }
 
+  // The camera's folder: the history_folder option, else the integration's answer (the folder its files are
+  // written to, with the serial's last 4 when two of its cameras clean to one name), else the derived name (an
+  // integration without the command, a failed request)
+  _askFolder(h) {
+    if (this._config.history_folder) return Promise.resolve(String(this._config.history_folder));
+    return Promise.resolve().then(() => h.callWS({ type: HISTORY_FOLDER_WS, entity_id: this._config.entity }))
+      .then(r => (r && r.folder) || this._historyFolder(), () => this._historyFolder());
+  }
+
   // Lists the camera's history folder, newest first: pictures and videos of every kind (sorted into sub-tabs on render)
   _loadHistory() {
     const h = this._hass;
     if (!h || !h.callWS) return;
-    const folder = this._historyFolder();
     const seq = (this._histSeq || 0) + 1;
     this._histSeq = seq;
-    if (!this._hist || this._hist.folder !== folder) this._hist = { folder, items: null };
+    this._askFolder(h).then((folder) => {
+      if (this._histSeq !== seq) return;
+      if (!this._hist || this._hist.folder !== folder) this._hist = { folder, items: null };
+      this._browseHistory(h, folder, seq);
+    });
+  }
+
+  _browseHistory(h, folder, seq) {
     h.callWS({ type: 'media_source/browse_media', media_content_id: `${HISTORY_ROOT}/${folder}` }).then((r) => {
       if (this._histSeq !== seq) return;
       const items = (r.children || []).filter(c => c.can_play && /^(image|video)\//.test(c.media_content_type || 'image/'))

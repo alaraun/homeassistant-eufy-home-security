@@ -630,7 +630,8 @@ media → eufy_home_security**, and so are event videos and recorded clips:
 
 - `<camera>`: the camera's name in Home Assistant, made file-safe. Two cameras whose
   names come out the same each get `_` and the last 4 characters of their serial
-  (`Front_1234`); a camera card for one of them needs that folder as `history_folder`.
+  (`Front_1234`); the camera card asks for that folder (websocket
+  `eufy_home_security/history_folder`, `{entity_id}`, answers `{folder}`).
 - `<kind>`: `motion`, `person`, `identified_person`, `stranger`, `pet`, `vehicle`,
   `event`, `live` or `preset_<n>`.
 - A detection keeps one image, its best: the HD image replaces the thumbnail. A camera
