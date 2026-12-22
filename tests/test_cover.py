@@ -379,7 +379,8 @@ async def test_a_read_the_camera_does_not_answer_sends_nothing(
     assert state_of(hass, entity_id) == CoverState.CLOSED
     message = _warnings(caplog)[0].getMessage()
     assert (
-        "did not answer the door's state read before the open command, so no command was sent"
+        "the door's state read before the open command got no answer or the camera could not"
+        " be reached, so no command was sent"
     ) in message
     assert "reported no new position" not in message
     assert GARAGE_SN not in caplog.text

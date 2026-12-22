@@ -279,10 +279,12 @@ class EufyGarageDoor(EufyPushAvailability, EufyDeviceEntity, CoverEntity):
                 err.state,
             )
         except DoorStateReadError:
-            # A DeviceTimeoutError: caught first, as only this one says nothing was sent.
+            # A DeviceTimeoutError (no answer, station unreachable or link lost during the
+            # read): caught first, as only this one says nothing was sent.
             _LOGGER.warning(
-                "%s: the camera did not answer the door's state read before the %s command, "
-                "so no command was sent; it shows its last reported position",
+                "%s: the door's state read before the %s command got no answer or the camera "
+                "could not be reached, so no command was sent; it shows its last reported "
+                "position",
                 self.entity_id,
                 action,
             )
