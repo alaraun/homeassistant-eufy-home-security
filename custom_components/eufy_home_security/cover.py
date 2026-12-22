@@ -10,13 +10,16 @@ The state is the library's door state, followed on the door's ``GarageDoorChange
 nothing is polled for it. Open and close start the library's door command as a
 background task of the entry and return at once: the door shows opening or closing from
 the library's events until the door's next report. The camera takes one door command at
-a time: while one waits, the same command of the same door does nothing, and any other
-command of either door is refused before anything is sent; only an unload ends the wait.
-A command that ends without the asked state (the door reported another state, no report
-came, or the camera refused it) logs one warning, and the door shows the state it
-reports. A door whose position is unknown refuses open and close before anything is
-sent: the eufy app's "operate" command, which runs the motor whichever way, is not
-offered.
+a time: while one runs (its read or its wait for the report), the same command of the
+same door does nothing, and any other command of either door is refused before anything
+is sent; only an unload ends the wait. The library reads the door's state from the
+camera before each command, so the door's own state decides: a door that reads the
+asked state gets no command. A command that ends without the asked state (the door
+reported another state, the read, the camera's answer to the command or the report did
+not come, the camera refused it, or the read found the position unknown) logs one
+warning, and the door shows the state it reports. A door shown with an unknown position
+refuses open and close before anything is sent: the eufy app's "operate" command, which
+runs the motor whichever way, is not offered.
 
 A door's name is fixed when it is added: a door bound while the camera's other door is
 the only one keeps "Garage door" until the entry reloads (the model data gives no door
@@ -40,6 +43,7 @@ from eufy_home_security import (
     CommandRejectedError,
     DeviceTimeoutError,
     DoorNotMovedError,
+    DoorStateUnknownError,
     EufySecurityError,
     GarageDoor,
     GarageDoorChanged,
@@ -274,9 +278,14 @@ class EufyGarageDoor(EufyPushAvailability, EufyDeviceEntity, CoverEntity):
                 err.state,
             )
         except DeviceTimeoutError:
+            # The library raises it for its state read before the command, for a command
+            # the camera did not acknowledge, and for the door's report after it; the
+            # type does not tell them apart.
             _LOGGER.warning(
-                "%s: the door reported no new position after the %s command; it shows its "
-                "last reported position",
+                "%s: no answer in time for the %s command: the camera did not answer the "
+                "state read before it (no command was sent), or did not answer the command, "
+                "or the door reported no new position after it; it shows its last "
+                "reported position",
                 self.entity_id,
                 action,
             )
@@ -288,6 +297,14 @@ class EufyGarageDoor(EufyPushAvailability, EufyDeviceEntity, CoverEntity):
                 self.entity_id,
                 action,
                 errors.station_connection_unsupported(self.coordinator),
+            )
+        except DoorStateUnknownError:
+            # The state read before the command found the position unknown.
+            _LOGGER.warning(
+                "%s: the %s command was not sent: %s",
+                self.entity_id,
+                action,
+                errors.garage_door_position_unknown(),
             )
         except EufySecurityError as err:
             _LOGGER.warning(

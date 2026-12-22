@@ -287,16 +287,22 @@ does not reload it automatically.
 - Open and close where the door has a motor bound; a door with only a sensor shows its
   state only.
 - Open, closed, opening, closing or unknown as the camera reports. Open and close return
-  at once: the door shows opening or closing until the camera's next report for it (the
-  camera reports no movement in between), for at most 5 minutes. A door that then
-  reports another state, a refused command, or no report logs one warning, and the door
-  shows the state it last reported.
-- The camera takes one door command at a time. While one waits for its report, the same
-  command of the same door again does nothing; the opposite command is refused with "The
-  garage door is still moving. Try again when it has stopped.", and a command of the
-  camera's other door with "The other garage door on this camera is still moving. Try
-  again when it has stopped."; nothing is sent. Reloading the integration ends the wait.
-- A door whose position is unknown refuses open and close with "The garage door's
+  at once: the door shows opening or closing once the camera has taken the command
+  (after the read below) until the camera's next report for it (the camera reports no
+  movement in between), for at most 5 minutes. A door that then reports another state, a
+  refused command, or no report logs one warning, and the door shows the state it last
+  reported.
+- Open and close first read the door's state from the camera, so the door's own state
+  decides, not an older one Home Assistant still shows: a door that reads the asked
+  state gets no command and shows that state. When the camera does not answer the read,
+  or the door reads unknown, no command is sent and one warning is logged.
+- The camera takes one door command at a time. While one runs (its read or its wait for
+  the report), the same command of the same door again does nothing; the opposite
+  command is refused with "The garage door is still moving. Try again when it has
+  stopped.", and a command of the camera's other door with "The other garage door on
+  this camera is still moving. Try again when it has stopped."; nothing is sent.
+  Reloading the integration ends the wait.
+- A door shown with an unknown position refuses open and close with "The garage door's
   position is unknown. Use the eufy app to move it." and sends nothing. The eufy app's
   operate command, which runs the motor whichever way, is not offered.
 - Based on the eufy app's behaviour, not tested on a real garage door.
