@@ -236,20 +236,21 @@ does not reload it automatically.
 - The state follows the lock's reports and pushes; nothing is polled for a lock of a
   HomeBase. For a lock no HomeBase serves (below), the library also reads eufy's device
   list at the start and then hourly. A jammed push shows until the lock's next report.
-- A lock that is its own station (no HomeBase: a T8530, T85M0 or T8504, and a T8532 or
-  T85M1 the library reaches over its local connection) is reached on demand, as a
-  [battery camera on its own](#standalone-battery-cameras-and-doorbells) is: Home
+- A lock that is its own station (no HomeBase: a T8500, T8501, T8502, T8503, T8504,
+  T8506, T8510, T8520, T8530, T8531, T8532, T85M0, T85M1 or T85V0) is reached on demand,
+  as a [battery camera on its own](#standalone-battery-cameras-and-doorbells) is: Home
   Assistant keeps no connection to it, so it sleeps. Its state comes from pushes, its
-  reports over eufy's MQTT broker (T8532, T85M0, T85M1) and eufy's device list, read at
-  the start and then hourly, so turn on [Cloud push](#cloud-push) for a fresh state;
-  while it sleeps, its rings, detections and tamper alerts also come only by push. When
-  the list holds no lock state for it and no push has come, it shows unknown. A lock or
-  unlock through its station (a T8530) wakes it first, which takes a few seconds, as do
-  its settings and live view, and opens a new connection each time: such a command for
-  the state it shows that the lock takes without reporting ends with an error after 30 s
-  unless its last report was a push of that state (above). One over the broker needs no
-  connection to it. Its storage is not read: storage entities it had are removed at the
-  next start.
+  reports over eufy's MQTT broker (a T8531, T8532, T85M0, T85M1 or T85V0) and eufy's
+  device list, read at the start and then hourly, so turn on [Cloud push](#cloud-push)
+  for a fresh state; while it sleeps, its rings, detections and tamper alerts also come
+  only by push. When the list holds no lock state for it and no push has come, it shows
+  unknown. A lock or unlock through its station (a T8501, T8502, T8503, T8506, T8520 or
+  T8530) wakes it first, which takes a few seconds, as do its settings and live view,
+  and opens a new connection each time: such a command for the state it shows that the
+  lock takes without reporting ends with an error after 30 s unless its last report was
+  a push of that state (above). One over the broker needs no connection to it. Its
+  storage is not read: storage entities it had are removed at the next start. A T853A or
+  T85M2 on its own keeps its connection, as its model is not marked as a battery device.
 - A Wi-Fi lock no HomeBase of the entry serves (it has none, or one the integration does
   not build, such as a station reached only over WebRTC) is served over eufy's MQTT
   broker, on a device of its own; so is a lock on its own whose station is left out
