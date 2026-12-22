@@ -562,14 +562,16 @@ async def test_a_day_outside_the_listing_bounds(
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
 ) -> None:
-    """A day older than ``MAX_LIST_DAYS`` lists nothing and asks nothing (a later day
-    than today: ``test_today_is_home_assistants_day_across_both_midnights``)."""
+    """A day ``MAX_LIST_DAYS`` back from Home Assistant's today lists nothing and asks
+    nothing (zones apart: ``test_the_listing_bounds_count_home_assistants_days``; a later
+    day than today: ``test_today_is_home_assistants_day_across_both_midnights``)."""
     fake_station.rows = [*_day_rows(0, 2), *_day_rows(1, 2)]
     entry = await _set_up(hass, seed_warm_cache)
     client = await hass_ws_client(hass)
     entity_id = _camera(hass)
+    older = dt_util.now().date() - timedelta(days=station_recordings.MAX_LIST_DAYS)
 
-    old = await _list(client, entity_id, day=_day(station_recordings.MAX_LIST_DAYS).isoformat())
+    old = await _list(client, entity_id, day=older.isoformat())
     assert (old["recordings"], old["more"]) == ([], False)
     assert fake_station.history_queries == []
     await _unload(hass, entry)
@@ -642,25 +644,34 @@ def _station_day_rows(day: date, offset: timedelta, count: int) -> list[dict[str
     ]
 
 
+# Home Assistant's hour and the host's (days after Home Assistant's date, hour) before,
+# between and after the two midnights, Home Assistant ahead of the host and behind it.
+_ZONE_CELLS: Final = [
+    (21, (0, 19)),
+    (1, (-1, 22)),
+    (4, (0, 1)),
+    (17, (0, 22)),
+    (21, (1, 2)),
+    (2, (0, 7)),
+]
+_ZONE_IDS: Final = [
+    "ha_ahead_before_both",
+    "ha_ahead_between",
+    "ha_ahead_after_both",
+    "ha_behind_before_both",
+    "ha_behind_between",
+    "ha_behind_after_both",
+]
+
+
 @pytest.mark.parametrize("pick", [0, 1], ids=["today", "tomorrow"])
 @pytest.mark.parametrize(
     ("ha_hour", "host", "listed"),
     [
-        (21, (0, 19), "ha"),
-        (1, (-1, 22), "host"),
-        (4, (0, 1), "ha"),
-        (17, (0, 22), "ha"),
-        (21, (1, 2), "ha"),
-        (2, (0, 7), "ha"),
+        (*cell, listed)
+        for cell, listed in zip(_ZONE_CELLS, ["ha", "host", "ha", "ha", "ha", "ha"], strict=True)
     ],
-    ids=[
-        "ha_ahead_before_both",
-        "ha_ahead_between",
-        "ha_ahead_after_both",
-        "ha_behind_before_both",
-        "ha_behind_between",
-        "ha_behind_after_both",
-    ],
+    ids=_ZONE_IDS,
 )
 async def test_today_is_home_assistants_day_across_both_midnights(
     hass: HomeAssistant,
@@ -699,6 +710,38 @@ async def test_today_is_home_assistants_day_across_both_midnights(
     assert asked == [ha_day]
     assert [r["record_id"] for r in result["recordings"]] == [r["record_id"] for r in rows[newest]]
     assert set(_queried_days(fake_station)) == {newest}
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(("back", "lists"), [(29, True), (30, False)], ids=["oldest", "older"])
+@pytest.mark.parametrize(("ha_hour", "host"), _ZONE_CELLS, ids=_ZONE_IDS)
+async def test_the_listing_bounds_count_home_assistants_days(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    host_zone: Callable[[str], None],
+    back: int,
+    lists: bool,
+    ha_hour: int,
+    host: tuple[int, int],
+) -> None:
+    """The oldest day the card offers (``MAX_LIST_DAYS - 1`` back from Home Assistant's
+    today) lists its recordings and an older one lists nothing, whatever the host's
+    zone."""
+    ha_day, _host_day, offset = await _place_zones(hass, host_zone, ha_hour, host)
+    day = ha_day - timedelta(days=back)
+    rows = _station_day_rows(day, offset, 2)
+    fake_station.rows = rows
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+
+    result = await _list(client, _camera(hass), day=day.isoformat())
+
+    expected = [r["record_id"] for r in rows] if lists else []
+    assert [r["record_id"] for r in result["recordings"]] == expected
+    assert set(_queried_days(fake_station)) == ({day} if lists else set())
     await _unload(hass, entry)
 
 
