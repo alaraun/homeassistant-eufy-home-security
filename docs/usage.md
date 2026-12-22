@@ -23,7 +23,7 @@ sit in nine collapsible sections.
 | Event history | Event history (days) | 7 | 0–365. Days of camera images and videos kept in the media folder; 0 keeps none |
 | | Save event videos | Off | Copies each HomeBase recording from then on into the event history; see [Event videos](#event-videos) |
 | eufy account | eufy sign-in country | Home Assistant's country | The country your eufy app signs in with; eufy lists a device only under the country it was set up or shared under. A change asks eufy once more for the devices. See [network.md](network.md#eufy-sign-in-country) |
-| | Check the eufy session every 6 hours | On | One cloud read (not a sign-in) that notices when another client ended Home Assistant's session |
+| | Check the eufy session every 6 hours | On | One cloud read with the saved session that notices when another client ended Home Assistant's session; skipped while that session has run out, a sign-in only when eufy answers it as expired |
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
@@ -969,7 +969,7 @@ Experimental: declared from the eufy app, not tested on hardware.
 - A live view opened while a call placed for such a picture runs waits for that call to
   end, up to 180 s; the call of a T8223 or T8224 can take longer, and the view then
   fails (open it again). A call refused with 480 ends the HomeBase's other live views
-  over WebRTC, as the library signs in again.
+  over WebRTC, as the library logs in to the WebRTC server again.
 - The diagnostics download names each camera's live grade and its reason under
   `live_support`.
 

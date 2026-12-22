@@ -14,11 +14,12 @@ excluded), so a kick-out shows as a repair within 6 hours there too.
 Rules that make it safe against eufy's login budget (about four sign-ins per
 afternoon, a 24 h lock after about four failures):
 
-- A probe is never a login. Each tick reads the library's no-I/O latch and login
-  need first. While the latch is set nothing is sent (the issue is shown instead).
-  While no usable cached session exists nothing is sent either, because the library
-  would sign in with the cached password to answer, and that is a decision for a
-  setup or a user, never a timer.
+- A probe never signs in for a missing session. Each tick reads the library's no-I/O
+  latch and login need first. While the latch is set nothing is sent (the issue is
+  shown instead). While no usable cached session exists nothing is sent either,
+  because the library would sign in with the cached password to answer, and that is a
+  decision for a setup or a user, never a timer. Only when eufy answers the sent
+  session as expired does the library sign in, once, as on every call.
 - One call per tick, the library's ``EufySecurity.async_probe_cloud_session()``, and
   never a retry inside a tick. A failure is routed once through
   ``errors.route_cloud_error``.
@@ -110,7 +111,8 @@ async def async_probe_session(hass: HomeAssistant, entry: EufyConfigEntry) -> No
       mirror); the fix and Reconfigure are the user's two deliberate paths out.
     - No usable cached session (any other need than ``NONE``): send nothing. The
       library would log in with the cached password to satisfy the call, and a probe
-      is never a login; the next real call or setup handles that case.
+      never signs in for a missing session; the next real call or setup handles that
+      case.
     - Otherwise one ``eufy.async_probe_cloud_session()``. Any library error is
       routed once through ``errors.route_cloud_error`` (a kick-out becomes the
       fixable issue, a throttle the login-limited issue, a rejected session one

@@ -82,9 +82,10 @@ LIVE_SNAPSHOT_COOLDOWN_SECONDS: Final = 300
 # camera awake longer. Off takes the first keyframe. A change reloads the entry.
 CONF_FULL_RESOLUTION_CAPTURE: Final = "full_resolution_capture"
 # On by default: one authenticated read with the saved session that says whether eufy
-# still accepts it, never a sign-in. Without it a kick-out by another client is noticed
-# at the library's hourly device-list refresh, or, on an account with no station or lock
-# of its own, only when a command next needs eufy.
+# still accepts it; skipped while that session has run out, a sign-in only when eufy
+# answers it as expired. Without it a kick-out by another client is noticed at the
+# library's hourly device-list refresh, or, on an account with no station or lock of its
+# own, only when a command next needs eufy.
 CONF_SESSION_PROBE: Final = "session_probe"
 # Days of stills kept as files in the media folder (history.py); 0 writes none.
 CONF_EVENT_HISTORY_DAYS: Final = "event_history_days"

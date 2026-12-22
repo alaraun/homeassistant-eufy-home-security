@@ -136,15 +136,21 @@ location /api/hls/ {
 - A sign-in from another client ends the earlier session of the same account. Give
   Home Assistant its own account, shared from the owner's app, and accept the
   invitation from the repair; share devices added later again.
-- eufy allows only a few sign-ins per account per day and locks the account for
-  24 hours after repeated failures. Home Assistant signs in only at setup and on
-  **Reconfigure**.
-- An account with two-step verification asks for a code at each new sign-in. eufy
-  sends it by e-mail, and the setup, re-authentication and **Reconfigure** dialogs ask
-  for it after the password. The session is saved; a restart signs in again only
-  after eufy ended it. A wrong code is asked again; when eufy refuses the answer and
-  ends that sign-in, the dialog goes back to the password: signing in again e-mails a
-  new code.
+- eufy allows only a few sign-ins per account per day and locks the account for 24 hours
+  after repeated failures. Home Assistant signs in at setup, on re-authentication,
+  **Reconfigure** and a repair's **Fix**, and after a change of the sign-in countries.
+  By itself it signs in only when the saved session of a eufy region it uses has run out
+  or eufy no longer accepts it (at a start, the hourly refresh, the session check or a
+  fetch of a station's key): once per cloud request, never in a retry loop. It sends no
+  sign-in while eufy is refusing them or after 3 in 6 hours on one eufy cloud
+  ([repairs](troubleshooting.md#repair-login-budget)), and none by itself after another
+  client ended its session or eufy rejected the saved password.
+- An account with two-step verification asks for a code at each new sign-in. eufy sends
+  it by e-mail, and the setup, re-authentication and **Reconfigure** dialogs ask for it
+  after the password. The session is saved; a restart signs in again only once it has
+  run out or eufy ended it. A wrong code is asked again; when eufy refuses the answer
+  and ends that sign-in, the dialog goes back to the password: signing in again e-mails
+  a new code.
 - eufy sometimes asks for a captcha at sign-in. The setup, re-authentication and
   **Reconfigure** dialogs then show the picture and a field for the characters; a wrong
   answer shows a new picture. Each answer is a sign-in; **Show another picture** gets a
