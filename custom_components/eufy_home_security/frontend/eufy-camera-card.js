@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.22-3';
+const CARD_VERSION = '2026.12.22-4';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -120,7 +120,7 @@ const LOCK_BUSY = ['jammed', 'locking', 'unlocking', 'opening', 'unknown'];
 const IMG_CACHE = 40;
 // Still request sizes (16:9): HA scales a camera JPEG to the smallest libjpeg factor at least this large
 const STILL_WIDTHS = [640, 960, 1280, 1920];
-// The integration's still history in HA's media folder: <media>/eufy_home_security/<camera name>/<file>.jpg
+// The integration's still history in HA's media folder: <media>/eufy_home_security/<camera>/<file>.jpg
 const HISTORY_ROOT = 'media-source://media_source/local/eufy_home_security';
 // The integration's answer { folder }: the camera's folder under HISTORY_ROOT, as its files are written
 const HISTORY_FOLDER_WS = 'eufy_home_security/history_folder';
