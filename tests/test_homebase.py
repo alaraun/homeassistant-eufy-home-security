@@ -2055,6 +2055,44 @@ async def test_a_group_member_given_off_stores_off(
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_a_group_member_whose_station_no_longer_offers_off_is_refused_with_the_reason(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A group storing Off for a station that does not offer Off (no keypad), saved with
+    that member unchanged: ``not_supported`` with the library's reason, the station by its
+    HA name; the stored Off is left as it is (not rewritten to Disarmed)."""
+    _house(fake_cloud, _group(mode=int(GuardMode.OFF), title="Off"))
+    entry = await set_up_warm(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    station_id = _device_id(hass, SYNTHETIC.station_sn)
+
+    listing = await _ok(client, homebase.WS_GROUPS_LIST, device_id=station_id)
+    assert listing["groups"][0]["members"][0]["mode"] == "off"
+    assert "off" not in [m["id"] for m in listing["candidates"][0]["modes"]]
+    reply = await _ws(
+        client,
+        homebase.WS_GROUPS_UPDATE,
+        device_id=station_id,
+        group_id=_GROUP,
+        name="Night",
+        members=[{"device_id": station_id, "mode": "off"}],
+    )
+
+    assert reply["error"]["code"] == "not_supported", reply
+    assert "Off" in reply["error"]["message"], reply
+    station = dr.async_get(hass).async_get(station_id)
+    assert station is not None and station.name in reply["error"]["message"], reply
+    _no_serial(reply)
+    (member,) = fake_cloud.arming_groups[_HOUSE][0]["devices"]
+    assert member["mode_id"] == int(GuardMode.OFF)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_the_group_editor_names_off_apart_from_a_custom_mode_titled_off(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
