@@ -32,6 +32,11 @@ sit in nine collapsible sections.
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
 
+While a device uses a key you chose in its **rejects its key** repair, **Configure** opens
+on a menu: **Change the options** shows the options above, and **Go back to eufy's key for
+a device** removes that choice and reloads; see
+[troubleshooting.md](troubleshooting.md#a-device-that-rejects-eufys-key).
+
 ## Disabling standalone devices
 
 If a standalone camera is not needed in Home Assistant, disable its device under

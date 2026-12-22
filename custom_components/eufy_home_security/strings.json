@@ -96,6 +96,14 @@
   },
   "options": {
     "step": {
+      "menu": {
+        "title": "eufy Home Security options",
+        "description": "A device uses another key of its owner, chosen in a repair, instead of the key eufy serves for it.",
+        "menu_options": {
+          "init": "Change the options",
+          "remove_key_override": "Go back to eufy's key for a device"
+        }
+      },
       "init": {
         "title": "eufy Home Security options",
         "description": "A change reloads the integration, except Sessions per HomeBase and Recording length, which apply at once.",
@@ -214,7 +222,22 @@
             }
           }
         }
+      },
+      "remove_key_override": {
+        "title": "Go back to eufy's key",
+        "description": "In the repair \"rejects its key\", you chose to let these devices use another key of their owner. Choose a device to go back to the key eufy serves for it. Home Assistant then reloads the eufy account. If eufy has not corrected that key, the device rejects it again and the repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair.",
+        "data": {
+          "station": "Device"
+        }
       }
+    },
+    "error": {
+      "remove_failed": "Home Assistant could not save the change, so nothing was removed. Try again."
+    },
+    "abort": {
+      "key_override_removed": "{station} goes back to the key eufy serves for it. If it rejects that key, the repair comes back.",
+      "key_override_still_stored": "Home Assistant reloaded the eufy account, but {station} still uses the other key: the change was not saved. Check that Home Assistant can write to its configuration folder, then try again.",
+      "key_override_unchecked": "Home Assistant removed the choice for {station}, but the eufy account has not finished loading, so the change could not be checked. Open the options again once it has loaded: the item to go back to eufy's key shows only while a device still uses another key."
     }
   },
   "selector": {
@@ -272,6 +295,16 @@
       "title": "{station} rejects its key",
       "fix_flow": {
         "step": {
+          "menu": {
+            "title": "Fix the connection to {station}",
+            "description": "{station} rejects the key eufy serves for it, so Home Assistant cannot connect to it. Choose what to try; a choice that changes something reloads the eufy account. A reload clears what the diagnostics need: to report the problem, download them before you choose.\n\nSee [Troubleshooting]({docs_url}) for more on this repair.",
+            "menu_options": {
+              "confirm_no_key_opens": "Fetch eufy's key once more",
+              "confirm_other_key_opens": "Fetch eufy's key once more",
+              "confirm_earlier_key_opens": "Fetch eufy's key once more",
+              "use_matching_key": "Look for a key the device accepts (not tested on a real device)"
+            }
+          },
           "confirm": {
             "title": "Allow one more key fetch for {station}",
             "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. Home Assistant does not fetch the key again by itself. Confirm to reload the eufy account and allow one more key fetch, for example after the device was reset or moved to another account. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
@@ -282,16 +315,25 @@
           },
           "confirm_other_key_opens": {
             "title": "Allow one more key fetch for {station}",
-            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. The device names key number {cipher_id}, but the key Home Assistant holds under number {matching_cipher_id} opens its answer: eufy files this device's key under another number, so another fetch will likely bring the same key. Home Assistant does not switch to that key. Before you confirm, download the diagnostics and open an issue with them: a reload clears what they need. Confirm to reload the eufy account and allow one more key fetch anyway. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+            "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. The device names key number {cipher_id}, but the key Home Assistant holds under number {matching_cipher_id} opens its answer: eufy files this device's key under another number, so another fetch will likely bring the same key. Home Assistant uses that key only through this repair's other choice. Before you confirm, download the diagnostics and open an issue with them: a reload clears what they need. Confirm to reload the eufy account and allow one more key fetch anyway. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           },
           "confirm_earlier_key_opens": {
             "title": "Allow one more key fetch for {station}",
             "description": "{station} rejects its key, even after Home Assistant fetched the key from eufy again once, so Home Assistant cannot connect to it. An earlier copy of key number {cipher_id}, which Home Assistant holds for another device, opens its answer: eufy serves a new key under that number and the device still uses the earlier one, so another fetch brings the new key again. Before you confirm, download the diagnostics and open an issue with them: a reload clears what they need. Confirm to reload the eufy account and allow one more key fetch anyway. If it still rejects the key, this repair comes back.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          },
+          "use_matching_key": {
+            "title": "Use a matching key for {station}",
+            "description": "eufy serves a key that {station} does not accept. Home Assistant can look for another key of the same owner that opens the device's answer, and use it for this device only. The eufy app offers no such choice, and this has not been tested on a real device.\n\nSubmit to look: Home Assistant checks the keys it holds and sends at most one request to eufy. If a key fits, Home Assistant keeps it and reloads the eufy account. The device then stays on that key while it works, even after eufy corrects its own key, until you remove the choice. You can remove it at any time in the integration's options (Configure).\n\nOn a shared (member) eufy account, the kept key belongs to the device's owner and may also open the owner's other devices.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {
           "entry_not_loaded": "The eufy account or this device is not loaded in Home Assistant right now. Wait until it has finished loading, then open this repair again.",
-          "reset_failed": "Home Assistant could not allow another key fetch, so nothing changed and this repair stays open. Try again later."
+          "reset_failed": "Home Assistant could not allow another key fetch, so nothing changed and this repair stays open. Try again later.",
+          "override_no_rejected_reply": "Home Assistant has no rejected answer from this device to check the keys against: the device has not answered since the integration started. Nothing changed. Start a live view of it or capture an image (a battery camera or doorbell connects only then), or wait until Home Assistant has tried it again, then open this repair again.",
+          "override_not_ecies": "This device uses an older connection method, for which Home Assistant cannot check whether a key fits. Nothing changed.",
+          "override_named_key_works": "eufy's key for this device works (again), so there is nothing to replace. Nothing changed. Open this repair again and choose to fetch eufy's key once more.",
+          "override_no_matching_key": "None of the owner's keys fits this device. Nothing changed. What is left to try is removing the device in the eufy app and adding it again.",
+          "override_failed": "Home Assistant could not check the owner's keys or save the choice, so nothing changed and this repair stays open. Try again later."
         }
       }
     },

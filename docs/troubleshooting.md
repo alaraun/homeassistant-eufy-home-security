@@ -40,6 +40,8 @@ never the picture itself; attach it to an issue.
 on Home Assistant's network needed eufy's servers because its LAN reply did not arrive;
 `conn_init_reply` the shape of the station's last handshake reply; after a rejected key,
 `key_probe` which other key Home Assistant holds opens the station's reply, by key number;
+`key_override` the key numbers of a key chosen in the repair, which `cache` and the
+account report (`override_cipher_id`) show too, never the key;
 for a station reached over WebRTC, `rtc` how far its connects got: steps, answer codes and
 candidate types, no addresses; how the call answer carried its key and IV, as labels only,
 never the key; and `commands_returned_unopened`, commands the station handed back
@@ -90,7 +92,7 @@ Assistant, until the device is enabled again.
 | <a id="repair-session-replaced"></a>eufy ended Home Assistant's session | another client signed in with the same account | **Fix**, which signs the other client out; see [network.md](network.md#eufy-account) |
 | <a id="repair-login-limited"></a>eufy is refusing sign-ins | a sign-in was needed and eufy refused it | wait until the time it names (when it names none, wait a while before any sign-in); each early attempt can restart the wait. It clears at that time, or at the next start of the integration that needs no sign-in |
 | <a id="repair-login-budget"></a>Home Assistant is holding back eufy sign-ins | the integration's own limit of 3 sign-ins per 6 hours on one eufy cluster is used up; every sign-in country on that cluster, extra countries included, counts against it | wait until the time it names; it clears then, or at the next start that needs no sign-in |
-| <a id="repair-key-rejected"></a>A station or camera rejects its key | the device refused its key after one refetch, so Home Assistant cannot connect to it. The fix's text says what Home Assistant found: no other key it tried opens the device's answer (the text gives how many it tried), one held under another key number does (eufy files the device's key under another number), or an earlier copy of the same key number does (the device still uses an earlier key); in those cases another fetch likely brings the same key | **Fix** allows one more key fetch; before it, download the diagnostics and open an issue with them |
+| <a id="repair-key-rejected"></a>A station or camera rejects its key | the device refused its key after one refetch, so Home Assistant cannot connect to it. The fix's text says what Home Assistant found: no other key it tried opens the device's answer (the text gives how many it tried), one held under another key number does (eufy files the device's key under another number), or an earlier copy of the same key number does (the device still uses an earlier key); in those cases another fetch likely brings the same key | **Fix** allows one more key fetch, or, for those three findings, lets the device use another key of its owner that it accepts ([below](#a-device-that-rejects-eufys-key)); before either, download the diagnostics and open an issue with them |
 | <a id="repair-credentials-refreshed"></a>Fetched the key again | the key was refreshed; information only (the variant "with a sign-in" used one eufy sign-in) | dismiss |
 | <a id="repair-account-id-mismatch"></a>HomeBase stamps its events with another eufy account | commands may be ignored | check that the account is the owner or the owner shared the HomeBase with it |
 | <a id="repair-cipher-unavailable"></a>eufy has no key for a station or camera | eufy holds no key for the key number the device uses, so Home Assistant cannot connect to it | in the eufy app, on the owner's account, check the device is there and shared with this account, then reload; asked again at most once an hour otherwise |
@@ -119,6 +121,36 @@ open, a station Home Assistant keeps a connection to has its entities unavailabl
 camera or doorbell reached on demand
 ([usage.md](usage.md#standalone-battery-cameras-and-doorbells)) keeps its entities on
 its last known state, but its commands, captures and live view fail.
+
+### A device that rejects eufy's key
+
+When the repair finds no other held key that opens the device's answer, one held under
+another key number, or an earlier copy of the same key number, **Fix** opens on two
+choices:
+
+- **Fetch eufy's key once more**: allows one more key fetch, then reloads.
+- **Look for a key the device accepts**: Home Assistant checks the keys of the device's
+  owner that it holds, then asks eufy once for the owner's keys, and keeps the key that
+  opens the device's answer, for that device only. It never signs in. Then it reloads,
+  and the device connects with that key. The eufy app offers no such choice, and it has
+  not been tested on a real device. On a shared (member) account the kept key belongs to
+  the owner and may also open the owner's other devices.
+
+While the kept key works, the device stays on it, also after eufy corrects its own key.
+Home Assistant drops it by itself when eufy's key opens the device's answer again, when
+the kept key stops working, or when the device names another key number or changes
+owner; a rejection after that brings the repair back. To go back to eufy's key yourself,
+open **Configure**: while a device uses a kept key it opens on a menu, and **Go back to
+eufy's key for a device** removes it and reloads. Home Assistant reports the removal
+only after the reload has read it back from its storage.
+
+The choice ends without changing anything when Home Assistant holds no rejected answer
+of the device (it has not answered since the integration started: start a live view or
+capture an image of it, since a battery camera or doorbell connects only then, or wait
+until it was tried again), when the device uses the older connection method, for which a
+key cannot be checked, when eufy's key works (again; use the other choice), or when none
+of the owner's keys fits (left to try: remove the device in the eufy app and add it
+again). The repair stays open in each case.
 
 ## Setting errors
 

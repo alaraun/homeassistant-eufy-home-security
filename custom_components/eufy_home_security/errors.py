@@ -1480,7 +1480,8 @@ def raise_key_rejected_issue(
 
     The library fetches a rejected key again at most once and then latches, so no
     further cloud call follows by itself; the issue's fix is the user's way to allow
-    one more fetch. The issue id is per device, so raising it again for the same
+    one more fetch, or to let the station use another key of its owner (a key override).
+    The issue id is per device, so raising it again for the same
     station keeps one issue; its data carries ``err``'s finding (``cause`` and the
     cipher ids, no key), which the fix's text names, and a later rejection replaces it.
     """
