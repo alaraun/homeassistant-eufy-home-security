@@ -74,8 +74,9 @@ name: House                                  # optional: the header name (defaul
     one of its days, or ends before it starts, is refused in the form (Add stays off and the line under it names
     the slot it overlaps). Each change stages the whole schedule; Set sends it in one write. When the HomeBase
     refuses it, the line under the form shows `Not applied:` with the HomeBase's reason.
-  - **Groups:** the arming groups with their members and target modes. **Activate** stages the activation;
-    the pencil edits the name and each station's mode in the group; **New group** adds one; the bin deletes it.
+  - **Groups:** the arming groups with their members and target modes, named as in the **Security mode**
+    select. **Activate** stages the activation; the pencil edits the name and each station's mode in the group;
+    **New group** adds one; the bin deletes it.
     The last activation (who, when) shows in the editor. A member Home Assistant does not know stays in the group
     and is listed greyed.
   - **Settings:** the HomeBase's settings in tabs. Tabs, their names and their order come from the integration's

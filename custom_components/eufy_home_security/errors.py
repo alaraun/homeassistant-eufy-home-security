@@ -832,7 +832,8 @@ def siren_repeat_active(target: str) -> HomeAssistantError:
 
 
 def security_mode_not_settable(mode: str) -> ServiceValidationError:
-    """A security mode the select shows but does not set (Off); nothing sent.
+    """A security mode the select shows but does not set (Off where the station does not
+    offer it, as the eufy app does not either; Geofencing; an unknown code); nothing sent.
 
     ``mode`` is the option's name, the only placeholder.
     """

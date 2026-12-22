@@ -23,7 +23,9 @@
   direct or relayed connection the two sides agree on. It needs a working eufy session
   and the internet. The same holds for the live view and live image of a camera the eufy
   app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, with that option on. Not
-  tested on hardware.
+  tested on hardware. Such a live view is not authenticated and only partly encrypted, as
+  in the eufy app: someone on the network path can watch parts of it, disturb it or
+  replace its picture ([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).
 - **Home Assistant Container**: use `network_mode: host`. A bridge network does not
   see the LAN broadcast: its stations then connect through eufy's servers, slower and
   only while the internet is up.
@@ -136,15 +138,23 @@ location /api/hls/ {
 - A sign-in from another client ends the earlier session of the same account. Give
   Home Assistant its own account, shared from the owner's app, and accept the
   invitation from the repair; share devices added later again.
-- eufy allows only a few sign-ins per account per day and locks the account for
-  24 hours after repeated failures. Home Assistant signs in only at setup and on
-  **Reconfigure**.
-- An account with two-step verification asks for a code at each new sign-in. eufy
-  sends it by e-mail, and the setup, re-authentication and **Reconfigure** dialogs ask
-  for it after the password. The session is saved; a restart signs in again only
-  after eufy ended it. A wrong code is asked again; when eufy refuses the answer and
-  ends that sign-in, the dialog goes back to the password: signing in again e-mails a
-  new code.
+- eufy allows only a few sign-ins per account per day and locks the account for 24 hours
+  after repeated failures. Home Assistant signs in at setup, on re-authentication,
+  **Reconfigure** and the ended-session repair's **Fix**, and after a change of the
+  sign-in countries (Home Assistant's own country too, while the sign-in country option
+  is empty). By itself it signs in only when the saved session of a eufy region it uses
+  has run out or eufy no longer accepts it (at a start, the hourly refresh, the session
+  check, or a command or card action that needs eufy, such as a station's or a lock's
+  key). When eufy no longer accepts the session it signs in once more for that request,
+  never in a retry loop. It sends no sign-in while eufy is refusing them or after 3 in 6
+  hours on one eufy cloud ([repairs](troubleshooting.md#repair-login-budget)), and none
+  by itself after another client ended its session or eufy rejected the saved password.
+- An account with two-step verification asks for a code at each new sign-in. eufy sends
+  it by e-mail, and the setup, re-authentication and **Reconfigure** dialogs ask for it
+  after the password. The session is saved; a restart signs in again only once it has
+  run out or eufy ended it. A wrong code is asked again; when eufy refuses the answer
+  and ends that sign-in, the dialog goes back to the password: signing in again e-mails
+  a new code.
 - eufy sometimes asks for a captcha at sign-in. The setup, re-authentication and
   **Reconfigure** dialogs then show the picture and a field for the characters; a wrong
   answer shows a new picture. Each answer is a sign-in; **Show another picture** gets a

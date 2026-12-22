@@ -521,7 +521,8 @@ def _candidates(serials: _Serials, target: ResolvedDevice) -> list[Any]:
         if device is None:
             continue
         config = _station_config(target, serial)
-        modes = [] if config is None else [(m, config.mode_name(m)) for m in config.settable_modes]
+        # The security mode select's names: Off and a custom mode titled "Off" stay apart.
+        modes = [] if config is None else [(m, n) for n, m in mode_choices(config, None).items()]
         out.append(
             {
                 ATTR_DEVICE_ID: device.id,
@@ -533,10 +534,11 @@ def _candidates(serials: _Serials, target: ResolvedDevice) -> list[Any]:
 
 
 def _member_label(target: ResolvedDevice, serial: str, mode: GuardMode | int, title: str) -> str:
-    """A member's mode label: its station's mode name; else the app's stored title."""
+    """A member's mode label: its station's option name (as the security mode select
+    names it); else the app's stored title."""
     config = _station_config(target, serial)
     if config is not None:
-        return config.mode_name(mode)
+        return next(n for n, m in mode_choices(config, mode).items() if m == mode)
     return title or guard_mode_label(mode)
 
 
@@ -579,8 +581,10 @@ async def _listing(target: ResolvedDevice, serials: _Serials) -> dict[str, Any]:
     }
 
 
-def _members(serials: _Serials, members: Iterable[Mapping[str, str]]) -> dict[str, str]:
-    return {serials.station_serial(m[ATTR_DEVICE_ID]): m[ATTR_MODE] for m in members}
+def _members(serials: _Serials, members: Iterable[Mapping[str, str]]) -> dict[str, GuardMode | int]:
+    """Station serial -> guard mode; the mode is parsed here because the library reads
+    the name ``off`` as Disarmed."""
+    return {serials.station_serial(m[ATTR_DEVICE_ID]): parse_mode_id(m[ATTR_MODE]) for m in members}
 
 
 type _Handler = Callable[[ResolvedDevice, _Serials], Awaitable[dict[str, Any]]]
