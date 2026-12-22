@@ -43,7 +43,8 @@ for a station reached over WebRTC, `rtc` how far its connects got: steps, answer
 candidate types, no addresses; how the call answer carried its key and IV, as labels only,
 never the key; and `commands_returned_unopened`, commands the station handed back
 unopened; for a camera behind it streamed on a WebRTC live call, `rtc_live_call` what the
-newest call received: media packets, heartbeats, frames and drops by reason, counts only),
+newest call received: media packets, heartbeats, frames, FEC and audio packets, NAL types
+and drops by reason, counts only),
 LAN warnings, storage figures, event-video copy counters (`recording_sync`; each camera's
 recordings given up for Local Advanced Encryption in `pin_protected_by_camera`;
 `codec_changes` counts the MP4s the sync stored after a recording's first because its

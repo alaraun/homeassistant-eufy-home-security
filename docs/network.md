@@ -23,7 +23,9 @@
   direct or relayed connection the two sides agree on. It needs a working eufy session
   and the internet. The same holds for the live view and live image of a camera the eufy
   app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, with that option on. Not
-  tested on hardware.
+  tested on hardware. Such a live view is not authenticated, as in the eufy app: someone
+  on the network path can disturb it or replace its picture
+  ([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).
 - **Home Assistant Container**: use `network_mode: host`. A bridge network does not
   see the LAN broadcast: its stations then connect through eufy's servers, slower and
   only while the internet is up.

@@ -11,6 +11,7 @@ No test here uses ``freezer``: a FakeStation-backed entry hangs under it (measur
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import json
 from collections.abc import Callable
@@ -40,6 +41,7 @@ from eufy_home_security.diagnostics import (
 )
 from eufy_home_security.exceptions import CommunicationError
 from eufy_home_security.p2p import FrameType
+from eufy_home_security.rtc.live_media import PacketGroup, ReceiverStats
 from eufy_home_security.testing import (
     SYNTHETIC,
     FakeCloud,
@@ -167,6 +169,42 @@ async def test_the_diagnostics_download_has_the_cache_summary_and_session_health
     assert models["T8160"]["state"] == "bundled"
     assert models["T8030"]["newer_vendor_data"] is False
 
+    await _unload(hass, entry)
+
+
+async def test_the_session_health_carries_the_webrtc_live_calls_receive_counts(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """``session.rtc_live_call`` is the library's record of the newest WebRTC live call,
+    passed through whole: the per-group NAL types, FEC, audio and order counts included."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[fake_station.serial].station
+    received = ReceiverStats(
+        sealed=True,
+        media_packets=5,
+        frames=2,
+        fec=2,
+        audio=3,
+        audio_failed=1,
+        audio_adts=2,
+        order_restarts=1,
+        dropped={"padding": 1},
+        groups={"pt99 ssrc#1": PacketGroup(packets=5, nal_headers=5, nal_types={"19": 1})},
+    )
+    record = {"channel": 1, **received.as_dict()}
+    stats = station.stats
+    monkeypatch.setattr(
+        station, "stats", lambda: dataclasses.replace(stats(), rtc_live_call=record)
+    )
+
+    data = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert _station_block(data)["session"]["rtc_live_call"] == json.loads(json.dumps(record))
     await _unload(hass, entry)
 
 
