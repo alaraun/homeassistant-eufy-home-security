@@ -139,14 +139,14 @@ location /api/hls/ {
 - eufy allows only a few sign-ins per account per day and locks the account for 24 hours
   after repeated failures. Home Assistant signs in at setup, on re-authentication,
   **Reconfigure** and the ended-session repair's **Fix**, and after a change of the
-  sign-in countries. By itself it signs in only when the saved session of a eufy region
-  it uses has run out or eufy no longer accepts it (at a start, the hourly refresh, the
-  session check, or a command or card action that needs eufy, such as a station's or a
-  lock's key). When eufy no longer accepts the session it signs in once more for that
-  request, never in a retry loop. It sends no sign-in while eufy is refusing them or
-  after 3 in 6 hours on one eufy cloud
-  ([repairs](troubleshooting.md#repair-login-budget)), and none by itself after another
-  client ended its session or eufy rejected the saved password.
+  sign-in countries (Home Assistant's own country too, while the sign-in country option
+  is empty). By itself it signs in only when the saved session of a eufy region it uses
+  has run out or eufy no longer accepts it (at a start, the hourly refresh, the session
+  check, or a command or card action that needs eufy, such as a station's or a lock's
+  key). When eufy no longer accepts the session it signs in once more for that request,
+  never in a retry loop. It sends no sign-in while eufy is refusing them or after 3 in 6
+  hours on one eufy cloud ([repairs](troubleshooting.md#repair-login-budget)), and none
+  by itself after another client ended its session or eufy rejected the saved password.
 - An account with two-step verification asks for a code at each new sign-in. eufy sends
   it by e-mail, and the setup, re-authentication and **Reconfigure** dialogs ask for it
   after the password. The session is saved; a restart signs in again only once it has

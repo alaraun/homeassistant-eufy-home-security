@@ -101,11 +101,12 @@ directory and restart.
 eufy allows only a few sign-ins per account per day
 ([details](https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/network.md#eufy-account)).
 Home Assistant signs in when you set it up, sign it in again (re-authentication,
-**Reconfigure**, the repair for an ended session) or change its sign-in countries. By
-itself it signs in only when the saved session has run out or eufy no longer accepts it
-(then once more for that request, never in a retry loop). It holds sign-ins back while
-eufy is refusing them and after 3 in 6 hours on one eufy cloud, and waits for you after
-another client ended its session or eufy rejected the saved password.
+**Reconfigure**, the repair for an ended session) or change its sign-in countries (Home
+Assistant's own country too, while the sign-in country option is empty). By itself it
+signs in only when the saved session has run out or eufy no longer accepts it (then once
+more for that request, never in a retry loop). It holds sign-ins back while eufy is
+refusing them and after 3 in 6 hours on one eufy cloud, and waits for you after another
+client ended its session or eufy rejected the saved password.
 
 Devices added to the eufy account later: press **Refresh device list** on the
 **eufy account** device. A device paired to a HomeBase the entry already has also shows
