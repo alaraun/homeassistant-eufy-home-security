@@ -5,7 +5,9 @@ dump, never from a parameter this integration read itself: the library owns what
 number means, and this module owns only which Home Assistant entity shows it.
 
 A MiniBase Chime the library does not write (``chimes.py``) shows its ringtone (an enum
-of the ``tone_<n>`` options) and its volume here.
+of the ``tone_<n>`` options) and its volume here. A lock no station of the entry serves
+(``mqtt_locks``) shows its battery level from the library's client
+(``EufySecurity.lock_battery``).
 """
 
 from __future__ import annotations
@@ -33,16 +35,21 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from eufy_home_security import (
     DetectionDelivery,
     DetectionDeliveryReport,
+    LockBatteryChanged,
     MediumState,
     StationState,
     StorageMedium,
     SubDeviceState,
+    UnsupportedError,
+    entity_unique_id,
     guard_mode_label,
     redact_location,
 )
@@ -63,6 +70,7 @@ from .const import (
     DISK_TEMPERATURE_KEY,
     DISK_USED_KEY,
     DISK_USED_PERCENT_KEY,
+    DOMAIN,
     EMMC_FREE_KEY,
     EMMC_SIZE_KEY,
     EMMC_STATE_KEY,
@@ -464,9 +472,16 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add each device's diagnostics, every readable setting it has no control for, and
-    the ringtone and volume of every chime the library does not write."""
+    """Add each device's diagnostics, every readable setting it has no control for, the
+    ringtone and volume of every chime the library does not write, and the battery level
+    of each lock no station serves where the library gives it one."""
     entities: list[SensorEntity] = []
+    eufy = entry.runtime_data.eufy
+    entities.extend(
+        EufyStationLessLockBattery(entry, serial)
+        for serial in entry.runtime_data.mqtt_locks
+        if eufy.has_battery(serial) is not False
+    )
     for coordinator in entry.runtime_data.coordinators.values():
         entities.extend(
             EufyDiagnosticSensor(coordinator, None, description)
@@ -537,6 +552,57 @@ async def async_setup_entry(
     for storage in entry.runtime_data.storage.values():
         _async_add_storage_sensors(entry, storage, async_add_entities)
     forget_unscheduled(hass, entry, Platform.SENSOR, (d.key for d in STORAGE_SENSORS))
+
+
+class EufyStationLessLockBattery(SensorEntity):
+    """The battery level of a lock no station of the entry serves, on the lock's own device:
+    ``EufySecurity.lock_battery``, the newer of the device list's copy (the cached list's
+    at start) and the lock's own report over eufy's MQTT broker, written on each
+    ``LockBatteryChanged``; unknown while the lock has reported no level. Nothing is
+    polled and the lock is never woken for it."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: EufyConfigEntry, serial: str) -> None:
+        self._config_entry = entry
+        self._serial = serial
+        self._attr_unique_id = entity_unique_id(serial, BATTERY_KEY)
+        # Identifiers only: setup writes the device row.
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    @override
+    def native_value(self) -> int | None:
+        """The level in %; None before a report, or for a device the latest device list no
+        longer names (the reload follows)."""
+        try:
+            battery = self._config_entry.runtime_data.eufy.lock_battery(self._serial)
+        except UnsupportedError:
+            return None
+        return None if battery is None else battery.level
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Follow the lock's battery level until the entity is removed."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_battery_signal(self._config_entry.entry_id, self._serial),
+                self._async_on_battery,
+            )
+        )
+
+    @callback
+    def _async_on_battery(self, event: LockBatteryChanged) -> None:
+        """Show the level the library took; ``EufySecurity.lock_battery`` already holds it."""
+        del event
+        self.async_write_ha_state()
 
 
 class EufyDiagnosticSensor(EufyDeviceEntity, SensorEntity):

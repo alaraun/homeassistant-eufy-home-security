@@ -28,6 +28,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.eufy_home_security import detections
 from custom_components.eufy_home_security.const import (
+    BATTERY_KEY,
     CONF_CAMERA_IMAGE,
     LOCK_KEY,
     PERSON_DETECTED_KEY,
@@ -43,6 +44,9 @@ LIVE_SN: Final = "T8531P0000000001"
 DEVICE_TYPE: Final = 51
 # The lock-state parameter of a lock that is its own station (library guide, Locks).
 STANDALONE_LOCK_STATE_PARAM: Final = 6000
+# A lock without a camera that is its own station: its battery level is parameter 6001.
+OWN_STATION_LOCK_SN: Final = "T8520P0000000002"
+STANDALONE_LOCK_BATTERY_PARAM: Final = 6001
 
 
 @pytest.fixture
@@ -293,3 +297,24 @@ async def test_a_standalone_video_lock_without_a_listed_state_is_unknown_not_una
     assert state_of(hass, entity_id) == STATE_UNKNOWN
     assert VIDEO_LOCK_SN not in entry.runtime_data.storage
     assert fake_station.conn_inits == 0
+
+
+@pytest.mark.usefixtures("built_clients")
+@pytest.mark.parametrize("fake_station", [OWN_STATION_LOCK_SN], indirect=True)
+async def test_a_lock_without_a_camera_on_its_own_shows_the_battery_level_of_6001(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A lock without a camera that is its own station (a T8520): its battery sensor shows
+    parameter 6001, not 1101 (the library reads the one the eufy app reads)."""
+    battery = {
+        "param_type": STANDALONE_LOCK_BATTERY_PARAM,
+        "param_value": "67",
+        "update_time": 1.7e9,
+    }
+    fake_cloud.devices[0]["params"].append(battery)
+    await set_up_warm(hass, seed_warm_cache)
+    entity_id = entity_id_for(hass, "sensor", OWN_STATION_LOCK_SN, BATTERY_KEY)
+
+    await wait_until(lambda: state_of(hass, entity_id) == "67")

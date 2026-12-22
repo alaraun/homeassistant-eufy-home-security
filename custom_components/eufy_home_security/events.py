@@ -100,6 +100,8 @@ shows or what the user must be told:
 - ``LockStateChanged`` goes to that lock's entity on its lock signal, also outside the
   consuming window: an entity added during setup listens before the window opens, and a
   reading that lands then (the library's start fetch) repeats no change later.
+  ``LockBatteryChanged`` (a lock no station serves) goes to that lock's battery sensor
+  on its lock battery signal, also outside the consuming window, for the same reason.
   ``MqttConnectionChanged`` goes to each named device's broker connection signal, which
   only a lock no station serves follows.
 - ``GarageDoorChanged`` goes to that door's cover on its garage door signal, inside the
@@ -161,6 +163,7 @@ from eufy_home_security import (
     GuardModeChanged,
     GuardModeOrigin,
     KeyRejectedError,
+    LockBatteryChanged,
     LockStateChanged,
     ManagedAlarmChanged,
     ManagedAlarmEnd,
@@ -507,6 +510,13 @@ class EventRouter:
             # already and listens, and a reading that lands then repeats no change later.
             async_dispatcher_send(
                 self._hass, detections.lock_signal(self._entry.entry_id, event.device_sn), event
+            )
+        elif isinstance(event, LockBatteryChanged):
+            # Also before consuming, as a lock state above.
+            async_dispatcher_send(
+                self._hass,
+                detections.lock_battery_signal(self._entry.entry_id, event.device_sn),
+                event,
             )
         elif isinstance(event, MqttConnectionChanged):
             # Each named lock's entity decides: only a lock no station serves listens.

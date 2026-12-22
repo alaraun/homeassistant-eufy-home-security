@@ -252,6 +252,9 @@ does not reload it automatically.
   broker needs no connection to it. Its storage is not read: storage entities it had are
   removed at the next start. A T853A or T85M2 on its own keeps its connection, as the
   library has no bundled settings for its model.
+- The **Battery** of a lock without a camera that is its own station (T8500, T8501, T8502,
+  T8503, T8504, T8506, T8510, T8520) shows the level the eufy app reads for a lock on its
+  own. Declared from the eufy app, not tested on hardware.
 - A Wi-Fi lock no HomeBase of the entry serves (it has none, or one the integration does
   not build, such as a station reached only over WebRTC) is served over eufy's MQTT
   broker, on a device of its own; so is a lock on its own whose station is left out
@@ -261,6 +264,12 @@ does not reload it automatically.
   lock-unreachable message, also one for the state the lock already shows. After a
   restart it shows its last state at once, and the device list's copy within seconds of
   the start. A **Refresh device list** that adds or drops such a lock reloads the entry.
+- **Battery** diagnostic sensor of such a lock, where the library gives its model a
+  battery level: the newer of eufy's device list's copy and the level the lock names in
+  its own reports over the broker. It shows unknown until the lock has reported a level,
+  keeps the last level while the lock is silent or its broker connection is down, and
+  after a restart shows the last level at once. Nothing is polled and the lock is not
+  woken for it. Declared from the eufy app, not tested on hardware.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the
