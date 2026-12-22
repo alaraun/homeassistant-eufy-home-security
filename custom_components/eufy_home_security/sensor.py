@@ -567,8 +567,9 @@ class EufyStationLessLockBattery(SensorEntity):
     """The battery level of a lock no station of the entry serves, on the lock's own device:
     ``EufySecurity.lock_battery``, the newer of the device list's copy (the cached list's
     at start) and the lock's own report over eufy's MQTT broker, written on each
-    ``LockBatteryChanged``; unknown while the lock has reported no level. Nothing is
-    polled and the lock is never woken for it. Added once another entry's entity of the
+    ``LockBatteryChanged``; unknown while the lock has reported no level. The integration
+    polls nothing for it (the library reads the device list at its start and hourly) and
+    the lock is never woken for it. Added once another entry's entity of the
     same unique id is gone, as the lock entity is (``async_free_entities``)."""
 
     _attr_has_entity_name = True

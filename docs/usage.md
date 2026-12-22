@@ -265,10 +265,12 @@ does not reload it automatically.
   restart it shows its last state at once, and the device list's copy within seconds of
   the start. A **Refresh device list** that adds or drops such a lock reloads the entry.
 - **Battery** diagnostic sensor of such a lock, where the library gives its model a
-  battery level: the newer of eufy's device list's copy and the level the lock names in
-  its own reports over the broker. It shows unknown until the lock has reported a level,
-  keeps the last level while the lock is silent or its broker connection is down, and
-  after a restart shows the last level at once. Nothing is polled and the lock is not
+  battery level: the newer of the level in eufy's device list (read at the start and then
+  hourly, as for its state, also while the broker connection is down) and the level the
+  lock names in its own reports over the broker. It shows unknown until a level has been
+  read, and keeps the last level while the lock is silent or its broker connection is
+  down. After a restart it shows the last level at once; the first start after updating to
+  this version shows unknown until the device list is read at the start. The lock is not
   woken for it. Declared from the eufy app, not tested on hardware.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
