@@ -626,8 +626,8 @@ async def test_event_videos_never_sync_a_standalone_camera(
 async def test_a_standalone_camera_lists_no_station_recordings(
     hass: HomeAssistant, hass_ws_client, seed_warm_cache, built_clients, fake_station, fake_cloud
 ):
-    """The card's recordings listing says unsupported, and a fetch is not found; neither
-    queries the history nor wakes the camera."""
+    """The card's recordings listing and history days say unsupported, and a fetch is not
+    found; none queries the history nor wakes the camera."""
     entry = await set_up_warm(hass, seed_warm_cache)
     entity_id = entity_id_for(hass, "camera", SN, CAMERA_KEY)
     client = await hass_ws_client(hass)
@@ -642,8 +642,14 @@ async def test_a_standalone_camera_lists_no_station_recordings(
         {"type": f"{DOMAIN}/recordings/play", "entity_id": entity_id, "ref": "v1.r.any"}
     )
     played = await client.receive_json()
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/recordings/days", "entity_id": entity_id, "month": "2026-12"}
+    )
+    days = await client.receive_json()
 
     assert listed["result"] == {"supported": False, "recordings": []}
+    assert days["result"] == {"supported": False, "days": []}
+    assert fake_station.history_date_queries == []
     assert fetched["error"]["code"] == "not_found"
     assert played["error"] == fetched["error"]
     assert fake_station.history_queries == []

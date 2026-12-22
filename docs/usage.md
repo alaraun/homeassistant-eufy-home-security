@@ -735,6 +735,14 @@ recordings are listed, played and saved the same way (the library's HomeBase 2 l
 HomeBase 2 by a contributor; the Station list with a HomeBase 2 tested on the fake
 station only).
 
+The card's Station calendar marks the days of a month that hold history on the
+HomeBase (websocket `eufy_home_security/recordings/days`, `{entity_id, month}` with
+`month` as `YYYY-MM`, answered up to today and reused for a minute). It is one query
+for the whole HomeBase: the days count every device's and sensor's history, events
+without video included, so a marked day need not hold a recording of the camera. A
+standalone camera answers that it keeps no such history. Tested with the fake station
+only.
+
 ### Recording a clip
 
 The `eufy_home_security.record` action on a camera entity records its live stream into
