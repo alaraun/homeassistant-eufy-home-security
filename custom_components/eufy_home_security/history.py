@@ -11,6 +11,8 @@ same name; the date and time are the still's own moment in Home Assistant's time
 detection's own time, a refreshed recording's start, a live capture's arrival. ``<kind>``
 is the detection (``person``, ``motion``, ...), ``event`` for a refreshed or unclassified
 event, ``live`` or ``preset_<n>``. A detection's trigger frame overwrites its thumbnail.
+The ``eufy_home_security/history_folder`` websocket command answers a camera entity's
+``<camera name>`` (``camera_folder``), so the bundled card lists the folder written to.
 
 Videos sit beside the stills under the same name with ``.mp4``: a HomeBase recording
 (``recordings.py``) takes the stamp and kind of its detection's still, so a browser
@@ -47,12 +49,17 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Final
+from typing import IO, TYPE_CHECKING, Any, Final
 
+import probatio as vol
+from homeassistant.components import websocket_api
+from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.package import is_docker_env
 
 from eufy_home_security import (
@@ -65,6 +72,7 @@ from eufy_home_security import (
 )
 
 from . import snapshots
+from .camera_target import CameraTargetError, get_camera_target
 from .const import CLIP_REMUX_TIMEOUT_SECONDS, DOMAIN
 
 if TYPE_CHECKING:
@@ -92,6 +100,9 @@ REMUX_COPY_ARGS: Final[tuple[str, ...]] = ("-map", "0", "-c", "copy")
 REMUX_OUTPUT_ARGS: Final[tuple[str, ...]] = ("-movflags", "+faststart", "-f", "mp4")
 # How many detections' still names are kept for pairing a recording with its still.
 _NOTES_MAX: Final = 2000
+# The card's request for a camera's folder name (``camera_folder``).
+WS_HISTORY_FOLDER: Final = f"{DOMAIN}/history_folder"
+_REGISTERED: HassKey[bool] = HassKey(f"{DOMAIN}_history_folder")
 
 
 class ClipStoreError(Exception):
@@ -589,3 +600,30 @@ def prune(root: Path, oldest: date) -> int:
     if removed:
         _LOGGER.debug("Event history: %d file(s) older than %s removed", removed, oldest)
     return removed
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): WS_HISTORY_FOLDER, vol.Required(ATTR_ENTITY_ID): cv.entity_id}
+)
+@callback
+def _ws_history_folder(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Answer the camera's folder under the history folder, as its files are written."""
+    try:
+        entry, _station, device_sn = get_camera_target(hass, msg[ATTR_ENTITY_ID])
+    except CameraTargetError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(
+        msg["id"], {"folder": entry.runtime_data.history.camera_folder(device_sn)}
+    )
+
+
+@callback
+def async_setup(hass: HomeAssistant) -> None:
+    """Register the command once per Home Assistant instance."""
+    if hass.data.get(_REGISTERED):
+        return
+    hass.data[_REGISTERED] = True
+    websocket_api.async_register_command(hass, _ws_history_folder)

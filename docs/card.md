@@ -49,7 +49,7 @@ live_buttons:                    # optional: buttons on the live view bar (lock,
 live_seconds: 120                # optional: length of a started live view (default 120 s)
 auto_live: timed                 # optional: start live view when the dashboard opens: timed | continuous (true = timed)
 live_on_detection: true         # optional: timed live view on a detection or a doorbell ring (default off)
-history_folder: Front_door       # optional: the camera's history folder, when it differs from the device name
+history_folder: Front_door       # optional: another history folder to list (files saved before a rename)
 layout: auto                     # optional: auto | compact | regular
 settings_include:                # optional: more of the camera's entities in Settings (entity ids)
   - switch.front_door_status_led
@@ -88,7 +88,10 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
   also a keyboard button: Tab to it, Enter or Space starts or stops live view (in full screen the buttons are back).
 - `digital_zoom` (on unless set to `false`): see Zoom on the picture below.
 - `layout: auto` switches to the compact layout (one column of settings rows) below 400 px card width.
-- `history_folder` is needed only when the camera was renamed after its files were saved.
+- Without `history_folder` the card lists the folder the integration writes the camera's files to: its name, plus
+  the serial's last 4 when two cameras of one account have names that come out the same (see
+  [Event history](usage.md#event-history)).
+  `history_folder` is needed only when the camera was renamed after its files were saved.
 - Colours come from the HA theme, light or dark: tabs, switches, sliders and fields use HA's own control
   colours. The controls drawn over the picture stay white on dark glass.
 - `<role>_entity` keys override an entity the card finds on the camera's device (`zoom_entity`,
@@ -98,7 +101,7 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
   another camera ends a running live view and drops changes not yet Set; writes already sent (a Set, a saved
   view, a recording) finish on the camera they were for, without marks or messages on the chosen one;
   `auto_live` starts the chosen camera's view. `name`, `history_folder` and the `<role>_entity` keys apply to
-  the first camera only; the other cameras use their own entity names, device-name folders and the entities of
+  the first camera only; the other cameras use their own entity names, history folders and the entities of
   their own devices. Every other option applies to every camera of the card: `picture`, `show_header` /
   `show_history` / `show_settings` / `show_event` / `show_controls`, `tap_to_live`, `double_tap_fullscreen`,
   `layout`, `live_seconds`, `auto_live`, `live_on_detection`, `live_buttons` (the same buttons on each camera's live view
@@ -264,7 +267,7 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     the recording it starts; History shows each as its own tile, and the Station row plays the whole recording from
     the HomeBase. Play and Save keep working on a row while the list stays open, also on a HomeBase 2. A standalone
     camera has no Station sub-tab.
-  - Files come from the integration's history in HA's media folder (`Media › eufy_home_security › <camera name>`).
+  - Files come from the integration's history in HA's media folder (`Media › eufy_home_security › <camera>`).
     A missing folder (history off, or nothing saved yet) reads as empty.
 - **Settings:** the camera device's settings (its `select`, `number`, `switch` and `light` entities), so a new
   camera model needs no card change. Entities hidden or disabled in HA are left out.

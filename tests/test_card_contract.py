@@ -41,6 +41,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from custom_components.eufy_home_security import (
     card,
     const,
+    history,
     preset_upload,
     station_recordings,
     talkback,
@@ -269,6 +270,19 @@ def test_the_station_days_command_the_card_sends_is_registered_with_its_schema()
     schema = getattr(station_recordings._ws_days, "_ws_schema")  # noqa: B009
     accepted = {str(key) for key in schema.schema} - {"type", "id"}
     assert sent == accepted == {"entity_id", "month"}
+
+
+def test_the_history_folder_command_the_card_sends_is_registered_with_its_schema() -> None:
+    """History asks ``HISTORY_FOLDER_WS`` with exactly the fields its schema takes: the
+    camera."""
+    assert _names_ws("HISTORY_FOLDER_WS") == history.WS_HISTORY_FOLDER
+    assert _names_ws("HISTORY_FOLDER_WS") in _registered_ws_types()
+    literal = re.search(r"\{ type: HISTORY_FOLDER_WS, ([^}]*) \}", _SOURCE)
+    assert literal, "the card's history folder request"
+    sent = set(re.findall(r"(\w+):", literal.group(1)))
+    schema = getattr(history._ws_history_folder, "_ws_schema")  # noqa: B009
+    accepted = {str(key) for key in schema.schema} - {"type", "id"}
+    assert sent == accepted == {"entity_id"}
 
 
 def test_the_station_play_command_the_card_subscribes_to_is_registered() -> None:

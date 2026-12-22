@@ -278,6 +278,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     del config  # config entries only
     await card.async_setup_card(hass)
     station_recordings.async_setup(hass)
+    history.async_setup(hass)
     preset_upload.async_setup(hass)
     talkback.async_setup(hass)
     settings_layout.async_setup(hass)
