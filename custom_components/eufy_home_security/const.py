@@ -327,12 +327,12 @@ EXC_LIGHT_CONTROL_OFF: Final = "light_control_off"
 EXC_CHIME_LIMIT: Final = "chime_limit"
 # An arm or disarm that could not reach the station.
 EXC_STATION_UNREACHABLE: Final = "station_unreachable"
-# The same for a station that connects on demand (a battery camera without a
+# The same for a station that connects on demand (a battery camera or lock without a
 # HomeBase): it sleeps between commands, so the remedy is to try again.
 EXC_ON_DEMAND_UNREACHABLE: Final = "on_demand_unreachable"
 # A command or capture that failed while another client's login had ended the eufy
-# session: waking a battery camera needs a key from eufy, which
-# refuses the ended session. The remedy is the account's repair, not the camera.
+# session: waking a battery device needs a key from eufy, which
+# refuses the ended session. The remedy is the account's repair, not the device.
 EXC_SESSION_REPLACED_SEE_REPAIRS: Final = "session_replaced_see_repairs"
 # An arm or disarm refused because the station rejects even its re-fetched key.
 EXC_STATION_KEY_REJECTED: Final = "station_key_rejected"

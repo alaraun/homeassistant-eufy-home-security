@@ -424,8 +424,8 @@ def arm_failed(
       was down or refused. Nothing here signs in.
     - Anything else (``CommunicationError``, or a ``ProtocolError`` met while the
       session came back up): the station could not be reached. With ``on_demand``
-      (a battery camera without a HomeBase) the message says the camera may be
-      asleep: a wake takes about ten seconds and may fail.
+      (a battery camera or lock without a HomeBase) the message says the device may
+      be asleep: a wake takes about ten seconds and may fail.
 
     Placeholders: ``target``, the requested mode's lower-case name, and, for the
     station's own answers and refusals, ``station``, ``station_name`` (the station's

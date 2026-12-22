@@ -21,6 +21,7 @@ from eufy_home_security.testing.quick_response import FakeQuickResponses
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockState
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import async_fire_time_changed
@@ -259,16 +260,36 @@ def test_standalone_image_wanted_refuses_a_device_it_may_not_wake() -> None:
 
 @pytest.mark.usefixtures("built_clients")
 async def test_a_standalone_video_lock_shows_its_own_lock_state(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A video lock that is its own station is reached on demand: it reads its lock state
+    (parameter 6000) from the device list on its own device's lock entity, follows the
+    next copy, and is not woken for it."""
+    state = {"param_type": STANDALONE_LOCK_STATE_PARAM, "param_value": "4", "update_time": 1.7e9}
+    fake_cloud.devices[0]["params"].append(state)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    assert entry.runtime_data.coordinators[VIDEO_LOCK_SN].station.connects_on_demand
+    entity_id = entity_id_for(hass, LOCK_DOMAIN, VIDEO_LOCK_SN, LOCK_KEY)
+    await wait_until(lambda: state_of(hass, entity_id) == LockState.LOCKED)
+
+    state.update(param_value="3", update_time=1.7e9 + 60)
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    await wait_until(lambda: state_of(hass, entity_id) == LockState.UNLOCKED)
+    assert fake_station.conn_inits == 0
+
+
+@pytest.mark.usefixtures("built_clients")
+async def test_a_standalone_video_lock_without_a_listed_state_is_unknown_not_unavailable(
     hass: HomeAssistant, fake_station: FakeStation, seed_warm_cache: Callable[..., None]
 ) -> None:
-    """A video lock that is its own station reads its lock state (parameter 6000) on its
-    own device's lock entity and follows a new report."""
-    fake_station.params[DEVICE_TYPE][STANDALONE_LOCK_STATE_PARAM] = "4"
-    fake_station.sd_info = (0, 32000, 16000)  # answers setup's storage query at once
-    await set_up_warm(hass, seed_warm_cache)
+    """The device list holds no lock state and no push came yet: the lock entity shows
+    unknown, and the lock is not woken to read one nor to read its storage."""
+    entry = await set_up_warm(hass, seed_warm_cache)
     entity_id = entity_id_for(hass, LOCK_DOMAIN, VIDEO_LOCK_SN, LOCK_KEY)
-    assert state_of(hass, entity_id) == LockState.LOCKED
 
-    fake_station.params[DEVICE_TYPE][STANDALONE_LOCK_STATE_PARAM] = "3"
-    fake_station.send_param_dump()
-    await wait_until(lambda: state_of(hass, entity_id) == LockState.UNLOCKED)
+    assert state_of(hass, entity_id) == STATE_UNKNOWN
+    assert VIDEO_LOCK_SN not in entry.runtime_data.storage
+    assert fake_station.conn_inits == 0

@@ -329,7 +329,7 @@
         "abort": {
           "entry_not_loaded": "The eufy account or this device is not loaded in Home Assistant right now. Wait until it has finished loading, then open this repair again.",
           "reset_failed": "Home Assistant could not allow another key fetch, so nothing changed and this repair stays open. Try again later.",
-          "override_no_rejected_reply": "Home Assistant has no rejected answer from this device to check the keys against: the device has not answered since the integration started. Nothing changed. Start a live view of it or capture an image (a battery camera or doorbell connects only then), or wait until Home Assistant has tried it again, then open this repair again.",
+          "override_no_rejected_reply": "Home Assistant has no rejected answer from this device to check the keys against: the device has not answered since the integration started. Nothing changed. Start a live view of it or capture an image (a battery camera, doorbell or lock on its own connects only then), or wait until Home Assistant has tried it again, then open this repair again.",
           "override_not_ecies": "This device uses an older connection method, for which Home Assistant cannot check whether a key fits. Nothing changed.",
           "override_named_key_works": "eufy's key for this device works (again), so there is nothing to replace. Nothing changed. Open this repair again and choose to fetch eufy's key once more.",
           "override_no_matching_key": "None of the owner's keys fits this device. Nothing changed. What is left to try is removing the device in the eufy app and adding it again.",
@@ -541,10 +541,10 @@
       "message": "The station did not answer, so {target} was not set. Home Assistant keeps reconnecting; check that it is powered on and reachable, on this network or through eufy's servers."
     },
     "on_demand_unreachable": {
-      "message": "The camera did not answer, so {target} was not set. A battery camera sleeps between commands and takes about ten seconds to wake; check that it is charged and within Wi-Fi range and that Home Assistant can reach eufy's servers, then try again."
+      "message": "The device did not answer, so {target} was not set. A battery device sleeps between commands and takes about ten seconds to wake; check that it is charged and within Wi-Fi range and that Home Assistant can reach eufy's servers, then try again."
     },
     "session_replaced_see_repairs": {
-      "message": "Another app or device signed in with the eufy account and ended Home Assistant's session, so {target} was not set. Waking a battery camera needs a key from eufy, which refuses the ended session. Open the account's repair under Settings > System > Repairs to sign in again, or use Reconfigure on the account entry; Home Assistant does not sign in again by itself."
+      "message": "Another app or device signed in with the eufy account and ended Home Assistant's session, so {target} was not set. Waking a battery device needs a key from eufy, which refuses the ended session. Open the account's repair under Settings > System > Repairs to sign in again, or use Reconfigure on the account entry; Home Assistant does not sign in again by itself."
     },
     "station_key_rejected": {
       "message": "The station rejected its key, so {target} was not set. Open its repair under Settings > System > Repairs to let Home Assistant fetch its key once more."
