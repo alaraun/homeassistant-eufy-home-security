@@ -531,6 +531,7 @@ class EufyCameraCard extends HTMLElement {
     this._stationTab = undefined;
     this._hn = HISTORY_PAGE;
     this._hday = null;
+    // A new camera or config (setConfig while the calendar is open) closes it; its answers still on the way are dropped
     this._hcal = null;
     this._hcalSeq += 1;
     this._pfull = undefined;
@@ -2558,8 +2559,6 @@ class EufyCameraCard extends HTMLElement {
       if (this._open === 'history') {
         this._hn = HISTORY_PAGE;
         this._hday = null;
-        this._hcal = null;
-        this._hcalSeq += 1;
         dateInputReady();
         // Station shows unless the integration said the camera has no station recordings
         this._stationTab = STATION_SUPPORT.get(this._config.entity) !== false;
