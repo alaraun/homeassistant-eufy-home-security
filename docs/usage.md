@@ -909,8 +909,8 @@ hardware.
 
 ## Standalone battery cameras and doorbells
 
-- A camera or doorbell without a HomeBase is its own device with an alarm panel,
-  battery, signal, camera and buttons.
+- A camera, doorbell or video lock without a HomeBase is its own device with an alarm
+  panel, battery, signal, camera and buttons.
 - It is reached on demand when its model is on the eufy app's on-demand list (such as
   the T8170, the SoloCam C20 or a 4G Starlight Camera) or is marked as a battery device
   (such as the Solar Wall Light Cam S120 or most battery doorbells). Other models keep a
@@ -918,7 +918,8 @@ hardware.
   Wall Light Cam S100 or the eufyCam C31, and battery models without bundled settings,
   such as the Battery Doorbell 8212. A camera or doorbell the eufy app reaches only over
   WebRTC (such as the SoloCam E50 or eufyCam E52) is served as in [WebRTC
-  stations](#webrtc-stations). The points below are for one reached on demand.
+  stations](#webrtc-stations). Which locks on their own are reached on demand is listed
+  under [Locks](#locks). The points below are for one reached on demand.
 - Home Assistant keeps no connection to it, so it sleeps. Guard mode, battery and signal
   come from eufy's cloud: read at each start or reload of the integration (one
   device-list read for the account with its saved session, a sign-in only when that
