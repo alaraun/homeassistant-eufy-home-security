@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.17-4';
+const CARD_VERSION = '2026.12.22-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -157,6 +157,9 @@ const HIST_TABS = [
 // station into the history folder ({media_content_id, url, parts: the MP4s it is stored as}; Save)
 const STATION_WS = 'eufy_home_security/recordings';
 const STATION_FETCH_WS = 'eufy_home_security/recordings/fetch';
+// The days of one month (YYYY-MM, up to today) with history on the camera's station: {supported, days: [YYYY-MM-DD]}.
+// Station-wide: a day can hold only another device's or a sensor's history. Marks the Station sub-tab's calendar
+const STATION_DAYS_WS = 'eufy_home_security/recordings/days';
 // One recording played from the station, saving nothing (Play): a subscription whose events are {url, mime_type}
 // (the integration's HLS playlist: it grows while the station sends and ends with the recording), then one
 // {end: 'complete'} or {end: 'error', code, message}, which only says that no more data comes. The playlist stays
@@ -188,6 +191,28 @@ const PLAY_STALL_MS = 5000;
 const PLAY_REPLAY_MS = 1700000;
 // The days back from today the integration lists station recordings for (its MAX_LIST_DAYS)
 const STATION_DAYS = 30;
+// Calendar arithmetic on YYYY-MM-DD texts (noon UTC, so no zone or DST shifts a day)
+const isoDate = d => d.toISOString().slice(0, 10);
+const isoAdd = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return isoDate(d); };
+// The same day of the month k months on, at most that month's last day
+const isoMonths = (iso, k) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + k + 1, 0, 12)).getUTCDate();
+  return isoDate(new Date(Date.UTC(y, m - 1 + k, Math.min(d, last), 12)));
+};
+const isoWeekday = iso => new Date(`${iso}T12:00:00Z`).getUTCDay();
+// The first day of the week from HA's profile (0 Sunday … 6 Saturday); 'language' asks the browser for the language's
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const firstWeekday = (hass) => {
+  const loc = (hass && hass.locale) || {};
+  if (WEEKDAYS.includes(loc.first_weekday)) return WEEKDAYS.indexOf(loc.first_weekday);
+  try {
+    const l = new Intl.Locale(loc.language || (hass && hass.language) || 'en');
+    const w = typeof l.getWeekInfo === 'function' ? l.getWeekInfo() : l.weekInfo;
+    if (w && w.firstDay) return w.firstDay % 7;
+  } catch (e) { /* Monday below */ }
+  return 1;
+};
 // camera entity -> false once the integration answered that the camera has no station recordings (a standalone
 // camera); shared by the cards on the page, so the sub-tab stays hidden there
 const STATION_SUPPORT = new Map();
@@ -395,6 +420,9 @@ class EufyCameraCard extends HTMLElement {
     this._hn = HISTORY_PAGE; // tiles shown in the open sub-tab (Show more adds HISTORY_PAGE)
     this._hfilt = {};       // sub-tab -> { pic, vid }: which media it shows (both by default)
     this._hday = null;      // History day (YYYY-MM-DD): only that day's files and recordings; null = the newest
+    this._hcal = null;      // Station calendar while open: { min, max, month: YYYY-MM, focus: YYYY-MM-DD }
+    this._hcalDays = new Map(); // month -> { st: 'loading' | 'ok', days: Set of YYYY-MM-DD } for the open calendar
+    this._hcalSeq = 0;      // bumped when the calendar closes: a days answer still on its way is dropped
     this._rec = null;       // { at } while this card's record action runs
     this._recStop = false;  // a stop_recording call is on its way; cleared when the clip ends
     this._srec = null;      // station recordings: { items, supported, loading, err }
@@ -496,6 +524,8 @@ class EufyCameraCard extends HTMLElement {
     this._stationTab = undefined;
     this._hn = HISTORY_PAGE;
     this._hday = null;
+    this._hcal = null;
+    this._hcalSeq += 1;
     this._pfull = undefined;
     this._pconfirm = null;
     this.render();
@@ -925,8 +955,107 @@ class EufyCameraCard extends HTMLElement {
     this.render();
   }
 
-  // Opens HA's date dialog (ha-date-input), else the browser's date picker over the day button
+  // Station: the card's month grid marking the days with history on the station; elsewhere (and when the station
+  // cannot tell the days) HA's date dialog or the browser's picker
   _pickDay(btn) {
+    const h = this._hass;
+    if (this._htab === 'station' && h && h.callWS) { this._openCal(); return; }
+    this._openPicker(btn);
+  }
+
+  _openCal() {
+    const max = this._today(), min = isoAdd(max, -(STATION_DAYS - 1));
+    const focus = this._hday && this._hday >= min && this._hday <= max ? this._hday : max;
+    this._hcalSeq += 1;
+    this._hcalDays = new Map();
+    this._hcal = { min, max, focus, month: focus.slice(0, 7) };
+    this._calLoad(this._hcal.month);
+    this.render();
+    this._focus(`hcal-${focus}`);
+  }
+
+  // back: focus returns to the day button
+  _closeCal(back) {
+    if (!this._hcal) return;
+    this._hcal = null;
+    this._hcalSeq += 1;
+    this.render();
+    if (back) this._focus('hday');
+  }
+
+  // Asks the integration once per month while the calendar is open; a failed or unsupported answer hands over to
+  // HA's date dialog (or the browser's picker) with the same bounds
+  _calLoad(ym) {
+    const h = this._hass;
+    if (!h || !h.callWS || this._hcalDays.has(ym)) return;
+    const seq = this._hcalSeq, id = this._config.entity;
+    this._hcalDays.set(ym, { st: 'loading', days: new Set() });
+    Promise.resolve().then(() => h.callWS({ type: STATION_DAYS_WS, entity_id: id, month: ym })).then((r) => {
+      if (this._hcalSeq !== seq) return;
+      if (!r || !r.supported || !Array.isArray(r.days)) throw new Error('no days');
+      this._hcalDays.set(ym, { st: 'ok', days: new Set(r.days.filter(d => typeof d === 'string')) });
+      this.render();
+    }).catch(() => {
+      if (this._hcalSeq !== seq) return;
+      const back = this.content && this.content.querySelector('.hcal') && this.content.querySelector('.hcal').contains(this.shadowRoot.activeElement);
+      this._closeCal(back);
+      const btn = this.content && this.content.querySelector('[data-hday]');
+      if (btn) this._openPicker(btn);
+    });
+  }
+
+  // Moves the calendar's focus to day `iso` (kept within its bounds), showing that day's month
+  _calMove(iso) {
+    const C = this._hcal;
+    const day = iso < C.min ? C.min : (iso > C.max ? C.max : iso);
+    C.focus = day;
+    if (day.slice(0, 7) !== C.month) { C.month = day.slice(0, 7); this._calLoad(C.month); }
+    this.render();
+    this._focus(`hcal-${day}`);
+  }
+
+  // The Station calendar: one month, days with history on the station marked with a dot, today outlined, the shown day
+  // filled; days outside the listing window disabled and never marked. It covers the History bar and list (inert meanwhile) and keeps
+  // the card's height
+  _calHtml() {
+    const C = this._hcal, h = this._hass;
+    const lang = (h.locale && h.locale.language) || h.language || 'en';
+    const fmt = (o) => { try { return new Intl.DateTimeFormat(lang, { timeZone: 'UTC', ...o }); } catch (e) { return new Intl.DateTimeFormat('en', { timeZone: 'UTC', ...o }); } };
+    const [y, m] = C.month.split('-').map(Number);
+    const at = d => new Date(Date.UTC(y, m - 1, d, 12));
+    const n = new Date(Date.UTC(y, m, 0, 12)).getUTCDate();
+    const fw = firstWeekday(h);
+    const got = this._hcalDays.get(C.month);
+    const loading = !got || got.st !== 'ok';
+    const title = fmt({ month: 'long', year: 'numeric' }).format(at(1));
+    const long = fmt({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const wd = fmt({ weekday: 'narrow' });
+    // Weekday names taken from a week whose first day (day 1 of that month) is a Sunday
+    const heads = [0, 1, 2, 3, 4, 5, 6].map(i => `<span>${escapeHtml(wd.format(new Date(Date.UTC(2023, 0, 1 + ((fw + i) % 7), 12))))}</span>`).join('');
+    // The one day in the tab order: the focused day when in this month, else the month's first day within the bounds
+    const first = `${C.month}-01`;
+    const tab = C.focus.startsWith(C.month) ? C.focus : (first < C.min ? C.min : first);
+    const cells = [];
+    for (let i = (at(1).getUTCDay() - fw + 7) % 7; i > 0; i--) cells.push('<span></span>');
+    for (let d = 1; d <= n; d++) {
+      const iso = `${C.month}-${String(d).padStart(2, '0')}`;
+      const off = iso < C.min || iso > C.max, has = !off && !loading && got.days.has(iso), on = iso === this._hday;
+      cells.push(`<button class="hcd${has ? ' has' : ''}${on ? ' on' : ''}${iso === C.max ? ' today' : ''}" type="button" data-hcald="${iso}" data-focus="hcal-${iso}" tabindex="${iso === tab ? 0 : -1}"
+        aria-label="${escapeHtml(`${long.format(at(d))}${has ? ', history on the HomeBase' : ''}`)}"${on ? ' aria-pressed="true"' : ''}${iso === C.max ? ' aria-current="date"' : ''}${off ? ' disabled' : ''}>${d}</button>`);
+    }
+    const rows = [];
+    for (let i = 0; i < cells.length; i += 7) rows.push(`<div class="hcr">${cells.slice(i, i + 7).join('')}</div>`);
+    const nav = (k, icon, label, off) => `<button class="hcn" type="button" data-hcalm="${k}" data-focus="hcal-m${k}" aria-label="${label}"${off ? ' disabled' : ''}><ha-icon icon="${icon}"></ha-icon></button>`;
+    return `<div class="hcal" role="dialog" aria-label="Go to a day">
+          <div class="hch">${nav(-1, 'mdi:chevron-left', 'Previous month', C.month <= C.min.slice(0, 7))}<span class="hct" aria-live="polite">${escapeHtml(title)}</span>${nav(1, 'mdi:chevron-right', 'Next month', C.month >= C.max.slice(0, 7))}${this._hday ? '<button class="hcn txt" type="button" data-hcalclear data-focus="hcal-clear" aria-label="Back to the newest">Newest</button>' : ''}<button class="hcn" type="button" data-hcalx data-focus="hcal-close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
+          <div class="hcw" aria-hidden="true">${heads}</div>
+          <div class="hcg" role="group" aria-label="${escapeHtml(title)}"${loading ? ' aria-busy="true"' : ''}>${rows.join('')}</div>
+          <div class="hcf">${loading ? '<i class="spin sm" aria-hidden="true"></i><span>Loading days with history…</span>' : '<i class="hcdot" aria-hidden="true"></i><span>History on the HomeBase (any device)</span>'}</div>
+        </div>`;
+  }
+
+  // Opens HA's date dialog (ha-date-input), else the browser's date picker over the day button
+  _openPicker(btn) {
     const items = (this._hist && this._hist.items) || [];
     const max = this._today();
     // Station: the integration's listing window; the local sub-tabs: the oldest saved file's day
@@ -2252,6 +2381,8 @@ class EufyCameraCard extends HTMLElement {
       return;
     }
     if (this._dd && !path.find(n => n.classList && n.classList.contains('ddl'))) this._setDd(null);
+    // A press outside the open Station calendar closes it (and does what it pressed)
+    if (this._hcal && !path.find(n => n.classList && n.classList.contains('hcal'))) this._closeCal(false);
     const la = has('lact');
     if (la) { this._liveButton(la.dataset.lact); this._focus(`lact-${la.dataset.lact}`); return; }
     const lv = has('live');
@@ -2332,6 +2463,26 @@ class EufyCameraCard extends HTMLElement {
       return;
     }
     if (has('hday')) { this._pickDay(has('hday')); return; }
+    const cd = has('hcald');
+    if (cd) { if (!cd.disabled) { this._closeCal(false); this._setDay(cd.dataset.hcald); this._focus('hday'); } return; }
+    const cm = has('hcalm');
+    if (cm) {
+      const C = this._hcal;
+      if (C && !cm.disabled) {
+        const k = Number(cm.dataset.hcalm), to = isoMonths(C.focus, k);
+        C.month = isoMonths(`${C.month}-01`, k).slice(0, 7);
+        C.focus = to < C.min ? C.min : (to > C.max ? C.max : to);
+        this._calLoad(C.month);
+        this.render();
+        // At the last month its button is disabled: the focus goes to the grid
+        this._focus(`hcal-m${k}`);
+        const a = this.shadowRoot.activeElement;
+        if (!a || !a.dataset || a.dataset.focus !== `hcal-m${k}`) this._focus(`hcal-${C.focus}`);
+      }
+      return;
+    }
+    if (has('hcalx')) { this._closeCal(true); return; }
+    if (has('hcalclear')) { this._closeCal(false); this._setDay(null); this._focus('hday'); return; }
     if (has('hdayclear')) { this._setDay(null); this._focus('hday'); return; }
     const hf = has('hf');
     if (hf) {
@@ -2358,6 +2509,8 @@ class EufyCameraCard extends HTMLElement {
       if (this._open === 'history') {
         this._hn = HISTORY_PAGE;
         this._hday = null;
+        this._hcal = null;
+        this._hcalSeq += 1;
         dateInputReady();
         // Station shows unless the integration said the camera has no station recordings
         this._stationTab = STATION_SUPPORT.get(this._config.entity) !== false;
@@ -2428,6 +2581,15 @@ class EufyCameraCard extends HTMLElement {
   _onKey(ev) {
     // History sub-tabs, Settings tabs and section tabs: arrows, Home and End move between them (ARIA tabs)
     const t = this.shadowRoot.activeElement;
+    // Station calendar: Escape closes it; on a day, arrows move a day or a week, Home / End to the week's ends,
+    // Page Up / Down a month
+    if (this._hcal && ev.key === 'Escape') { ev.preventDefault(); this._closeCal(true); return; }
+    if (this._hcal && t && t.dataset && t.dataset.hcald) {
+      const d = t.dataset.hcald, off = (isoWeekday(d) - firstWeekday(this._hass) + 7) % 7;
+      const to = { ArrowLeft: isoAdd(d, -1), ArrowRight: isoAdd(d, 1), ArrowUp: isoAdd(d, -7), ArrowDown: isoAdd(d, 7),
+        Home: isoAdd(d, -off), End: isoAdd(d, 6 - off), PageUp: isoMonths(d, -1), PageDown: isoMonths(d, 1) }[ev.key];
+      if (to) { ev.preventDefault(); this._calMove(to); return; }
+    }
     if (t && t.dataset && t.dataset.htab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) {
       const ids = [...this.content.querySelectorAll('.htabs .stab')].map(b => b.dataset.htab);
       const i = ids.indexOf(t.dataset.htab);
@@ -3591,7 +3753,8 @@ class EufyCameraCard extends HTMLElement {
           : (!S.items.length ? sMsg(`<span>${hDay ? `No recordings on ${dayText(hDay)}` : HIST_TABS[3][3]}</span>`)
             : `<div class="slist" role="list" aria-label="Station recordings"${S.loading ? ' aria-busy="true"' : ''}>${S.items.map(recRow).join('')}${sMore}</div>`)));
     const hEmpty = !inTab.length ? (hDay ? `Nothing on ${dayText(hDay)}` : hTab[3]) : (hf.pic ? 'No pictures here' : 'No videos here');
-    const histBody = sOpen ? `${hBar}${stationBody}` : !this._hist || !this._hist.items
+    // The open Station calendar covers the bar and the list, which are inert meanwhile
+    const histBody = sOpen ? (this._hcal ? `<div class="hcov" inert>${hBar}${stationBody}</div>${this._calHtml()}` : `${hBar}${stationBody}`) : !this._hist || !this._hist.items
       ? `${hBar}<div class="hmsg">Loading…</div>`
       : `${hBar}${hShown.length ? `<div class="hstrip${/[^\d\s.:]/.test(clockTime(this._hass, new Date(2000, 0, 1, 22, 5))) ? ' wide' : ''}" data-tab="${this._htab}-${hf.pic ? 'p' : ''}${hf.vid ? 'v' : ''}">${hShown.map(histTile).join('')}${hMore}</div>` : `<div class="hmsg">${escapeHtml(hEmpty)}</div>`}`;
     const setMark = setOpen ? '' : (rows.some(r => r.st.status === 'failed') ? 'err' : (rows.some(r => r.staged || r.st.status === 'pending') ? 'stg' : ''));
@@ -4431,6 +4594,36 @@ const CSS_TEXT = `
      either (the picker's Clear goes back), so the bar keeps its width */
   @container hist (max-width: 459px) { .hf.hday span { display: none; } }
   @container hist (max-width: 379px) { .hf.hdx { display: none; } }
+  /* Station calendar: a month over the History bar and list, right-aligned under the day button; the dot marks a day
+     with history on the station */
+  .hist { position: relative; }
+  .hcov { display: contents; }
+  .hcal { position: absolute; top: 0; right: 10px; z-index: 5; width: min(300px, calc(100% - 20px)); box-sizing: border-box;
+    display: grid; gap: 2px; padding: 4px; border-radius: 12px; background: var(--cc-bg); border: 1px solid var(--cc-line);
+    box-shadow: 0 4px 16px var(--cc-shadow); color: var(--cc-text); }
+  .hch { display: flex; align-items: center; gap: 2px; height: 30px; }
+  .hct { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center;
+    font-size: var(--fs-sm); font-weight: 600; }
+  .hcn { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px;
+    background: transparent; color: var(--cc-text); cursor: pointer; --mdc-icon-size: 18px; }
+  .hcn ha-icon { display: flex; width: 18px; height: 18px; line-height: 0; }
+  .hcn.txt { width: auto; padding: 0 8px; font-size: var(--fs-xs); font-weight: 600; color: var(--cc-accent-text); }
+  .hcn:disabled { color: var(--cc-line); cursor: default; }
+  .hcw, .hcr { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .hcw span { height: 16px; line-height: 16px; text-align: center; font-size: 11px; color: var(--cc-sub); }
+  .hcd { position: relative; height: 24px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--cc-text);
+    font-size: var(--fs-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
+  .hcd.today { box-shadow: inset 0 0 0 1px var(--cc-sub); }
+  .hcd.on { background: var(--cc-sel); font-weight: 600; }
+  .hcd.has::after, .hcdot { content: ''; width: 4px; height: 4px; border-radius: 50%; background: var(--cc-accent-text); }
+  .hcd.has::after { position: absolute; left: calc(50% - 2px); bottom: 2px; }
+  .hcd:disabled { color: color-mix(in srgb, var(--cc-text) 32%, transparent); cursor: default; }
+  .hcd:hover:not(:disabled):not(.on), .hcn:hover:not(:disabled) { background: color-mix(in srgb, var(--cc-text) 8%, transparent); }
+  .hcd:focus-visible, .hcn:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
+  .hcf { display: flex; align-items: center; gap: 6px; height: 18px; padding: 0 6px; overflow: hidden; white-space: nowrap;
+    font-size: var(--fs-xs); color: var(--cc-sub); }
+  .hcf .hcdot { flex: none; width: 6px; height: 6px; }
+  .hcf .spin.sm { flex: none; width: 10px; height: 10px; }
   /* The browser's date picker where HA's is not loaded: opened over the day button, never shown itself */
   .hdn { position: fixed; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
   @container htabs (max-width: 359px) { .htabs .stab:not(.on) span { display: none; } .htabs .stab:not(.on) { flex: 0 0 38px; padding: 0; } }

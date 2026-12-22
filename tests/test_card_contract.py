@@ -258,6 +258,19 @@ def test_the_station_fetch_fields_the_card_sends_are_the_commands_schema() -> No
     assert sent == accepted == {"entity_id", "ref"}
 
 
+def test_the_station_days_command_the_card_sends_is_registered_with_its_schema() -> None:
+    """The Station calendar asks ``STATION_DAYS_WS`` with exactly the fields its schema
+    takes: the camera and the month shown."""
+    assert _names_ws("STATION_DAYS_WS") == station_recordings.WS_DAYS
+    assert _names_ws("STATION_DAYS_WS") in _registered_ws_types()
+    literal = re.search(r"\{ type: STATION_DAYS_WS, ([^}]*) \}", _SOURCE)
+    assert literal, "the card's station days request"
+    sent = set(re.findall(r"(\w+):", literal.group(1)))
+    schema = getattr(station_recordings._ws_days, "_ws_schema")  # noqa: B009
+    accepted = {str(key) for key in schema.schema} - {"type", "id"}
+    assert sent == accepted == {"entity_id", "month"}
+
+
 def test_the_station_play_command_the_card_subscribes_to_is_registered() -> None:
     """Play subscribes to ``STATION_PLAY_WS``; the integration must register that type.
 
