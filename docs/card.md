@@ -231,7 +231,7 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     calendar reaches back to the sub-tab's oldest file and asks nothing new. On Station it reaches back 30 days and
     the dots are history on the HomeBase. The HomeBase answers for all its devices at once, so a marked day can hold
     only another camera's or a sensor's events (that day's list is then empty). When the HomeBase cannot tell the
-    days, HA's date picker opens instead.
+    days, the calendar shows none marked and says `Days with history not available`; any day can still be picked.
   - Station asks the HomeBase a week of days per page, back as far as **Event history** reaches (30 days at
     most); `Show more` goes on from where the page stopped.
   - Station rows have **Play** and **Save**. **Play** streams the recording from the HomeBase into the picture

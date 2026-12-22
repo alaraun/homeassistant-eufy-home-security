@@ -963,8 +963,8 @@ class EufyCameraCard extends HTMLElement {
   }
 
   // The card's month grid: on Station it marks the days with history on the station, on the other sub-tabs the days
-  // of their own files. Without a websocket (no list to read), and when the station cannot tell the days, HA's date
-  // dialog or the browser's picker
+  // of their own files. Without a websocket (nothing to read the days or the files with), HA's date dialog or the
+  // browser's picker
   _pickDay(btn) {
     const h = this._hass;
     if (h && h.callWS) { this._openCal(); return; }
@@ -996,8 +996,8 @@ class EufyCameraCard extends HTMLElement {
     if (back) this._focus('hday');
   }
 
-  // Asks the integration once per month while the calendar is open; a failed or unsupported answer hands over to
-  // HA's date dialog (or the browser's picker) with the same bounds
+  // Asks the integration once per month while the calendar is open; a failed or unsupported answer leaves that month
+  // unmarked (the grid still picks any day) and says so; the next opening asks again
   _calLoad(ym) {
     const h = this._hass;
     if (!h || !h.callWS || !this._hcal || this._hcal.tab !== 'station' || this._hcalDays.has(ym)) return;
@@ -1010,10 +1010,8 @@ class EufyCameraCard extends HTMLElement {
       this.render();
     }).catch(() => {
       if (this._hcalSeq !== seq) return;
-      const back = this.content && this.content.querySelector('.hcal') && this.content.querySelector('.hcal').contains(this.shadowRoot.activeElement);
-      this._closeCal(back);
-      const btn = this.content && this.content.querySelector('[data-hday]');
-      if (btn) this._openPicker(btn);
+      this._hcalDays.set(ym, { st: 'err', days: new Set() });
+      this.render();
     });
   }
 
@@ -1069,8 +1067,9 @@ class EufyCameraCard extends HTMLElement {
     const station = C.tab === 'station';
     const got = station ? this._hcalDays.get(C.month) : null;
     const local = station ? null : this._calMarks();
-    const loading = station ? !got || got.st !== 'ok' : !local;
-    const marks = loading ? null : (station ? got.days : local);
+    const failed = station && !!got && got.st === 'err';
+    const loading = station ? !got || got.st === 'loading' : !local;
+    const marks = loading || failed ? null : (station ? got.days : local);
     const hf = { pic: true, vid: true, ...(this._hfilt[C.tab] || {}) };
     const noun = station ? '' : CAL_NOUNS[C.tab][hf.pic && hf.vid ? 0 : (hf.pic ? 1 : 2)];
     const what = station ? ', history on the HomeBase' : `, has ${noun.toLowerCase()}`;
@@ -1099,7 +1098,8 @@ class EufyCameraCard extends HTMLElement {
           <div class="hch">${nav(-1, 'mdi:chevron-left', 'Previous month', C.month <= C.min.slice(0, 7))}<span class="hct" aria-live="polite">${escapeHtml(title)}</span>${nav(1, 'mdi:chevron-right', 'Next month', C.month >= C.max.slice(0, 7))}${this._hday ? '<button class="hcn txt" type="button" data-hcalclear data-focus="hcal-clear" aria-label="Back to the newest">Newest</button>' : ''}<button class="hcn" type="button" data-hcalx data-focus="hcal-close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
           <div class="hcw" aria-hidden="true">${heads}</div>
           <div class="hcg" role="group" aria-label="${escapeHtml(title)}"${loading ? ' aria-busy="true"' : ''}>${rows.join('')}</div>
-          <div class="hcf">${loading ? `<i class="spin sm" aria-hidden="true"></i><span>${station ? 'Loading days with history…' : 'Loading saved files…'}</span>` : `<i class="hcdot" aria-hidden="true"></i><span>${escapeHtml(legend)}</span>`}</div>
+          <div class="hcf">${loading ? `<i class="spin sm" aria-hidden="true"></i><span>${station ? 'Loading days with history…' : 'Loading saved files…'}</span>`
+            : (failed ? '<span>Days with history not available</span>' : `<i class="hcdot" aria-hidden="true"></i><span>${escapeHtml(legend)}</span>`)}</div>
         </div>`;
   }
 
