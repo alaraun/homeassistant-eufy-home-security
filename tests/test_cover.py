@@ -362,7 +362,7 @@ async def test_a_read_the_camera_does_not_answer_sends_nothing(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No answer to the state read before the open: nothing is sent, one warning says the
+    """No answer to the state read before the open: no command is sent, one warning says the
     read may be what failed, and the door shows its last reported state."""
     monkeypatch.setattr(garage_module, "PARAM_QUERY_TIMEOUT", 0.3)
     await set_up_warm(hass, seed_warm_cache)
@@ -379,7 +379,7 @@ async def test_a_read_the_camera_does_not_answer_sends_nothing(
     assert state_of(hass, entity_id) == CoverState.CLOSED
     message = _warnings(caplog)[0].getMessage()
     assert (
-        "did not answer the state read before it (nothing was sent), or did not answer the"
+        "did not answer the state read before it (no command was sent), or did not answer the"
         " command, or the door reported no new position after it"
     ) in message
     assert GARAGE_SN not in caplog.text
@@ -391,7 +391,7 @@ async def test_a_door_that_reads_unknown_sends_nothing_and_says_so(
     seed_warm_cache: Callable[..., None],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Shown closed, read unknown: the door shows unknown, nothing is sent, and one
+    """Shown closed, read unknown: the door shows unknown, no command is sent, and one
     warning gives the translated reason."""
     await set_up_warm(hass, seed_warm_cache)
     entity_id = _door_id(hass)

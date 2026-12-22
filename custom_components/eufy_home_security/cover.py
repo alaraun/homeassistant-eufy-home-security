@@ -282,7 +282,7 @@ class EufyGarageDoor(EufyPushAvailability, EufyDeviceEntity, CoverEntity):
             # type does not tell them apart.
             _LOGGER.warning(
                 "%s: no answer in time for the %s command: the camera did not answer the "
-                "state read before it (nothing was sent), or did not answer the command, "
+                "state read before it (no command was sent), or did not answer the command, "
                 "or the door reported no new position after it; it shows its last "
                 "reported position",
                 self.entity_id,

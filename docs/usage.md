@@ -294,7 +294,7 @@ does not reload it automatically.
 - Open and close first read the door's state from the camera, so the door's own state
   decides, not an older one Home Assistant still shows: a door that reads the asked
   state gets no command and shows that state. When the camera does not answer the read,
-  or the door reads unknown, nothing is sent and one warning is logged.
+  or the door reads unknown, no command is sent and one warning is logged.
 - The camera takes one door command at a time. While one waits for its report, the same
   command of the same door again does nothing; the opposite command is refused with "The
   garage door is still moving. Try again when it has stopped.", and a command of the
