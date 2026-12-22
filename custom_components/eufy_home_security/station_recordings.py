@@ -7,25 +7,29 @@ Four websocket commands and one view, registered once per Home Assistant instanc
   whether it has settled, the kind of its detection's still when known, whether it is
   stored (``saved``) and the media id of its MP4 once stored as one file (none for one
   stored in sections: only the station plays it whole), and a signed URL of its
-  thumbnail. ``days`` is the window back from today (default the entry's history days,
-  1-30). Each row carries the library's ``ref``, the key every later request names it
-  by. With ``limit`` or ``before`` the answer is one page of
-  ``Station.async_list_recordings_page``: up to ``limit`` rows (default 10) after the
-  cursor ``before``, ``PAGE_DAYS`` days asked at most. ``more`` and ``next`` (the
-  library's opaque cursor) say whether and where the next page starts (a full page says
-  ``more``; the next one may be empty); a cursor the library did not issue for this
+  thumbnail. ``days`` is the window back from today (the library's: the host's today;
+  default the entry's history days, 1-30). Each row carries the library's ``ref``, the
+  key every later request names it by. With ``limit`` or ``before`` the answer is one
+  page of ``Station.async_list_recordings_page``: up to ``limit`` rows (default 10)
+  after the cursor ``before``, ``PAGE_DAYS`` days asked at most. ``more`` and ``next``
+  (the library's opaque cursor) say whether and where the next page starts (a full page
+  says ``more``; the next one may be empty); a cursor the library did not issue for this
   camera is ``invalid_format``. ``day`` (``YYYY-MM-DD``) pages only that day's
-  recordings: the window reaches back to it (up to ``MAX_LIST_DAYS``; an older day lists
-  nothing). Without ``limit``, ``before`` or ``day``, the whole window in one answer
-  (``more`` False). A listing or page is reused for ``LIST_CACHE_SECONDS`` per camera
-  and arguments, and identical queries in flight share one. A standalone camera keeps no
-  recordings on a station: ``supported`` False, nothing is queried.
+  recordings: the window reaches back to it (up to ``MAX_LIST_DAYS`` back from Home
+  Assistant's today; an older day lists nothing and asks nothing), and a later day than
+  Home Assistant's today is that today, listed up to the host's today, where the
+  library's window ends until it counts in Home Assistant's zone. Without ``limit``,
+  ``before`` or ``day``, the whole window in one answer (``more`` False). A listing or
+  page is reused for ``LIST_CACHE_SECONDS`` per camera and arguments, and identical
+  queries in flight share one. A standalone camera keeps no recordings on a station:
+  ``supported`` False, nothing is queried.
 - ``eufy_home_security/recordings/days`` ``{entity_id, month}`` answers the days of one
-  month (``YYYY-MM``, up to today) that hold history on the camera's station, as
-  ``YYYY-MM-DD`` (``Station.async_list_history_dates``, one query). The query is
-  station-wide: a day can hold only another device's or a sensor's history, and rows
-  without video count. Reused for ``LIST_CACHE_SECONDS`` per station and range; a month
-  after today asks nothing. A standalone camera: ``supported`` False, nothing is queried.
+  month (``YYYY-MM``, up to Home Assistant's today) that hold history on the camera's
+  station, as ``YYYY-MM-DD`` (``Station.async_list_history_dates``, one query). The
+  query is station-wide: a day can hold only another device's or a sensor's history, and
+  rows without video count. Reused for ``LIST_CACHE_SECONDS`` per station and range; a
+  month after today asks nothing. A standalone camera: ``supported`` False, nothing is
+  queried.
 - ``eufy_home_security/recordings/fetch`` ``{entity_id, ref}`` stores one recording in
   the event history exactly as the event-videos sync does
   (``recordings.StoredRecordings``: same name, same Store, so the sync never fetches it
@@ -645,10 +649,16 @@ def _camera(hass: HomeAssistant, entity_id: str) -> _Camera:
     raise RecordingError(ERR_NOT_FOUND, "Not a camera of this integration")
 
 
-def _days_to(day: date) -> int:
-    """The window from today back to ``day``, within the listing bounds."""
-    back = (datetime.now().astimezone().date() - day).days + 1
-    return min(max(back, MIN_LIST_DAYS), MAX_LIST_DAYS)
+def _days_to(day: date) -> int | None:
+    """The library's ``days`` reaching back to ``day``, or None for a day more than
+    ``MAX_LIST_DAYS`` back from Home Assistant's today (the card's bound).
+
+    The library counts ``days`` back from the host's today, so with the host a day ahead
+    a day inside the bound needs ``MAX_LIST_DAYS + 1`` of them.
+    """
+    if (dt_util.now().date() - day).days + 1 > MAX_LIST_DAYS:
+        return None
+    return max((datetime.now().astimezone().date() - day).days + 1, MIN_LIST_DAYS)
 
 
 def _month(value: Any) -> date:
@@ -690,12 +700,15 @@ async def _ws_list(
         if camera.station.is_standalone:
             connection.send_result(msg["id"], {"supported": False, "recordings": []})
             return
-        days = msg.get("days") or _default_days(camera.entry)
+        days: int | None = msg.get("days") or _default_days(camera.entry)
         if (day := msg.get("day")) is not None:
-            # A later day than today is today (the window and the day filter both count from it)
-            day = min(day, datetime.now().astimezone().date())
+            # A later day than Home Assistant's today (the card's) is that today
+            day = min(day, dt_util.now().date())
             days = _days_to(day)
-        if "limit" in msg or "before" in msg or day is not None:
+        if days is None:
+            # A day outside the bound: nothing to list, the station is not asked
+            page = Page([], False, None)
+        elif "limit" in msg or "before" in msg or day is not None:
             page = await camera.recordings.async_page(
                 camera,
                 days=days,
