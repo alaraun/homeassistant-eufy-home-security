@@ -35,6 +35,7 @@ from homeassistant.components.repairs import RepairsFlowManager, repairs_flow_ma
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import storage
 from homeassistant.setup import async_setup_component
@@ -152,6 +153,13 @@ def _rejection(cause: KeyRejectedCause) -> ConnectionChanged:
             "x", cause=cause, cipher_id=42, matching_cipher_id=77, other_keys_tried=1
         ),
     )
+
+
+def _name_station(hass: HomeAssistant, entry_id: str, name: str) -> None:
+    registry = dr.async_get(hass)
+    device = registry.async_get_device_by_identifier((DOMAIN, SYNTHETIC.station_sn), entry_id)
+    assert device is not None
+    registry.async_update_device(device.id, name_by_user=name)
 
 
 # ── the repair ──────────────────────────────────────────────────────────────
@@ -336,6 +344,45 @@ async def test_another_library_error_aborts_as_a_failure(
     assert result["reason"] == "override_failed"
     assert len(built_clients) == clients
     await _unload(hass, entry)
+
+
+async def test_the_repair_menu_names_the_station(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    misfiled_key: None,
+) -> None:
+    entry = await _set_up_rejected(hass, seed_warm_cache)
+    _name_station(hass, entry.entry_id, "Garage")
+
+    manager, result = await _open_fix(hass, entry)
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["description_placeholders"]["station"] == "Garage"
+    manager.async_abort(result["flow_id"])
+    await _unload(hass, entry)
+
+
+async def test_an_entry_unloaded_while_the_form_is_open_aborts_and_changes_nothing(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    misfiled_key: None,
+) -> None:
+    """The override needs the loaded client: no client is built, the issue stays."""
+    entry = await _set_up_rejected(hass, seed_warm_cache)
+    manager, result = await _choose_override(hass, entry)
+    await _unload(hass, entry)
+    clients = len(built_clients)
+
+    result = await manager.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_loaded"
+    assert len(built_clients) == clients
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert len(_key_rejected_issues(hass, entry)) == 1
 
 
 def test_every_refusal_reason_and_fix_step_has_its_text() -> None:
@@ -547,6 +594,48 @@ async def test_a_removal_whose_reload_does_not_load_is_reported_as_unchecked(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "key_override_unchecked"
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_the_options_of_an_unloaded_entry_open_on_the_form_even_with_an_override(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    misfiled_key: None,
+) -> None:
+    """The remove item needs the loaded client: an unloaded entry opens on the form."""
+    entry = await _set_up_with_override(hass, seed_warm_cache)
+    await _unload(hass, entry)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == OPTIONS_STEP_INIT
+    hass.config_entries.options.async_abort(result["flow_id"])
+
+
+async def test_the_remove_form_and_its_result_name_the_station(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    misfiled_key: None,
+) -> None:
+    """The choice is labelled with the device's name, and the abort text escapes it."""
+    entry = await _set_up_with_override(hass, seed_warm_cache)
+    _name_station(hass, entry.entry_id, "Back *yard*")
+    result = await _open_remove(hass, entry)
+
+    (marker,) = result["data_schema"].schema
+    (option,) = result["data_schema"].schema[marker].config["options"]
+    assert option["label"] == "Back *yard*"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"station": option["value"]}
+    )
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "key_override_removed"
+    assert result["description_placeholders"] == {"station": "Back \\*yard\\*"}
+    await _unload(hass, entry)
 
 
 def test_every_options_step_and_abort_has_its_text() -> None:
