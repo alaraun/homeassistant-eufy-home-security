@@ -362,8 +362,8 @@ async def test_a_read_the_camera_does_not_answer_sends_nothing(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No answer to the state read before the open: no command is sent, one warning says the
-    read may be what failed, and the door shows its last reported state."""
+    """No answer to the state read before the open (the library's ``DoorStateReadError``): no
+    command is sent, one warning says so, and the door shows its last reported state."""
     monkeypatch.setattr(garage_module, "PARAM_QUERY_TIMEOUT", 0.3)
     await set_up_warm(hass, seed_warm_cache)
     entity_id = _door_id(hass)
@@ -379,9 +379,9 @@ async def test_a_read_the_camera_does_not_answer_sends_nothing(
     assert state_of(hass, entity_id) == CoverState.CLOSED
     message = _warnings(caplog)[0].getMessage()
     assert (
-        "did not answer the state read before it (no command was sent), or did not answer the"
-        " command, or the door reported no new position after it"
+        "did not answer the door's state read before the open command, so no command was sent"
     ) in message
+    assert "reported no new position" not in message
     assert GARAGE_SN not in caplog.text
 
 
@@ -566,7 +566,8 @@ async def test_a_command_without_a_report_times_out_to_the_reported_state(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No report within the library's wait: one warning, and the door shows closed again."""
+    """No report within the library's wait: one warning naming the two causes after the
+    send, not the state read, and the door shows closed again."""
     monkeypatch.setattr(garage_module, "GARAGE_CONFIRM_TIMEOUT", 0.3)
     fake_station.garage_moves = False
     await set_up_warm(hass, seed_warm_cache)
@@ -579,7 +580,11 @@ async def test_a_command_without_a_report_times_out_to_the_reported_state(
 
     assert states == [CoverState.OPENING, CoverState.CLOSED]
     assert len(_warnings(caplog)) == 1
-    assert "reported no new position" in _warnings(caplog)[0].getMessage()
+    message = _warnings(caplog)[0].getMessage()
+    assert (
+        "the camera did not answer the command, or the door reported no new position after it"
+    ) in message
+    assert "state read" not in message
     assert GARAGE_SN not in caplog.text
 
 

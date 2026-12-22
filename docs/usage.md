@@ -293,9 +293,10 @@ does not reload it automatically.
   refused command, or no report logs one warning, and the door shows the state it last
   reported.
 - Open and close first read the door's state from the camera, so the door's own state
-  decides, not an older one Home Assistant still shows: a door that reads the asked
-  state gets no command and shows that state. When the camera does not answer the read,
-  or the door reads unknown, no command is sent and one warning is logged.
+  decides, not an older one Home Assistant still shows: a door that reads the asked state
+  gets no command and shows that state. When the camera does not answer the read (or
+  cannot be reached for it), or the door reads unknown, no command is sent and one warning
+  says so.
 - The camera takes one door command at a time. While one runs (its read or its wait for
   the report), the same command of the same door again does nothing; the opposite
   command is refused with "The garage door is still moving. Try again when it has
