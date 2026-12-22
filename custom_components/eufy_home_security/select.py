@@ -24,10 +24,12 @@ the stream keeps running. A chosen slot the camera no longer has shows as
 (``StationState.guard_mode``, Schedule while a schedule drives the station), next to the
 alarm panel's mode in force. Options are the names (``ModeInfo.name``, custom titles
 included) of the modes the station can be set to (``StationConfig.settable_modes``),
-plus the current mode when it is another one (Off, an unknown code), which is shown and
-refused on write. Picking one calls ``Station.async_set_guard_mode`` with the mode's
-code and shows the mode the station applied; ``GuardModeChanged`` and
-``StationStateChanged`` reach it through the coordinator, as they reach the panel.
+plus the current mode when it is another one (Off where the station does not offer it,
+an unknown code), which is shown and refused on write. A custom mode titled like Off
+keeps the name and Off gets its label appended (``mode_choices``). Picking one calls
+``Station.async_set_guard_mode`` with the mode's code and shows the mode the station
+applied; ``GuardModeChanged`` and ``StationStateChanged`` reach it through the
+coordinator, as they reach the panel.
 
 **Quick response** (one per doorbell the library sends quick responses and their list
 to, ``quick_responses.offers_list``): picking an option plays that response
@@ -104,19 +106,24 @@ def mode_choices(
     config: StationConfig | None, current: GuardMode | int | None
 ) -> dict[str, GuardMode | int]:
     """Option name -> guard mode: the settable modes by name, then ``current`` when it is
-    not one of them. A name another mode already has gets the mode's label appended."""
-    choices: dict[str, GuardMode | int] = {}
+    not one of them. A name another mode already has gets the mode's label appended.
 
-    def add(code: GuardMode | int) -> None:
+    Off is named after the other settable modes, so a custom mode titled "Off" keeps the
+    plain name and Off becomes "Off (Off)"; the options keep the station's order."""
+    taken: set[str] = set()
+
+    def name_of(code: GuardMode | int) -> str:
         name = guard_mode_label(code) if config is None else config.mode_name(code)
-        if name in choices:
+        if name in taken:
             name = f"{name} ({guard_mode_label(code)})"
-        choices[name] = code
+        taken.add(name)
+        return name
 
-    for code in () if config is None else config.settable_modes:
-        add(code)
+    settable = () if config is None else config.settable_modes
+    names = {code: name_of(code) for code in sorted(settable, key=lambda c: c == GuardMode.OFF)}
+    choices: dict[str, GuardMode | int] = {names[code]: code for code in settable}
     if current is not None and current not in choices.values():
-        add(current)
+        choices[name_of(current)] = current
     return choices
 
 

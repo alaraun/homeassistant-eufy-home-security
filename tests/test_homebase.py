@@ -2019,6 +2019,111 @@ async def test_a_failed_member_ha_knows_is_named_by_its_ha_name(
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+@pytest.mark.parametrize(("stored", "title"), [(0, "Away"), (6, "Off")], ids=["away", "off"])
+async def test_a_group_member_given_off_stores_off(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    stored: int,
+    title: str,
+) -> None:
+    """With a keypad paired, Off picked for a member is stored as Off (6), not Disarmed
+    (63), whether the group stored another mode or Off already."""
+    _pair_keypad(fake_cloud, fake_station)
+    _house(fake_cloud, _group(mode=stored, title=title))
+    entry = await set_up_warm(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    station_id = _device_id(hass, SYNTHETIC.station_sn)
+
+    listing = await _ok(client, homebase.WS_GROUPS_LIST, device_id=station_id)
+    assert {"id": "off", "label": "Off"} in listing["candidates"][0]["modes"]
+    after = await _ok(
+        client,
+        homebase.WS_GROUPS_UPDATE,
+        device_id=station_id,
+        group_id=_GROUP,
+        name="Night",
+        members=[{"device_id": station_id, "mode": "off"}],
+    )
+
+    (member,) = fake_cloud.arming_groups[_HOUSE][0]["devices"]
+    assert member["mode_id"] == int(GuardMode.OFF)
+    assert after["groups"][0]["members"][0]["mode"] == "off"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_group_member_whose_station_no_longer_offers_off_is_refused_with_the_reason(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A group storing Off for a station that does not offer Off (no keypad), saved with
+    that member unchanged: ``not_supported`` with the library's reason, the station by its
+    HA name; the stored Off is left as it is (not rewritten to Disarmed)."""
+    _house(fake_cloud, _group(mode=int(GuardMode.OFF), title="Off"))
+    entry = await set_up_warm(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    station_id = _device_id(hass, SYNTHETIC.station_sn)
+
+    listing = await _ok(client, homebase.WS_GROUPS_LIST, device_id=station_id)
+    assert listing["groups"][0]["members"][0]["mode"] == "off"
+    assert "off" not in [m["id"] for m in listing["candidates"][0]["modes"]]
+    reply = await _ws(
+        client,
+        homebase.WS_GROUPS_UPDATE,
+        device_id=station_id,
+        group_id=_GROUP,
+        name="Night",
+        members=[{"device_id": station_id, "mode": "off"}],
+    )
+
+    assert reply["error"]["code"] == "not_supported", reply
+    assert "Off" in reply["error"]["message"], reply
+    station = dr.async_get(hass).async_get(station_id)
+    assert station is not None and station.name in reply["error"]["message"], reply
+    _no_serial(reply)
+    (member,) = fake_cloud.arming_groups[_HOUSE][0]["devices"]
+    assert member["mode_id"] == int(GuardMode.OFF)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_the_group_editor_names_off_apart_from_a_custom_mode_titled_off(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A custom mode titled "Off" keeps the plain name and Off is "Off (Off)", as in the
+    security mode select; a member's label uses the same names."""
+    _pair_keypad(fake_cloud, fake_station)
+    fake_station.set_mode_list({GuardMode.CUSTOM_1: "Off"})
+    custom = _group(name="Evening", mode=int(GuardMode.CUSTOM_1), title="Off")
+    custom["group_id"] = "group-2"
+    _house(fake_cloud, _group(mode=int(GuardMode.OFF), title="Off"), custom)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    station_id = _device_id(hass, SYNTHETIC.station_sn)
+
+    result = await _ok(client, homebase.WS_GROUPS_LIST, device_id=station_id)
+
+    labels = {m["id"]: m["label"] for m in result["candidates"][0]["modes"]}
+    assert (labels["custom_1"], labels["off"]) == ("Off", "Off (Off)")
+    members = [g["members"][0] for g in result["groups"]]
+    assert [(m["mode"], m["label"]) for m in members] == [
+        ("off", "Off (Off)"),
+        ("custom_1", "Off"),
+    ]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 # ── security mode select ─────────────────────────────────────────────────────
 
 
@@ -2087,6 +2192,70 @@ async def test_a_reported_mode_that_cannot_be_set_is_shown_but_refused_on_write(
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+def _pair_keypad(fake_cloud: FakeCloud, fake_station: FakeStation) -> None:
+    """Pair a keypad to the fake station: the eufy app then offers Off there."""
+    fake_cloud.devices.append(
+        camera_device("T8960P0000000001", station_sn=fake_station.serial, channel=17)
+        | {"device_type": 11}
+    )
+
+
+@pytest.mark.parametrize("keypad", [True, False], ids=["keypad", "no_keypad"])
+async def test_the_security_mode_select_offers_off_where_the_station_takes_it(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    keypad: bool,
+) -> None:
+    """With a keypad paired, Off is an option and a pick writes 6; without one it is not
+    offered."""
+    if keypad:
+        _pair_keypad(fake_cloud, fake_station)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    entity_id = _security_mode(hass)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert ("Off" in state.attributes[ATTR_OPTIONS]) is keypad
+
+    if keypad:
+        await _select(hass, entity_id, "Off")
+        assert fake_station.guard_mode == int(GuardMode.OFF)
+        assert state_of(hass, entity_id) == "Off"
+        await advance_to_poll(hass, 2)  # let a written mode's dump-settle timer fire
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("option", "written"),
+    [("Off", GuardMode.CUSTOM_1), ("Off (Off)", GuardMode.OFF)],
+    ids=["custom", "off"],
+)
+async def test_a_custom_mode_titled_off_keeps_the_plain_name(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    option: str,
+    written: GuardMode,
+) -> None:
+    """With a keypad and Custom 1 titled "Off", the option "Off" writes Custom 1 (3) and
+    "Off (Off)" writes Off (6)."""
+    _pair_keypad(fake_cloud, fake_station)
+    fake_station.set_mode_list({GuardMode.CUSTOM_1: "Off"})
+    entry = await set_up_warm(hass, seed_warm_cache)
+    entity_id = _security_mode(hass)
+
+    await _select(hass, entity_id, option)
+
+    assert fake_station.guard_mode == int(written)
+    assert state_of(hass, entity_id) == option
+    await advance_to_poll(hass, 2)  # let a written mode's dump-settle timer fire
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 def _station_model(fake_cloud: FakeCloud, fake_station: FakeStation, model: str) -> None:
     """Give the fake station's device-list entry the product code ``model``."""
     station = next(d for d in fake_cloud.devices if d.get("device_sn") == fake_station.serial)
@@ -2132,6 +2301,55 @@ def test_a_mode_name_another_mode_has_gets_its_label() -> None:
 
     choices = select.mode_choices(_Config(), GuardMode.HOME)  # type: ignore[arg-type]
     assert choices == {"Home": GuardMode.HOME, "Home (Custom 1)": GuardMode.CUSTOM_1}
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        (
+            "Off",
+            {"Away": GuardMode.AWAY, "Off (Off)": GuardMode.OFF, "Off": GuardMode.CUSTOM_1},
+        ),
+        (
+            "Away",
+            {"Away": GuardMode.AWAY, "Off": GuardMode.OFF, "Away (Custom 1)": GuardMode.CUSTOM_1},
+        ),
+    ],
+    ids=["off", "away"],
+)
+def test_off_is_named_after_the_other_settable_modes(
+    title: str, expected: dict[str, GuardMode]
+) -> None:
+    """Off takes its plain name only when no other settable mode has it, whatever its
+    place; the options keep the station's order. Only Off yields: a custom mode titled
+    like a mode before it is still renamed."""
+
+    class _Config:
+        settable_modes = (GuardMode.AWAY, GuardMode.OFF, GuardMode.CUSTOM_1)
+
+        def mode_name(self, code: GuardMode | int) -> str:
+            return title if code == GuardMode.CUSTOM_1 else str(GuardMode(code).label)
+
+    choices = select.mode_choices(_Config(), None)  # type: ignore[arg-type]
+    assert list(choices.items()) == list(expected.items())
+
+
+def test_a_reported_off_the_station_does_not_offer_is_named_apart_from_a_custom_off() -> None:
+    """Off reported but not settable (no keypad), Custom 1 titled "Off": the custom mode
+    keeps "Off" and the reported Off is shown as "Off (Off)", after the settable modes."""
+
+    class _Config:
+        settable_modes = (GuardMode.AWAY, GuardMode.CUSTOM_1)
+
+        def mode_name(self, code: GuardMode | int) -> str:
+            return "Off" if code == GuardMode.CUSTOM_1 else str(GuardMode(code).label)
+
+    choices = select.mode_choices(_Config(), GuardMode.OFF)  # type: ignore[arg-type]
+    assert list(choices.items()) == [
+        ("Away", GuardMode.AWAY),
+        ("Off", GuardMode.CUSTOM_1),
+        ("Off (Off)", GuardMode.OFF),
+    ]
 
 
 # ── stale setting rows (a library release drops or moves settings) ───────────
