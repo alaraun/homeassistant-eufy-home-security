@@ -224,11 +224,14 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
   on the HomeBase's own storage). Events, Captures and Presets have a Pictures / Videos filter; 10 items show
   first, `Show more` adds 10. A tile opens the picture or plays the video in the card's picture area.
   - The calendar button beside the filter goes to a day: only that day's files show, newest first, on every sub-tab;
-    ✕ or the picker's Clear goes back to the newest. Events, Captures and Presets open HA's date picker. Station
-    opens the card's own month calendar (up to 30 days back; arrows, Home / End and Page Up / Down move the day,
-    Enter picks it, Escape closes, `Newest` goes back), and a dot marks each day with history on the HomeBase. The
-    HomeBase answers for all its devices at once, so a marked day can hold only another camera's or a sensor's
-    events (that day's list is then empty). When the HomeBase cannot tell the days, HA's date picker opens instead.
+    ✕ or the calendar's `Newest` goes back to the newest. It opens the card's own month calendar (arrows, Home / End
+    and Page Up / Down move the day, Enter picks it, Escape closes), and a dot marks each day that holds something
+    to show. On Events, Captures and Presets the dots are this camera's saved files of that sub-tab, as far as its
+    Pictures / Videos filter shows them (the legend says which, e.g. `Saved event pictures, this camera`); the
+    calendar reaches back to the sub-tab's oldest file and asks nothing new. On Station it reaches back 30 days and
+    the dots are history on the HomeBase. The HomeBase answers for all its devices at once, so a marked day can hold
+    only another camera's or a sensor's events (that day's list is then empty). When the HomeBase cannot tell the
+    days, HA's date picker opens instead.
   - Station asks the HomeBase a week of days per page, back as far as **Event history** reaches (30 days at
     most); `Show more` goes on from where the page stopped.
   - Station rows have **Play** and **Save**. **Play** streams the recording from the HomeBase into the picture
