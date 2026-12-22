@@ -4671,7 +4671,7 @@ const CSS_TEXT = `
   .hcn.txt { width: auto; padding: 0 8px; font-size: var(--fs-xs); font-weight: 600; color: var(--cc-accent-text); }
   .hcn:disabled { color: var(--cc-line); cursor: default; }
   .hcw, .hcr { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .hcw span { height: 16px; line-height: 16px; text-align: center; font-size: 11px; color: var(--cc-sub); }
+  .hcw span { height: 16px; line-height: 16px; text-align: center; font-size: var(--fs-xs); color: var(--cc-sub); }
   .hcd { position: relative; height: 24px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--cc-text);
     font-size: var(--fs-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
   .hcd.today { box-shadow: inset 0 0 0 1px var(--cc-sub); }
