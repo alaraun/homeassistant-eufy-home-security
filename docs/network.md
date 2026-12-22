@@ -142,8 +142,9 @@ location /api/hls/ {
   sign-in countries. By itself it signs in only when the saved session of a eufy region
   it uses has run out or eufy no longer accepts it (at a start, the hourly refresh, the
   session check, or a command or card action that needs eufy, such as a station's or a
-  lock's key): once per cloud request, never in a retry loop. It sends no sign-in while
-  eufy is refusing them or after 3 in 6 hours on one eufy cloud
+  lock's key). When eufy no longer accepts the session it signs in once more for that
+  request, never in a retry loop. It sends no sign-in while eufy is refusing them or
+  after 3 in 6 hours on one eufy cloud
   ([repairs](troubleshooting.md#repair-login-budget)), and none by itself after another
   client ended its session or eufy rejected the saved password.
 - An account with two-step verification asks for a code at each new sign-in. eufy sends
