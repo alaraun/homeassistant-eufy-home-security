@@ -145,8 +145,9 @@ eufy's key for a device** removes it and reloads. Home Assistant reports the rem
 only after the reload has read it back from its storage.
 
 The choice ends without changing anything when Home Assistant holds no rejected answer of
-the device (it has not answered since the integration started: wait until it was tried
-again), when the device uses the older connection method, for which a key cannot be
+the device (it has not answered since the integration started: start a live view or
+capture an image of it, since a battery camera or doorbell connects only then, or wait
+until it was tried again), when the device uses the older connection method, for which a key cannot be
 checked, when eufy's key works (again; use the other choice), or when none of the
 owner's keys fits (left to try: remove the device in the eufy app and add it again). The
 repair stays open in each case.
