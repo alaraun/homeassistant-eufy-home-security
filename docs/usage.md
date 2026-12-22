@@ -55,10 +55,11 @@ does not reload it automatically.
   except Geofencing, Schedule and the Custom modes included, under their names (in an
   automation: `select.select_option`). Off (all alarms off, a mode beside Disarmed) is
   offered where the eufy app offers it, such as a HomeBase with a keypad paired (writing
-  it is not tested on hardware); elsewhere it shows only while it is in force and is
-  refused. Disarm on the panel sets Disarmed; for Off use the select. A custom mode
-  titled "Off" keeps that name, and Off is then `Off (Off)`. It shows the selected mode
-  (Schedule while a schedule runs); the panel shows the mode in force.
+  it is not tested on hardware); elsewhere it shows only while the station reports it
+  and is refused. Disarm on the panel sets Disarmed; for Off use the select. A custom
+  mode titled "Off" keeps that name, and Off is then `Off (Off)`. The select shows the
+  selected mode (Schedule while a schedule runs); the panel shows the mode in force, Off
+  and Disarmed both as disarmed.
 - A mode changed in the eufy app is reflected by the next scheduled station read
   (45 seconds by default, faster when configured), or sooner if the HomeBase reports it.
 - **Entry delay:** when an armed HomeBase starts its alarm delay for a trigger (an
