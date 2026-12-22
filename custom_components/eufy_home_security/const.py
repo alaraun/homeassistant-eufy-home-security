@@ -70,7 +70,7 @@ class CameraImageMode(StrEnum):
 
 DEFAULT_CAMERA_IMAGE: Final = CameraImageMode.HD
 # 1-based keyframe for stored recording images, automatic and manual.
-# Keep the existing stored option key for compatibility.
+# Saved options hold this key: renaming it loses the stored setting.
 CONF_REFRESH_KEYFRAME: Final = "refresh_keyframe"
 DEFAULT_REFRESH_KEYFRAME: Final = 1
 MAX_REFRESH_KEYFRAME: Final = 5
