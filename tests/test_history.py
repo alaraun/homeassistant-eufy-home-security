@@ -908,3 +908,94 @@ async def test_a_clip_of_a_camera_whose_name_collides_lands_in_its_tailed_folder
     )
     assert [path.parent.name for path in _files(hass)] == [folder]
     await _unload(hass, entry)
+
+
+async def _ask_folder(hass: HomeAssistant, hass_ws_client: Any, entity_id: str) -> dict[str, Any]:
+    """The reply to the card's history folder request for ``entity_id``."""
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": history.WS_HISTORY_FOLDER, "entity_id": entity_id})
+    reply: dict[str, Any] = await client.receive_json()
+    await client.close()
+    return reply
+
+
+async def test_the_folder_command_answers_the_tailed_folder_the_stills_land_in(
+    hass: HomeAssistant,
+    hass_ws_client: Any,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """Each colliding camera is answered its ``<name>_<last 4 of serial>`` folder, the one
+    its still is written to; a camera with no collision its plain name."""
+    entry = await _set_up_with_a_twin(hass, fake_station, fake_cloud, seed_warm_cache)
+    moment = dt_util.utcnow().replace(microsecond=0)
+    serials = (SYNTHETIC.camera_sn, TWIN_CAMERA_SN, OTHER_CAMERA_SN)
+    for serial in serials:
+        _history(entry).async_save(serial, serial.encode(), moment, "person")
+    await wait_until(lambda: len(_saved(hass)) == len(serials))
+    written = {path.read_bytes().decode(): path.parent.name for path in _saved(hass)}
+
+    answered = {}
+    for serial in serials:
+        camera = entity_id_for(hass, "camera", serial, "camera")
+        reply = await _ask_folder(hass, hass_ws_client, camera)
+        assert reply["success"], reply
+        answered[serial] = reply["result"]["folder"]
+
+    expected = {
+        SYNTHETIC.camera_sn: f"{CAMERA_NAME}_{SYNTHETIC.camera_sn[-4:]}",
+        TWIN_CAMERA_SN: f"{CAMERA_NAME}_{TWIN_CAMERA_SN[-4:]}",
+        OTHER_CAMERA_SN: "Back",
+    }
+    assert written == expected
+    assert answered == expected
+    await _unload(hass, entry)
+
+
+async def test_the_folder_command_answers_the_plain_name_and_follows_a_rename(
+    hass: HomeAssistant,
+    hass_ws_client: Any,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The answer is taken at each request: the twin renamed away leaves the camera its
+    file-safe name, renamed onto a name that cleans to the camera's adds the tail."""
+    entry = await _set_up_with_a_twin(hass, fake_station, fake_cloud, seed_warm_cache)
+    camera = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, "camera")
+    devices = dr.async_get(hass)
+    twin = devices.async_get_device_by_identifier((DOMAIN, TWIN_CAMERA_SN), entry.entry_id)
+    assert twin is not None
+
+    devices.async_update_device(twin.id, name_by_user="Side gate")
+    plain = await _ask_folder(hass, hass_ws_client, camera)
+    devices.async_update_device(twin.id, name_by_user="Front?")
+    tailed = await _ask_folder(hass, hass_ws_client, camera)
+
+    assert plain["result"] == {"folder": CAMERA_NAME}
+    assert tailed["result"] == {"folder": f"{CAMERA_NAME}_{SYNTHETIC.camera_sn[-4:]}"}
+    await _unload(hass, entry)
+
+
+async def test_the_folder_command_refuses_other_entities_and_an_unloaded_account(
+    hass: HomeAssistant,
+    hass_ws_client: Any,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """``not_found`` for an entity that is not one of its cameras, ``unavailable`` while
+    the camera's account is not loaded."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    camera = entity_id_for(hass, "camera", SYNTHETIC.camera_sn, "camera")
+    button = entity_id_for(hass, "button", SYNTHETIC.camera_sn, CAPTURE_LIVE_IMAGE_KEY)
+
+    other = await _ask_folder(hass, hass_ws_client, button)
+    await _unload(hass, entry)
+    unloaded = await _ask_folder(hass, hass_ws_client, camera)
+
+    assert not other["success"] and other["error"]["code"] == "not_found", other
+    assert not unloaded["success"] and unloaded["error"]["code"] == "unavailable", unloaded
