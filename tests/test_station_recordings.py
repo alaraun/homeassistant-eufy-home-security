@@ -13,7 +13,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 from conftest import (
@@ -778,6 +778,51 @@ async def test_the_days_of_a_month_are_reused_for_a_minute_and_a_later_month_ask
     assert reply["result"] == {"supported": True, "days": []}
     assert len(fake_station.history_date_queries) == 2
     await _unload(hass, entry)
+
+
+class _DaysStation:
+    """A stand-in station for the history days: its serial, always connected, fixed days."""
+
+    def __init__(self, serial: str, days: list[date]) -> None:
+        self.serial = serial
+        self.connected = True
+        self.days = days
+        self.queries = 0
+
+    async def async_list_history_dates(
+        self, start_date: date, end_date: date, *, timeout: float | None = None
+    ) -> list[date]:
+        self.queries += 1
+        return self.days
+
+
+async def test_history_days_are_reused_per_station_never_across_stations(
+    hass: HomeAssistant,
+) -> None:
+    """Cameras on two HomeBases each get their own station's days for the same range;
+    a second camera on the same HomeBase reuses its answer."""
+    manager = station_recordings.StationRecordings(hass, cast(Any, None), cast(Any, None))
+    first, second = (
+        _DaysStation(SYNTHETIC.station_sn, [date(2026, 12, 1)]),
+        _DaysStation(HOMEBASE_2_SN, [date(2026, 12, 2)]),
+    )
+
+    def camera(station: _DaysStation, device_sn: str) -> Any:
+        return station_recordings._Camera(
+            "camera.stand_in", cast(Any, None), cast(Any, station), device_sn, manager
+        )
+
+    start, end = date(2026, 12, 1), date(2026, 12, 31)
+    assert await manager.async_history_days(camera(first, SYNTHETIC.camera_sn), start, end) == [
+        date(2026, 12, 1)
+    ]
+    assert await manager.async_history_days(camera(second, OTHER_SN), start, end) == [
+        date(2026, 12, 2)
+    ]
+    assert await manager.async_history_days(camera(first, OTHER_SN), start, end) == [
+        date(2026, 12, 1)
+    ]
+    assert (first.queries, second.queries) == (1, 1)
 
 
 @pytest.mark.parametrize(
