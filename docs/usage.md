@@ -575,7 +575,8 @@ On a HomeBase 3 over the LAN, a finished recording's keyframe 1 took a median of
 keyframe, keyframe 5 took a median of 2.8 s (at most 3.1 s), 1.3 to 2.4 s more than
 keyframe 1 of the same recording. One set of measurements. In the HD image modes a
 HomeBase 3 detection asks for its frame while the recording is still being written,
-which was not measured; a detection waits at most 45 s for its frame.
+which was not measured; Home Assistant gives up on a detection's frame retrieval
+after 45 s.
 
 Event pictures protected by the eufy app's **Video Encryption** (Local Advanced
 Encryption) cannot be shown: the camera keeps its previous image, and a repair names
