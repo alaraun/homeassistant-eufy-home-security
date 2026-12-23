@@ -32,12 +32,13 @@ sit in nine collapsible sections.
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
 
-While the integration is loaded, **Configure** opens on a menu: **Change the options**
-shows the options above, **Set a station's address** gives a station a fixed address
-([below](#station-addresses)), and, while a device uses a key you chose in its **rejects
-its key** repair, **Go back to eufy's key for a device** removes that choice and
-reloads; see [troubleshooting.md](troubleshooting.md#a-device-that-rejects-eufys-key).
-While it is not loaded, **Configure** opens on the options.
+While the integration is loaded with a HomeBase or standalone camera, **Configure**
+opens on a menu: **Change the options** shows the options above, **Set a station's
+address** gives a station a fixed address ([below](#station-addresses)), and, while a
+device uses a key you chose in its **rejects its key** repair, **Go back to eufy's key
+for a device** removes that choice and reloads; see
+[troubleshooting.md](troubleshooting.md#a-device-that-rejects-eufys-key). Otherwise,
+**Configure** opens on the options.
 
 ### Station addresses
 
