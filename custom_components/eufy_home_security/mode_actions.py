@@ -115,15 +115,25 @@ def _refused(key: str, **placeholders: str) -> ServiceValidationError:
     )
 
 
+def _listed(data: Mapping[str, Any], key: str) -> list[str]:
+    """Target field ``key`` as a list; ``all`` or ``none`` (the only bare strings the
+    target schema leaves) name no device: ``mode_actions_no_target``."""
+    value = data.get(key)
+    if isinstance(value, str):
+        raise _refused(EXC_MODE_ACTIONS_NO_TARGET)
+    return list(value or ())
+
+
 def _device_ids(hass: HomeAssistant, data: Mapping[str, Any]) -> list[str]:
     """The HA device ids the call targets, in order and once each: its devices, then the
-    devices of its entities; ``mode_actions_no_target`` for none, or for an area, floor
-    or label, and ``mode_actions_device_unknown`` for an entity of no device of ours."""
+    devices of its entities; ``mode_actions_no_target`` for none, for ``all`` or
+    ``none``, or for an area, floor or label, and ``mode_actions_device_unknown`` for an
+    entity of no device of ours."""
     if any(data.get(key) for key in (ATTR_AREA_ID, ATTR_FLOOR_ID, ATTR_LABEL_ID)):
         raise _refused(EXC_MODE_ACTIONS_NO_TARGET)
-    ids: list[str] = list(data.get(ATTR_DEVICE_ID) or ())
+    ids = _listed(data, ATTR_DEVICE_ID)
     registry = er.async_get(hass)
-    for entity_id in data.get(ATTR_ENTITY_ID) or ():
+    for entity_id in _listed(data, ATTR_ENTITY_ID):
         entity = registry.async_get(entity_id)
         if entity is None or entity.platform != DOMAIN or entity.device_id is None:
             raise _refused(EXC_MODE_ACTIONS_DEVICE_UNKNOWN)

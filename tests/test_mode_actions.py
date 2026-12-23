@@ -403,6 +403,9 @@ def _foreign_entity(hass: HomeAssistant) -> dict[str, Any]:
     ("target", "fields", "key"),
     [
         (lambda _: {}, {"record": True}, "mode_actions_no_target"),
+        (lambda _: {ATTR_ENTITY_ID: "all"}, {"record": True}, "mode_actions_no_target"),
+        (lambda _: {ATTR_ENTITY_ID: "none"}, {"record": True}, "mode_actions_no_target"),
+        (lambda _: {ATTR_DEVICE_ID: "none"}, {"record": True}, "mode_actions_no_target"),
         (_area_and_camera, {"record": True}, "mode_actions_no_target"),
         (lambda _: {ATTR_ENTITY_ID: "sun.sun"}, {"record": True}, "mode_actions_device_unknown"),
         (_foreign_entity, {"record": True}, "mode_actions_device_unknown"),
