@@ -909,3 +909,14 @@ def test_the_action_has_a_field_per_library_flag_named_by_its_label() -> None:
         assert {flag: texts[flag]["name"] for flag in flags} == {
             flag: MODE_ACTION_LABELS[flag] for flag in flags
         }
+
+
+def test_every_action_target_filters_entities_only() -> None:
+    """Hassfest refuses a device filter on an action's target: every target in
+    services.yaml carries only an entity filter."""
+    services = yaml.safe_load((_COMPONENT / "services.yaml").read_text(encoding="utf-8"))
+    targets = {name: spec["target"] for name, spec in services.items() if "target" in spec}
+    assert SERVICE_SET_MODE_ACTIONS in targets
+    assert {name: set(target) for name, target in targets.items()} == {
+        name: {"entity"} for name in targets
+    }

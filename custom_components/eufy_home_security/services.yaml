@@ -146,8 +146,6 @@ set_mode_actions:
   target:
     entity:
       integration: eufy_home_security
-    device:
-      integration: eufy_home_security
   fields:
     mode:
       required: true
