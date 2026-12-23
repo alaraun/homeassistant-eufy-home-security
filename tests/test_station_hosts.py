@@ -42,6 +42,8 @@ _OTHER_ADDRESS: Final = "198.51.100.7"
 # A serial the entry builds no station for (a camera paired to the HomeBase), standing
 # in for an address left from a removed station.
 _GONE: Final = SYNTHETIC.camera_sn
+# A second station of the account, listed only while the picker is shown.
+_OTHER_STATION_SN: Final = "T8030P2000054321"
 
 
 async def _set_up(
@@ -325,6 +327,45 @@ async def test_saving_an_address_drops_one_of_a_station_the_entry_no_longer_has(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {CONF_STATION_HOSTS: {SYNTHETIC.station_sn: _ADDRESS}}
+    await _unload(hass, entry)
+
+
+async def test_saving_one_stations_address_keeps_another_stations_address(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = await _set_up(
+        hass, seed_warm_cache, {CONF_STATION_HOSTS: {_OTHER_STATION_SN: _OTHER_ADDRESS}}
+    )
+    eufy = entry.runtime_data.eufy
+    with monkeypatch.context() as patch:
+        # Restored before the save: the reload must not close one station twice.
+        patch.setattr(
+            eufy,
+            "stations",
+            {**eufy.stations, _OTHER_STATION_SN: eufy.stations[SYNTHETIC.station_sn]},
+        )
+        result = await _open_picker(hass, entry)
+    (marker,) = result["data_schema"].schema
+    choices = result["data_schema"].schema[marker].config["options"]
+    assert len(choices) == 2
+    (own,) = [choice for choice in choices if f"({_OTHER_ADDRESS})" not in choice["label"]]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"station": own["value"]}
+    )
+    assert result["step_id"] == OPTIONS_STEP_STATION_HOST
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_HOST: _ADDRESS}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_STATION_HOSTS] == {
+        SYNTHETIC.station_sn: _ADDRESS,
+        _OTHER_STATION_SN: _OTHER_ADDRESS,
+    }
     await _unload(hass, entry)
 
 
