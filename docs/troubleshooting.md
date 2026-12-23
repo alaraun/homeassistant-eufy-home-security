@@ -140,9 +140,9 @@ While the kept key works, the device stays on it, also after eufy corrects its o
 Home Assistant drops it by itself when eufy's key opens the device's answer again, when
 the kept key stops working, or when the device names another key number or changes
 owner; a rejection after that brings the repair back. To go back to eufy's key yourself,
-open **Configure**: while a device uses a kept key it opens on a menu, and **Go back to
-eufy's key for a device** removes it and reloads. Home Assistant reports the removal
-only after the reload has read it back from its storage.
+open **Configure** and choose **Go back to eufy's key for a device**, offered while a
+device uses a kept key: it removes the key and reloads. Home Assistant reports the
+removal only after the reload has read it back from its storage.
 
 The choice ends without changing anything when Home Assistant holds no rejected answer
 of the device (it has not answered since the integration started: send it a command,
@@ -191,11 +191,12 @@ See [Local camera activity events](usage.md#local-camera-activity-events).
 ## A station is unavailable
 
 The log names it: `Station T8030***1234 did not come up (StationUnreachableError)`. A
-station on the LAN answers LAN discovery; one on another subnet or at another site is
-reached through eufy's servers, which needs a working eufy session (the station's
-connection key comes from eufy) and outbound UDP 32100-32102 to eufy's servers; see
-[network.md](network.md#lan). The diagnostics' `connect_path` shows which path the last
-link took.
+station on the LAN answers LAN discovery, as does one on another subnet whose address is
+set ([usage.md](usage.md#station-addresses)); any other station on another subnet or at
+another site is reached through eufy's servers, which needs a working eufy session (the
+station's connection key comes from eufy) and outbound UDP 32100-32102 to eufy's
+servers; see [network.md](network.md#lan). The diagnostics' `connect_path` shows which
+path the last link took.
 
 ## Known limitations
 

@@ -5,18 +5,21 @@
 - The fastest path is Home Assistant on the **same L2 network segment** as every
   HomeBase: it finds stations by UDP broadcast to port 32108 and opens UDP sessions to
   them.
-- A station LAN discovery does not reach (another subnet, another site) connects
-  through **eufy's rendezvous servers**, as the eufy app does: the servers name the
-  station's addresses and the session is the same as on the LAN (commands, settings,
-  stills, live video). A HomeBase or mains camera tries them after one LAN attempt
-  without a reply, so its first connect takes about 6 s longer; once a link came
-  through them or while its connection key is still cached, and for a battery camera
-  always, from the first attempt. It needs a working eufy session (the station's
-  connection key comes from eufy) and outbound UDP 32100-32102 to eufy's servers. At
-  another site both routers must allow UDP hole punching: a symmetric NAT blocks it,
-  and there is no relay. Checked with standalone cameras: a mains camera on another
-  subnet behind a router and a battery camera at another site; a HomeBase off the LAN
-  is not tested.
+- A station LAN discovery does not reach (another subnet, another site) connects through
+  **eufy's rendezvous servers**, as the eufy app does: the servers name the station's
+  addresses and the session is the same as on the LAN (commands, settings, stills, live
+  video). A HomeBase or mains camera tries them after one LAN attempt without a reply,
+  so its first connect takes about 6 s longer; once a link came through them or while
+  its connection key is still cached, and for a battery camera always, from the first
+  attempt. It needs a working eufy session (the station's connection key comes from
+  eufy) and outbound UDP 32100-32102 to eufy's servers. At another site both routers
+  must allow UDP hole punching: a symmetric NAT blocks it, and there is no relay.
+  Checked with standalone cameras: a mains camera on another subnet behind a router and
+  a battery camera at another site; a HomeBase off the LAN is not tested. A station on
+  another subnet or VLAN whose address is set under **Configure → Set a station's
+  address** ([usage.md](usage.md#station-addresses)) is searched at that address and
+  connects over the LAN instead, while routing carries UDP 32108 to it and its replies
+  back.
 - A station, or a camera, doorbell or lock on its own, that the eufy app reaches only
   over WebRTC (the experimental [WebRTC stations](usage.md#webrtc-stations) option) is
   reached through eufy's WebRTC signaling server, as the eufy app does, and then over a
