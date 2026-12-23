@@ -51,6 +51,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from zones import ZONE_CELLS, ZONE_IDS, one_zone, place_zones  # noqa: F401
 
 from custom_components.eufy_home_security import history, recording_match, recordings
 from custom_components.eufy_home_security.const import (
@@ -67,6 +68,9 @@ from custom_components.eufy_home_security.const import (
 )
 from custom_components.eufy_home_security.recording_match import RecordingMatcher
 from custom_components.eufy_home_security.snapshots import SnapshotManager
+
+# Home Assistant's zone and the host's are one unless a test sets them apart.
+pytestmark = pytest.mark.usefixtures("one_zone")
 
 HOMEBASE_2_SN: Final = "T8010" + SYNTHETIC.station_sn[5:]
 OTHER_SN: Final = "T8160P2000099999"
@@ -1765,6 +1769,28 @@ async def test_superseded_activity_stops_history_lookups(
         await _unload(hass, entry)
 
 
+@pytest.mark.parametrize(("ha_hour", "host"), ZONE_CELLS, ids=ZONE_IDS)
+async def test_activity_lists_today_and_the_day_before_in_home_assistants_zone(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    ha_hour: int,
+    host: tuple[int, int],
+) -> None:
+    """A recording count's lookup asks the station for Home Assistant's today and the
+    day before, whatever the host's zone."""
+    ha_day, _host_day, _offset = await place_zones(hass, ha_hour, host)
+    entry = await _set_up(hass, seed_warm_cache, {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value})
+    try:
+        _recorded_activity(entry)
+        await wait_until(lambda: len(fake_station.history_queries) >= 2)
+        asked = {str(query["start_date"]) for query in fake_station.history_queries}
+        assert asked == {f"{ha_day:%Y%m%d}", f"{ha_day - timedelta(days=1):%Y%m%d}"}
+    finally:
+        await _unload(hass, entry)
+
+
 async def test_thumbnail_only_activity_does_not_query_history(
     hass: HomeAssistant,
     fake_station: FakeStation,
@@ -2018,4 +2044,30 @@ async def test_activity_survives_later_older_detection(
         assert snapshots.recorded_time_for(device_sn) == newer
     finally:
         released.set()
+        await _unload(hass, entry)
+
+
+async def test_activity_passes_home_assistants_zone(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A recording count's lookup hands the library Home Assistant's zone object."""
+    zones: list[Any] = []
+    real = Station.async_list_recordings
+
+    async def listing(self: Station, *args: Any, **kwargs: Any) -> Any:
+        zones.append(kwargs.get("zone"))
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    await hass.config.async_set_time_zone("Etc/GMT-5")
+    entry = await _set_up(hass, seed_warm_cache, {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value})
+    try:
+        _recorded_activity(entry)
+        await wait_until(lambda: len(zones) >= 1)
+        assert zones[0] == dt_util.get_default_time_zone()
+    finally:
         await _unload(hass, entry)

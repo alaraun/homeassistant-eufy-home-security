@@ -784,9 +784,9 @@ from then on is copied into the event history as an MP4:
   later recording of that camera is copied (the encryption is off again), or, unless
   you ignored it, with the next reload or restart, and comes back only for a new such
   recording.
-- The HomeBase is asked for one day of recordings at a time, oldest first. A day it
-  does not list within a minute is asked again on the next pass; the days before it
-  stay copied.
+- The HomeBase is asked for one day of recordings at a time, oldest first, the days
+  counted in Home Assistant's time zone. A day it does not list within a minute is asked
+  again on the next pass; the days before it stay copied.
 - The video is the camera's own (HEVC, or H.264 where the camera sends it) and AAC in an
   MP4, never re-encoded. It plays in
   browsers that play the live view (see [network.md](network.md#browsers)).
@@ -836,6 +836,11 @@ A recording still running can be played or saved once it has finished. A HomeBas
 recordings are listed, played and saved the same way (the library's HomeBase 2 listing, playback and download checked on a
 HomeBase 2 by a contributor; the Station list with a HomeBase 2 tested on the fake
 station only).
+
+Today, and so the newest day listed and how far back a list reaches, is Home
+Assistant's today in its own time zone, also where the host's zone differs (Home
+Assistant in a container on UTC); a picked day lists the HomeBase's recordings of that
+date. Tested with the fake station only.
 
 The card's Station calendar marks the days of a month that hold history on the
 HomeBase (websocket `eufy_home_security/recordings/days`, `{entity_id, month}` with
