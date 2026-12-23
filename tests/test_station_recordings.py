@@ -380,6 +380,48 @@ async def test_a_listing_is_reused_for_a_minute_and_identical_calls_share_one(
     await _unload(hass, entry)
 
 
+@pytest.mark.parametrize("fields", [{}, {"limit": 5}], ids=["window", "page"])
+async def test_a_zone_change_within_the_cache_lifetime_lists_again(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    fields: dict[str, int],
+) -> None:
+    """A listing counted in one zone is not reused once Home Assistant's zone changed:
+    the next call lists again in the new zone; back in the first zone the listing
+    still cached answers."""
+    fake_station.rows = [_row(1)]
+    zones: list[Any] = []
+    for name in ("async_list_recordings", "async_list_recordings_page"):
+        real = getattr(Station, name)
+
+        async def call(self: Station, *args: Any, _real: Any = real, **kwargs: Any) -> Any:
+            zones.append(kwargs.get("zone"))
+            return await _real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Station, name, call)
+    entry = await _set_up(hass, seed_warm_cache)
+    clock = [1000.0]
+    monkeypatch.setattr(station_recordings, "_clock", lambda: clock[0])
+    client = await hass_ws_client(hass)
+    entity_id = _camera(hass)
+    first = dt_util.get_default_time_zone()
+
+    await _list(client, entity_id, **fields)
+    await hass.config.async_set_time_zone("Etc/GMT-5")
+    clock[0] += 1
+    await _list(client, entity_id, **fields)
+    await hass.config.async_set_time_zone(str(first))
+    await _list(client, entity_id, **fields)
+
+    assert zones == [first, dt_util.get_time_zone("Etc/GMT-5")]
+    assert _manager(entry).stats.list_queries == 2
+    await _unload(hass, entry)
+
+
 async def test_a_page_asks_only_the_days_it_needs_and_names_where_the_next_starts(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

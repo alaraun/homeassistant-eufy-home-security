@@ -20,9 +20,9 @@ Four websocket commands and one view, registered once per Home Assistant instanc
   Home Assistant's today is that today. Every listing and page counts its days in Home
   Assistant's time zone, whatever the host's. Without ``limit``, ``before`` or ``day``,
   the whole window in one answer (``more`` False). A listing or page is reused for
-  ``LIST_CACHE_SECONDS`` per camera and arguments, and identical queries in flight share
-  one. A standalone camera keeps no recordings on a station: ``supported`` False,
-  nothing is queried.
+  ``LIST_CACHE_SECONDS`` per camera, arguments and Home Assistant's time zone, and
+  identical queries in flight share one. A standalone camera keeps no recordings on a
+  station: ``supported`` False, nothing is queried.
 - ``eufy_home_security/recordings/days`` ``{entity_id, month}`` answers the days of one
   month (``YYYY-MM``, up to Home Assistant's today) that hold history on the camera's
   station, as ``YYYY-MM-DD`` (``Station.async_list_history_dates``, one query). The
@@ -67,7 +67,7 @@ import logging
 import time
 from collections import OrderedDict
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -180,7 +180,9 @@ def _clock() -> float:
 
 
 # A listing's arguments: camera serial, days, limit, cursor, day (all None: the whole window).
-type _ListKey = tuple[str, int, int | None, str | None, date | None]
+type _ListArgs = tuple[str, int, int | None, str | None, date | None]
+# A cached listing: its arguments and the name of the zone its days were counted in.
+type _ListKey = tuple[str, int, int | None, str | None, date | None, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,28 +282,29 @@ class StationRecordings:
         """
         return await self._async_listing((camera.device_sn, days, limit, before, day), camera)
 
-    async def _async_listing(self, key: _ListKey, camera: _Camera) -> Page:
-        """The listing ``key`` names; cached and coalesced."""
+    async def _async_listing(self, args: _ListArgs, camera: _Camera) -> Page:
+        """The listing ``args`` name, in Home Assistant's zone; cached and coalesced per
+        zone, so a zone change lists again."""
+        zone = dt_util.get_default_time_zone()
+        key: _ListKey = (*args, str(zone))
         cached = self._listings.get(key)
         if cached is not None and _clock() - cached[0] < LIST_CACHE_SECONDS:
             return cached[1]
         task = self._listing.get(key)
         if task is None:
             task = camera.entry.async_create_background_task(
-                self._hass, self._async_query(key, camera), name=f"{DOMAIN} recordings list"
+                self._hass, self._async_query(key, zone, camera), name=f"{DOMAIN} recordings list"
             )
             self._listing[key] = task
             task.add_done_callback(lambda _done: self._listing.pop(key, None))
         return await join(task, RecordingError(ERR_UNAVAILABLE, "The listing was stopped"))
 
-    async def _async_query(self, key: _ListKey, camera: _Camera) -> Page:
-        _sn, days, limit, before, day = key
+    async def _async_query(self, key: _ListKey, zone: tzinfo, camera: _Camera) -> Page:
+        _sn, days, limit, before, day, _zone = key
         station = camera.station
         if not station.connected:
             raise RecordingError(ERR_UNAVAILABLE, "The HomeBase is not connected")
         self.stats.list_queries += 1
-        # Today and every day of the window in Home Assistant's zone, as the card's.
-        zone = dt_util.get_default_time_zone()
         try:
             async with asyncio.timeout(LIST_TIMEOUT_SECONDS):
                 if limit is None:
