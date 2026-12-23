@@ -201,6 +201,9 @@ station's connection key comes from eufy) and outbound UDP 32100-32102 to eufy's
 servers; see [network.md](network.md#lan). The diagnostics' `connect_path` shows which
 path the last link took.
 
+A single lock that is unavailable while the rest works: eufy lists it as offline, or its
+connection to eufy's MQTT broker is down; see [usage.md](usage.md#locks-offline).
+
 ## Known limitations
 
 - **HomeBase session limit**: another P2P client or a second Home Assistant instance

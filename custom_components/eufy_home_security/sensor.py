@@ -43,6 +43,7 @@ from homeassistant.helpers.typing import StateType
 from eufy_home_security import (
     DetectionDelivery,
     DetectionDeliveryReport,
+    DeviceOnlineChanged,
     LockBatteryChanged,
     MediumState,
     StationState,
@@ -91,6 +92,7 @@ from .entity import (
     async_add_when_reported,
     async_free_entities,
     device_field_reported,
+    listed_offline,
 )
 from .settings import (
     SettingEntitySpec,
@@ -569,8 +571,10 @@ class EufyStationLessLockBattery(SensorEntity):
     at start) and the lock's own report over eufy's MQTT broker, written on each
     ``LockBatteryChanged``; unknown while the lock has reported no level. The integration
     polls nothing for it (the library reads the device list at its start and hourly) and
-    the lock is never woken for it. Added once another entry's entity of the
-    same unique id is gone, as the lock entity is (``async_free_entities``)."""
+    the lock is never woken for it. Unavailable while eufy lists the lock as offline
+    (``EufySecurity.device_online``), not for a broker connection that is down. Added once
+    another entry's entity of the same unique id is gone, as the lock entity is
+    (``async_free_entities``)."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -588,6 +592,11 @@ class EufyStationLessLockBattery(SensorEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        return not listed_offline(self._config_entry, self._serial)
+
+    @property
+    @override
     def native_value(self) -> int | None:
         """The level in %; None before a report, or for a device the latest device list no
         longer names (the reload follows)."""
@@ -599,8 +608,15 @@ class EufyStationLessLockBattery(SensorEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Follow the lock's battery level until the entity is removed."""
+        """Follow the lock's battery level and online status until the entity is removed."""
         await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_online_signal(self._config_entry.entry_id, self._serial),
+                self._async_on_online,
+            )
+        )
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
@@ -608,6 +624,12 @@ class EufyStationLessLockBattery(SensorEntity):
                 self._async_on_battery,
             )
         )
+
+    @callback
+    def _async_on_online(self, event: DeviceOnlineChanged) -> None:
+        """Show whether eufy lists the lock as online; ``listed_offline`` already reads it."""
+        del event
+        self.async_write_ha_state()
 
     @callback
     def _async_on_battery(self, event: LockBatteryChanged) -> None:

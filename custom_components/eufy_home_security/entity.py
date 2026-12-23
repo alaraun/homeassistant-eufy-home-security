@@ -173,6 +173,14 @@ def _is_live(hass: HomeAssistant, entity_id: str) -> bool:
     return state is not None and not state.attributes.get(ATTR_RESTORED)
 
 
+def listed_offline(entry: EufyConfigEntry, device_sn: str) -> bool:
+    """Whether the library reads the lock ``device_sn`` as offline from eufy's device list
+    (``EufySecurity.device_online``). False when nothing tells, and for a lock of a station
+    that keeps a session."""
+    reading = entry.runtime_data.eufy.device_online(device_sn)
+    return reading is not None and not reading.online
+
+
 class EufyStationEntity(CoordinatorEntity[StationCoordinator]):
     """An entity of the station itself, identified by the station's own serial."""
 

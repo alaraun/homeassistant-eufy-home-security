@@ -12,7 +12,7 @@ from typing import Any, Final
 
 import pytest
 from conftest import entity_id_for, now_ms, record_states, set_up_warm, state_of, wait_until
-from eufy_home_security import DetectionType, ImageSource, SecurityEvent, Station
+from eufy_home_security import DetectionType, ImageSource, SecurityEvent, Station, lock_online
 from eufy_home_security.devices import DeviceKind, Evidence, Support, model_for_serial
 from eufy_home_security.p2p.messages import STANDALONE_RECEIPT_LEN
 from eufy_home_security.push.decode import decode_push
@@ -21,7 +21,7 @@ from eufy_home_security.testing.quick_response import FakeQuickResponses
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockState
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import async_fire_time_changed
@@ -318,3 +318,35 @@ async def test_a_lock_without_a_camera_on_its_own_shows_the_battery_level_of_600
     entity_id = entity_id_for(hass, "sensor", OWN_STATION_LOCK_SN, BATTERY_KEY)
 
     await wait_until(lambda: state_of(hass, entity_id) == "67")
+
+
+@pytest.mark.usefixtures("built_clients")
+async def test_a_lock_on_its_own_is_unavailable_while_listed_offline(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lock that is its own station, reached on demand: the lock and its battery sensor go
+    unavailable once the device list repeats its offline status, show their states again
+    when it lists the lock online, and the lock is not woken for it."""
+    monkeypatch.setattr(lock_online, "OFFLINE_CONFIRM_SECONDS", 0.0)
+    fake_cloud.devices[0]["params"].append(
+        {"param_type": STANDALONE_LOCK_STATE_PARAM, "param_value": "4", "update_time": 1.7e9}
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    shown = [
+        entity_id_for(hass, LOCK_DOMAIN, VIDEO_LOCK_SN, LOCK_KEY),
+        entity_id_for(hass, "sensor", VIDEO_LOCK_SN, BATTERY_KEY),
+    ]
+    await wait_until(lambda: [state_of(hass, e) for e in shown] == [LockState.LOCKED, "61"])
+
+    fake_cloud.set_online_status(VIDEO_LOCK_SN, hub_status="0")
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    await wait_until(lambda: [state_of(hass, e) for e in shown] == [STATE_UNAVAILABLE] * 2)
+
+    fake_cloud.set_online_status(VIDEO_LOCK_SN, hub_status="1")
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    await wait_until(lambda: [state_of(hass, e) for e in shown] == [LockState.LOCKED, "61"])
+    assert fake_station.conn_inits == 0

@@ -9,23 +9,34 @@ send, so lock and unlock are refused with the library's reason and nothing is se
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Final
 
 import pytest
 from conftest import entity_id_for, record_states, set_up_warm, state_of, wait_until
-from eufy_home_security import EventSource, SecurityEvent, UnsupportedError, entity_unique_id
+from eufy_home_security import (
+    ConnectionChanged,
+    DisconnectCause,
+    EventSource,
+    SecurityEvent,
+    UnsupportedError,
+    entity_unique_id,
+)
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation, camera_device
 from homeassistant.components.cover import DOMAIN as COVER_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockState as HALockState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.eufy_home_security.const import (
     ATTR_LOCK_STATE,
     ATTR_RAW_VALUE,
+    CONNECTION_LOSS_GRACE_SECONDS,
     DOMAIN,
     EXC_LOCK_NOT_WRITABLE,
     LOCK_KEY,
@@ -250,3 +261,30 @@ async def test_lock_and_unlock_are_refused_and_send_nothing(
     assert raised.value.translation_placeholders == {"reason": control.reason}
     assert len(fake_station.received) == sent
     assert state_of(hass, entity_id) == HALockState.LOCKED
+
+
+async def test_a_lock_of_a_homebase_is_unavailable_once_its_station_is_lost(
+    hass: HomeAssistant, fake_station: FakeStation, seed_warm_cache: Callable[..., None]
+) -> None:
+    """A lock behind a HomeBase follows the station's session: unavailable once a loss has
+    outlasted the grace."""
+    _seed_lock(fake_station, "4")
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[fake_station.serial].station
+    assert state_of(hass, _lock_id(hass)) == HALockState.LOCKED
+
+    fake_station.stop()
+    await station.session.async_close()
+    entry.runtime_data.router.handle(
+        ConnectionChanged(
+            station_sn=fake_station.serial, connected=False, cause=DisconnectCause.STATION_CLOSED
+        )
+    )
+    await hass.async_block_till_done()
+    assert state_of(hass, _lock_id(hass)) == HALockState.LOCKED
+
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=CONNECTION_LOSS_GRACE_SECONDS + 1)
+    )
+    await hass.async_block_till_done()
+    assert state_of(hass, _lock_id(hass)) == STATE_UNAVAILABLE
