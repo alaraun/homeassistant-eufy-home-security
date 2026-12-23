@@ -35,43 +35,44 @@ never the picture itself; attach it to an issue.
 ## Diagnostics
 
 **⋮ → Download diagnostics** on the integration entry: session health (in each station's
-`session`, `connect_path` and `connects_by_path` say whether its links come up on the LAN,
-`lan`, or through eufy's servers, `rendezvous`, and `lan_reply_blocked` whether a station
-on Home Assistant's network needed eufy's servers because its LAN reply did not arrive;
-`conn_init_reply` the shape of the station's last handshake reply; after a rejected key,
-`key_probe` which other key Home Assistant holds opens the station's reply, by key number;
-`key_override` the key numbers of a key chosen in the repair, which `cache` and the
-account report (`override_cipher_id`) show too, never the key;
-for a station reached over WebRTC, `rtc` how far its connects got: steps, answer codes and
-candidate types, no addresses; how the call answer carried its key and IV, as labels only,
-never the key; and `commands_returned_unopened`, commands the station handed back
-unopened; for a camera behind it streamed on a WebRTC live call, `rtc_live_call` what the
-newest call received: media packets, heartbeats, frames, FEC and audio packets, NAL types
-and drops by reason, counts only),
-LAN warnings, storage figures, event-video copy counters (`recording_sync`; each camera's
-recordings given up for Local Advanced Encryption in `pin_protected_by_camera`;
-`codec_changes` counts the MP4s the sync stored after a recording's first because its
-video codec changed, `station_recordings.fetch_codec_changes` those a Save stored, and
-`station_recordings.plays.codec_changes` the changes plays went on past), cloud push state
-(`push`; each station's cloud pushes counted by product line in
+`session`, `connect_path` and `connects_by_path` say whether its links come up on the
+LAN, `lan`, or through eufy's servers, `rendezvous`, and `lan_reply_blocked` whether a
+station on Home Assistant's network needed eufy's servers because its LAN reply did not
+arrive; `conn_init_reply` the shape of the station's last handshake reply; after a
+rejected key, `key_probe` which other key Home Assistant holds opens the station's
+reply, by key number; `key_override` the key numbers of a key chosen in the repair,
+which `cache` and the account report (`override_cipher_id`) show too, never the key; for
+a station reached over WebRTC, `rtc` how far its connects got: steps, answer codes and
+candidate types, no addresses; how the call answer carried its key and IV, as labels
+only, never the key; and `commands_returned_unopened`, commands the station handed back
+unopened; for a camera behind it streamed on a WebRTC live call, `rtc_live_call` what
+the newest call received: media packets, heartbeats, frames, FEC and audio packets, NAL
+types and drops by reason, counts only), LAN warnings, storage figures, event-video copy
+counters (`recording_sync`; each camera's recordings given up for Local Advanced
+Encryption in `pin_protected_by_camera`; `codec_changes` counts the MP4s the sync stored
+after a recording's first because its video codec changed,
+`station_recordings.fetch_codec_changes` those a Save stored, and
+`station_recordings.plays.codec_changes` the changes plays went on past), cloud push
+state (`push`; each station's cloud pushes counted by product line in
 `events_received_by_product_line`: `eufy_security`, `eufy_care` for a baby camera,
 `eufy_pet` for a pet camera), whether the security mode in force sends each device's
 detections (`detection_delivery`), whether each camera gets a live stream and why
 (`live_support`: its grade, `verified`, `declared` or `unknown`, and the library's
-reason), options, `models` (how the library knows each product code; see
-[devices.md](devices.md#other-models)), `skipped_devices` (each device the integration
-builds nothing for, by shortened serial, and the library's reason: `webrtc_only` and
-`rtc_unavailable` are the devices of the three WebRTC repairs below and those paired to
-them) and `account_report`: every device eufy's lists name for the account, whether the
-integration serves it, its firmware, and whether eufy's keys for it are usable (after a
-rejected key, `opens_rejected_reply_of` names the eufy key number whose key opens that
-station's reply; a restart or reload clears the reply until the station rejects its key
-again); `unserved_devices` lists each device no station of the entry serves and what
-serves it (`mqtt`: a Wi-Fi lock served over eufy's MQTT broker; `other_account`: another
-account entry's; `none`: nothing serves it, such as another eufy product). Serials are
-shortened and device names removed; no key leaves Home Assistant. The account report asks
-the eufy cloud a few questions on the existing session (never a sign-in), so the download
-takes a few seconds. It works for an account where no device was found too.
+reason), options (fixed station addresses only as their count), `models` (how the
+library knows each product code; see [devices.md](devices.md#other-models)),
+`skipped_devices` (each device the integration builds nothing for, by shortened serial,
+and the library's reason: `webrtc_only` and `rtc_unavailable` are the devices of the
+three WebRTC repairs below and those paired to them) and `account_report`: every device
+eufy's lists name for the account, whether the integration serves it, its firmware, and
+whether eufy's keys for it are usable (after a rejected key, `opens_rejected_reply_of`
+names the eufy key number whose key opens that station's reply; a restart or reload
+clears the reply until the station rejects its key again); `unserved_devices` lists each
+device no station of the entry serves and what serves it (`mqtt`: a Wi-Fi lock served
+over eufy's MQTT broker; `other_account`: another account entry's; `none`: nothing
+serves it, such as another eufy product). Serials are shortened and device names
+removed; no key leaves Home Assistant. The account report asks the eufy cloud a few
+questions on the existing session (never a sign-in), so the download takes a few
+seconds. It works for an account where no device was found too.
 
 ## Repair issues
 
