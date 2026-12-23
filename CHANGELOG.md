@@ -5,6 +5,14 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.32](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.31...v0.4.32) (2026-12-23)
+
+
+### Features
+
+* add a set_mode_actions action that turns a security mode's per-device actions (Notification and the others) on or off from an automation ([issue 310](https://github.com/alaraun/homeassistant-eufy-home-security/issues/310)) ([#333](https://github.com/alaraun/homeassistant-eufy-home-security/issues/333)) ([b7cc61e](https://github.com/alaraun/homeassistant-eufy-home-security/commit/b7cc61e233c438d27fef5b53653ee89838f023af))
+* **options:** a fixed address per station, for a station on another subnet or VLAN ([issue 316](https://github.com/alaraun/homeassistant-eufy-home-security/issues/316)) ([#332](https://github.com/alaraun/homeassistant-eufy-home-security/issues/332)) ([5477218](https://github.com/alaraun/homeassistant-eufy-home-security/commit/5477218975ca815136c04e34f1425c8a2d108b89))
+
 ## [0.4.31](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.30...v0.4.31) (2026-12-22)
 
 
