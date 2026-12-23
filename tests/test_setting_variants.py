@@ -583,7 +583,9 @@ async def _confirm(
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(DOMAIN, data={"issue_id": f"variant_reset_{entry.entry_id}"})
+    result = await manager.async_init(
+        DOMAIN, context={"issue_id": f"variant_reset_{entry.entry_id}"}
+    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == step
     placeholders = dict(result["description_placeholders"] or {})
@@ -746,7 +748,9 @@ async def test_the_reset_repair_outlives_an_unload_and_its_fix_waits_for_the_ent
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(DOMAIN, data={"issue_id": f"variant_reset_{entry.entry_id}"})
+    result = await manager.async_init(
+        DOMAIN, context={"issue_id": f"variant_reset_{entry.entry_id}"}
+    )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "entry_not_loaded"
     assert _snapshot(hass, entry) == before
@@ -902,15 +906,15 @@ async def test_a_reset_with_nothing_left_to_change_closes_without_a_form(
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    data = {"issue_id": f"variant_reset_{entry.entry_id}"}
+    issue_id = f"variant_reset_{entry.entry_id}"
     if when == "confirm":
-        result = await manager.async_init(DOMAIN, data=data)
+        result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
         assert result["type"] is FlowResultType.FORM
     for row in _rows(hass, entry, V2):
         _mark_user(hass, row)
     before = _snapshot(hass, entry)
     if when == "open":
-        result = await manager.async_init(DOMAIN, data=data)
+        result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
     else:
         result = await manager.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.ABORT
@@ -985,7 +989,9 @@ async def test_the_reset_form_lists_the_devices_one_per_line(
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(DOMAIN, data={"issue_id": f"variant_reset_{entry.entry_id}"})
+    result = await manager.async_init(
+        DOMAIN, context={"issue_id": f"variant_reset_{entry.entry_id}"}
+    )
     assert result["type"] is FlowResultType.FORM
     assert (result["description_placeholders"] or {})["devices"] == shown
     manager.async_abort(result["flow_id"])
@@ -1016,7 +1022,9 @@ async def test_the_reset_form_follows_the_counts(
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(DOMAIN, data={"issue_id": f"variant_reset_{entry.entry_id}"})
+    result = await manager.async_init(
+        DOMAIN, context={"issue_id": f"variant_reset_{entry.entry_id}"}
+    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == step
     assert result["description_placeholders"] == {
@@ -1058,7 +1066,9 @@ async def test_the_reset_form_shows_again_when_the_plan_changed(
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(DOMAIN, data={"issue_id": f"variant_reset_{entry.entry_id}"})
+    result = await manager.async_init(
+        DOMAIN, context={"issue_id": f"variant_reset_{entry.entry_id}"}
+    )
     assert (result["step_id"], (result["description_placeholders"] or {})["disable"]) == (
         "confirm",
         str(len(v2)),
