@@ -195,6 +195,23 @@ def parse_mode_id(text: str) -> GuardMode | int:
         raise ValueError(f"unknown mode {text!r}") from None
 
 
+def action_flags(serial: str, device_type: int | None) -> tuple[str, ...]:
+    """The per-mode action flags of device ``serial`` of cloud type ``device_type``
+    (``mode_action_flags``); empty for a kind without per-mode actions."""
+    scope = scope_for_kind(detections.device_kind(serial))
+    if scope not in MODE_ACTION_FLAGS:
+        return ()
+    return tuple(mode_action_flags(scope, device_type or None, serial=serial))
+
+
+def name_devices(
+    hass: HomeAssistant, target: ResolvedDevice, text: str, device_sns: Iterable[str] = ()
+) -> str:
+    """``text`` (a library message) with ``device_sns`` and ``target``'s station as their HA
+    names; any other redacted serial as ``a device``."""
+    return _Serials(hass, target).message(text, device_sns)
+
+
 def _station_target(hass: HomeAssistant, device_id: str) -> ResolvedDevice:
     """The station ``device_id``; ``not_found`` for a paired device or any other device."""
     target = resolve_device(hass, device_id)
@@ -251,10 +268,7 @@ class _Paired:
                 continue
             device = _device_of(hass, target.entry.entry_id, serial)
             kind = detections.device_kind(serial)
-            scope = scope_for_kind(kind)
-            flags: list[str] = []
-            if scope in MODE_ACTION_FLAGS:
-                flags = list(mode_action_flags(scope, sub.device_type or None, serial=serial))
+            flags = list(action_flags(serial, sub.device_type))
             self.ids[serial] = None if device is None else device.id
             self.flags[serial] = flags
             state = states.get(serial)
