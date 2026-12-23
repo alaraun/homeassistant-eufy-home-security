@@ -279,6 +279,43 @@ async def test_an_unknown_mode_is_refused_naming_the_station(
     assert fake_station.mode_tables_received == []
 
 
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("off", "Off"),
+        ("disarmed", "Disarmed"),
+        ("schedule", "Schedule"),
+        ("geofence", "Geofencing"),
+        ("code_99", "Mode 99"),
+    ],
+)
+async def test_a_mode_without_per_device_actions_is_refused_by_its_name(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    text: str,
+    name: str,
+) -> None:
+    """Refused before the library is called, by the mode's name, never the library's
+    enum text."""
+    calls = _record_calls(monkeypatch)
+    await set_up_warm(hass, seed_warm_cache)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(
+            hass,
+            {ATTR_DEVICE_ID: _device_id(hass, SYNTHETIC.camera_sn)},
+            mode=text,
+            notification=True,
+        )
+
+    assert err.value.translation_key == "mode_actions_mode_no_actions"
+    assert err.value.translation_placeholders == {"mode": name}
+    assert calls == []
+
+
 async def test_a_flag_the_device_does_not_have_is_refused_and_nothing_is_sent(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,

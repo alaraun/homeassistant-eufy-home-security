@@ -21,7 +21,7 @@ a setting write's; any other station refusal (``CommandRejectedError``) ->
 ``mode_actions_rejected`` (its code); any other ``CommandError``
 (``CommandNotAppliedError``: a fresh read or the read-back lacks it) ->
 ``mode_actions_not_applied``; any other ``UnsupportedError`` (the library's refusal before
-sending: the station's mode tables unknown, a mode without per-device actions) ->
+sending: a custom mode the station stores no table for) ->
 ``mode_actions_unsupported``; ``DeviceTimeoutError`` -> ``mode_actions_unconfirmed``;
 anything else as a setting write's (session, key, cloud, unreachable). A library message is
 shown with the devices it names (``device_sns``) and the station as their HA names, never a
@@ -55,9 +55,9 @@ from eufy_home_security import (
     UnsupportedError,
     guard_mode_label,
 )
-from eufy_home_security.devices import MODE_ACTION_FLAGS, Support
+from eufy_home_security.devices import MODE_ACTION_FLAGS, Support, mode_action_key, scope_for_kind
 
-from . import errors
+from . import detections, errors
 from .const import (
     ATTR_DEVICE_ID,
     ATTR_MODE,
@@ -65,6 +65,7 @@ from .const import (
     EXC_MODE_ACTIONS_DEVICE_UNKNOWN,
     EXC_MODE_ACTIONS_FLAG_UNSUPPORTED,
     EXC_MODE_ACTIONS_INVALID,
+    EXC_MODE_ACTIONS_MODE_NO_ACTIONS,
     EXC_MODE_ACTIONS_MODE_UNKNOWN,
     EXC_MODE_ACTIONS_NO_ACTIONS,
     EXC_MODE_ACTIONS_NO_FLAGS,
@@ -150,10 +151,10 @@ def _device_type(target: ResolvedDevice) -> int | None:
     )
 
 
-def resolve_mode(target: ResolvedDevice, text: str) -> GuardMode | int:
+def _named_mode(target: ResolvedDevice, text: str) -> GuardMode | int:
     """The guard mode ``text`` names on ``target``'s station: a mode id, else the name the
     Security mode select shows for it (case ignored); ``mode_actions_mode_unknown``
-    otherwise. Whether the mode has per-device actions is the library's check."""
+    otherwise."""
     try:
         return parse_mode_id(text.strip().lower())
     except ValueError:
@@ -168,6 +169,27 @@ def resolve_mode(target: ResolvedDevice, text: str) -> GuardMode | int:
         mode=text,
         station=errors.station_display_name(target.coordinator),
     )
+
+
+def _has_actions(target: ResolvedDevice, mode: GuardMode | int) -> bool:
+    """Whether the library keeps per-device actions for ``mode`` (``mode_action_key``
+    refuses the others: Off, Disarmed, Schedule, Geofencing, an unknown code)."""
+    if not isinstance(mode, GuardMode):
+        return False
+    try:
+        mode_action_key(mode, scope_for_kind(detections.device_kind(target.serial)))
+    except UnsupportedError:
+        return False
+    return True
+
+
+def resolve_mode(target: ResolvedDevice, text: str) -> GuardMode | int:
+    """The mode ``text`` names (:func:`_named_mode`); ``mode_actions_mode_no_actions`` for
+    one without per-device actions, so the library's refusal is never shown."""
+    mode = _named_mode(target, text)
+    if not _has_actions(target, mode):
+        raise _refused(EXC_MODE_ACTIONS_MODE_NO_ACTIONS, mode=mode_name(target, mode))
+    return mode
 
 
 def mode_name(target: ResolvedDevice, mode: GuardMode | int) -> str:

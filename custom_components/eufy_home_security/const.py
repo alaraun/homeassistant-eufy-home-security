@@ -833,6 +833,8 @@ EXC_MODE_ACTIONS_NO_FLAGS: Final = "mode_actions_no_flags"
 EXC_MODE_ACTIONS_FLAG_UNSUPPORTED: Final = "mode_actions_flag_unsupported"
 # A mode that is neither a mode id nor one of the station's mode names; nothing was sent.
 EXC_MODE_ACTIONS_MODE_UNKNOWN: Final = "mode_actions_mode_unknown"
+# A mode without per-device actions (Off, Disarmed, Schedule, Geofencing); nothing sent.
+EXC_MODE_ACTIONS_MODE_NO_ACTIONS: Final = "mode_actions_mode_no_actions"
 # The library refused before sending (``UnsupportedError``: its reason).
 EXC_MODE_ACTIONS_UNSUPPORTED: Final = "mode_actions_unsupported"
 # A station whose mode tables the library grades unknown (its reason); nothing was sent.

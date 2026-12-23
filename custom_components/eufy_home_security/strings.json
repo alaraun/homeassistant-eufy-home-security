@@ -810,6 +810,9 @@
     "mode_actions_mode_unknown": {
       "message": "{station} has no mode \"{mode}\", so nothing was sent. Use home, away, custom_1, custom_2 or custom_3, or the mode's name as its Security mode select shows it."
     },
+    "mode_actions_mode_no_actions": {
+      "message": "{mode} has no per-device actions, so nothing was sent. Use Home, Away or a custom mode."
+    },
     "mode_actions_unsupported": {
       "message": "Nothing was sent for {target}: {reason}"
     },

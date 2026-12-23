@@ -546,10 +546,11 @@ actions:
   alarm and reports, and a motion sensor also reacts to motion. Turning **React to
   motion** off also turns that sensor's Notification and HomeBase alarm off, and asking
   for either on in the same call is refused.
-- Every target and action is checked first: an unknown mode, a device without per-mode
-  actions (a HomeBase, a lock, a keypad), an action a device does not have or a device
-  on a station the library sets no per-mode actions on (below) refuses the whole call,
-  and nothing is sent. The error names the device and its actions.
+- Every target and action is checked first: an unknown mode, a mode without per-device
+  actions (Off, Disarmed, Schedule, Geofencing), a device without per-mode actions (a
+  HomeBase, a lock, a keypad), an action a device does not have or a device on a station
+  the library sets no per-mode actions on (below) refuses the whole call, and nothing is
+  sent. The error names the device and its actions.
 - Each station's mode is read, written once for all its targets and checked by reading
   it back; the error names a device whose change does not show. Targets on several
   stations are written one station after another, and a failure a station reports
