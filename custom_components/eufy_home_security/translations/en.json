@@ -288,6 +288,15 @@
         "in": "In",
         "out": "Out"
       }
+    },
+    "mode_actions_mode": {
+      "options": {
+        "home": "Home",
+        "away": "Away",
+        "custom_1": "Custom 1",
+        "custom_2": "Custom 2",
+        "custom_3": "Custom 3"
+      }
     }
   },
   "issues": {
@@ -782,6 +791,39 @@
     },
     "quick_response_unreachable": {
       "message": "The quick response request for {device} did not reach {station}. Home Assistant keeps reconnecting; check that the station is powered on and reachable and look under Settings > System > Repairs for this account, then try again."
+    },
+    "mode_actions_no_target": {
+      "message": "Pick the cameras, doorbells or sensors as devices or entities, so nothing was sent; areas, floors and labels are not taken."
+    },
+    "mode_actions_device_unknown": {
+      "message": "A target is not a device of a loaded eufy account, so nothing was sent. Pick the camera, doorbell or sensor itself; after changing devices in the eufy app, use Refresh device list."
+    },
+    "mode_actions_no_actions": {
+      "message": "{device} has no per-mode actions, so nothing was sent. Pick a camera, doorbell or sensor."
+    },
+    "mode_actions_no_flags": {
+      "message": "Choose at least one action to turn on or off; nothing was sent."
+    },
+    "mode_actions_flag_unsupported": {
+      "message": "{device} has no {flags} action, so nothing was sent. Its actions: {offered}."
+    },
+    "mode_actions_mode_unknown": {
+      "message": "{station} has no mode \"{mode}\", so nothing was sent. Use home, away, custom_1, custom_2 or custom_3, or the mode's name as its Security mode select shows it."
+    },
+    "mode_actions_unsupported": {
+      "message": "Nothing was sent for {target}: {reason}"
+    },
+    "mode_actions_invalid": {
+      "message": "These actions cannot be set together, so nothing was sent: {reason}"
+    },
+    "mode_actions_not_applied": {
+      "message": "{station} took the change but does not show it: {reason}. Check that the device is online and try again."
+    },
+    "mode_actions_rejected": {
+      "message": "{station} refused {target} (code {code})."
+    },
+    "mode_actions_unconfirmed": {
+      "message": "{station} did not confirm {target} in time. The change may still apply."
     }
   },
   "entity": {
@@ -1253,6 +1295,44 @@
         "voice_id": {
           "name": "Response id",
           "description": "The response's id: the doorbell's Quick response select lists them in its voice_ids attribute."
+        }
+      }
+    },
+    "set_mode_actions": {
+      "name": "Set mode actions",
+      "description": "Turns the per-mode actions of cameras, doorbells and sensors on or off: what each device does when it detects something in a security mode, as the HomeBase card and the eufy app's mode editor set them. An action left out stays as it is. Nothing is sent unless every target takes every action given.",
+      "fields": {
+        "mode": {
+          "name": "Mode",
+          "description": "The security mode: home, away, custom_1, custom_2 or custom_3, or the mode's name as the Security mode select shows it."
+        },
+        "notification": {
+          "name": "Notification",
+          "description": "Send a notification."
+        },
+        "record": {
+          "name": "Record video",
+          "description": "Record a clip (cameras and doorbells)."
+        },
+        "camera_siren": {
+          "name": "Camera alarm",
+          "description": "Sound the camera's own siren."
+        },
+        "station_alarm": {
+          "name": "HomeBase alarm",
+          "description": "Sound the HomeBase alarm."
+        },
+        "light_alarm": {
+          "name": "Light alarm",
+          "description": "Flash the camera's light, where the eufy app offers it for the camera."
+        },
+        "motion_sensor_respond": {
+          "name": "React to motion",
+          "description": "A motion sensor reacts to motion. Turning it off also turns its Notification and HomeBase alarm off."
+        },
+        "report_monitor_center": {
+          "name": "Monitoring center",
+          "description": "Report to the monitoring center."
         }
       }
     }
