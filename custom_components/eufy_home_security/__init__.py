@@ -17,6 +17,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.event import async_track_entity_registry_updated_event
 from homeassistant.helpers.typing import ConfigType
 
@@ -887,18 +888,18 @@ def _async_move_lamp_switch_rows(
 ) -> None:
     """Register a lamp's light row with the user's settings of the lamp's switch row.
 
-    For each light this setup builds that has no light row yet while this entry has a
-    switch row of the same unique id: the light row is created with the switch row's
-    object id (``switch.garden_lamp`` -> ``light.garden_lamp``; Home Assistant appends
-    ``_2`` when another light holds it), name, icon, area, labels, aliases and voice
-    assistant exposure (that of the Switch as X entity wrapping the switch, when there is
-    one), and its hidden mark when the user set it. An enabled switch row gives an enabled
-    light row, also with the entry's preference to disable new entities; a switch row the
-    user disabled gives a disabled one; any other disabled mark leaves the light's own
-    default. The switch row is left to :func:`_async_forget_moved_setting_entities`. Logs
-    one INFO line per moved row with the id the light row got. A Switch as X light wrapping
-    the switch, of a helper loaded or being set up, gives its place to the light row once
-    Home Assistant removes it (:func:`_async_take_place_of_wrapper`).
+    For each light this setup builds that has no light row yet while this entry has a switch
+    row of the same unique id: the light row is created with the switch row's object id
+    (``switch.garden_lamp`` -> ``light.garden_lamp``; Home Assistant appends ``_2`` when
+    another light holds it), name, icon, area and labels (without deleted ones), aliases and
+    voice assistant exposure (that of the Switch as X entity wrapping the switch, when there
+    is one), and its hidden mark when the user set it. An enabled switch row gives an
+    enabled light row, also with the entry's preference to disable new entities; a switch
+    row the user disabled gives a disabled one; any other disabled mark leaves the light's
+    own default. The switch row is left to :func:`_async_forget_moved_setting_entities`.
+    Logs one INFO line per moved row with the id the light row got. A Switch as X light
+    wrapping the switch, of a helper loaded or being set up, gives its place to the light
+    row once Home Assistant removes it (:func:`_async_take_place_of_wrapper`).
     """
     registry = er.async_get(hass)
     for coordinator in coordinators:
@@ -937,12 +938,13 @@ def _async_move_lamp_switch_rows(
                     else None
                 ),
             )
+            area_id, labels = _existing_area_and_labels(hass, old)
             registry.async_update_entity(
                 new.entity_id,
                 name=old.name,
                 icon=old.icon,
-                area_id=old.area_id,
-                labels=set(old.labels),
+                area_id=area_id,
+                labels=labels,
                 aliases=list(old.aliases),
             )
             # A Switch as X helper moves the switch's exposure to its own entity.
@@ -960,6 +962,17 @@ def _async_move_lamp_switch_rows(
                 helper = hass.config_entries.async_get_entry(wrapper.config_entry_id or "")
                 if helper is not None and helper.state in _HELPER_REMOVED_WITH_SWITCH:
                     _async_take_place_of_wrapper(hass, entry, new.id, wrapper, redacted)
+
+
+def _existing_area_and_labels(
+    hass: HomeAssistant, row: er.RegistryEntry
+) -> tuple[str | None, set[str]]:
+    """``row``'s area and labels without deleted ones: from Home Assistant 2026.12
+    ``async_update_entity`` raises ``ValueError`` for one that does not exist."""
+    area_id = row.area_id
+    if area_id is not None and ar.async_get(hass).async_get_area(area_id) is None:
+        area_id = None
+    return area_id, row.labels - lr.async_get_missing_label_ids(hass, row.labels)
 
 
 def _async_copy_exposure(registry: er.EntityRegistry, source: er.RegistryEntry, to: str) -> None:
@@ -982,13 +995,12 @@ def _async_take_place_of_wrapper(
     Home Assistant removes a helper, loaded or being set up, when the switch it wraps is
     removed, in a task of its own. Each update of the wrapper row is read again, and a
     renamed row is followed to its new entity id. On the wrapper row's removal the light row
-    is renamed to the wrapper's last entity id and gets its name, icon, area (unless deleted
-    by then), labels and aliases, and its hidden and disabled marks when the user set them
-    (otherwise none); it holds the wrapper's voice assistant exposure already. Home
-    Assistant drops a deleted label from the light itself. Nothing is changed when the light
-    row is gone or the id is taken by then. Listens until the first removal, at most until
-    the entry unloads. ``redacted`` names the lamp in the one INFO line logged on the
-    rename.
+    is renamed to the wrapper's last entity id and gets its name, icon, area and labels
+    (without those deleted by then) and aliases, and its hidden and disabled marks when the
+    user set them (otherwise none); it holds the wrapper's voice assistant exposure already.
+    Nothing is changed when the light row is gone or the id is taken by then. Listens until
+    the first removal, at most until the entry unloads. ``redacted`` names the lamp in the
+    one INFO line logged on the rename.
     """
     registry = er.async_get(hass)
     listening: list[CALLBACK_TYPE] = []
@@ -1034,9 +1046,7 @@ def _async_take_place(
     target = wrapper.entity_id
     if registry.async_is_registered(target) or not hass.states.async_available(target):
         return
-    area_id = wrapper.area_id
-    if area_id is not None and ar.async_get(hass).async_get_area(area_id) is None:
-        area_id = None
+    area_id, labels = _existing_area_and_labels(hass, wrapper)
     user = er.RegistryEntryDisabler.USER
     registry.async_update_entity(
         light.entity_id,
@@ -1044,7 +1054,7 @@ def _async_take_place(
         name=wrapper.name,
         icon=wrapper.icon,
         area_id=area_id,
-        labels=set(wrapper.labels),
+        labels=labels,
         aliases=list(wrapper.aliases),
         hidden_by=(
             er.RegistryEntryHider.USER if wrapper.hidden_by is er.RegistryEntryHider.USER else None
