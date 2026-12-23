@@ -793,7 +793,7 @@
       "message": "The quick response request for {device} did not reach {station}. Home Assistant keeps reconnecting; check that the station is powered on and reachable and look under Settings > System > Repairs for this account, then try again."
     },
     "mode_actions_no_target": {
-      "message": "Pick the cameras, doorbells or sensors as devices or entities, so nothing was sent; areas, floors and labels are not taken."
+      "message": "Nothing was sent: pick the cameras, doorbells or sensors as devices or entities (areas, floors and labels are not taken, nor all or none)."
     },
     "mode_actions_device_unknown": {
       "message": "A target is not a device of a loaded eufy account, so nothing was sent. Pick the camera, doorbell or sensor itself; after changing devices in the eufy app, use Refresh device list."
