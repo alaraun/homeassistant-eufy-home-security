@@ -774,6 +774,83 @@ async def test_a_station_without_mode_tables_refuses_the_call_before_any_write(
     _no_serial(json.dumps(placeholders), _OTHER_STANDALONE_SN)
 
 
+async def test_stations_are_written_in_target_order(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    await set_up_warm(hass, seed_warm_cache)
+    calls: list[Any] = []
+    _record_writes(monkeypatch, calls)
+    _other_station(hass, monkeypatch, calls, _OTHER_HOMEBASE_SN)
+
+    await _call(
+        hass,
+        {ATTR_DEVICE_ID: [_OTHER_ID, _device_id(hass, SYNTHETIC.camera_sn)]},
+        mode="away",
+        record=True,
+    )
+
+    assert calls == [
+        (_OTHER_HOMEBASE_SN, GuardMode.AWAY),
+        (SYNTHETIC.station_sn, GuardMode.AWAY),
+    ]
+
+
+async def test_a_failed_station_stops_the_call_before_the_next_station(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    await set_up_warm(hass, seed_warm_cache)
+    calls: list[Any] = []
+    _record_writes(monkeypatch, calls, CommandRejectedError(_TABLE, -1))
+    _other_station(hass, monkeypatch, calls, _OTHER_HOMEBASE_SN)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(
+            hass,
+            {ATTR_DEVICE_ID: [_device_id(hass, SYNTHETIC.camera_sn), _OTHER_ID]},
+            mode="away",
+            record=True,
+        )
+
+    assert err.value.translation_key == "mode_actions_rejected"
+    assert calls == [(SYNTHETIC.station_sn, GuardMode.AWAY)]
+
+
+async def test_a_mode_one_station_lacks_refuses_before_any_station_is_written(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """``Night`` names Custom 2 on the first station only: the second station's mode is
+    resolved before the first is written, so nothing is."""
+    fake_station.set_mode_list({GuardMode.CUSTOM_2: "Night"})
+    await set_up_warm(hass, seed_warm_cache)
+    calls: list[Any] = []
+    _record_writes(monkeypatch, calls)
+    _other_station(hass, monkeypatch, calls, _OTHER_HOMEBASE_SN, config=False)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(
+            hass,
+            {ATTR_DEVICE_ID: [_device_id(hass, SYNTHETIC.camera_sn), _OTHER_ID]},
+            mode="night",
+            record=True,
+        )
+
+    assert err.value.translation_key == "mode_actions_mode_unknown"
+    assert err.value.translation_placeholders == {"mode": "night", "station": "Other"}
+    assert calls == []
+
+
 # ── the action's description ─────────────────────────────────────────────────
 
 
