@@ -556,10 +556,12 @@ actions:
   during its write stops there: the stations before it keep their change.
 - The library sets per-mode actions only on stations whose mode settings it knows from
   the eufy app: the HomeBase, HomeBase E, HomeBase 2, HomeBase 3 and HomeBase Mini, the
-  MiniBase Chime, the Wi-Fi Doorbell Chime and Chime 2, and the Repeater. On other
-  stations (the HomeBase S1, the MindBase, the network video recorders), and on a camera
-  without a HomeBase, which is its own station (such as a T8400), the action is refused
-  with the library's reason and nothing is sent, also to the other targets of the call.
+  MiniBase Chime, the Wi-Fi Doorbell Chime and Chime 2, and the Repeater. On the other
+  stations (the HomeBase Professional S1, the MindBase, the Wi-Fi Bridge & Doorbell
+  Chime, the eufy Doorbell Chime mini, and the Network Video Recorders E5 and S4), and on
+  a camera without a HomeBase, which is its own station (such as a T8400), the action is
+  refused with the library's reason and nothing is sent, also to the other targets of
+  the call.
 - The library's table write is verified on a HomeBase 3 and declared from the eufy app
   on the other stations; this action is not tested on hardware.
 
