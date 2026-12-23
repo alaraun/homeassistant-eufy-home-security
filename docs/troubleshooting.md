@@ -43,11 +43,13 @@ rejected key, `key_probe` which other key Home Assistant holds opens the station
 reply, by key number; `key_override` the key numbers of a key chosen in the repair,
 which `cache` and the account report (`override_cipher_id`) show too, never the key; for
 a station reached over WebRTC, `rtc` how far its connects got: steps, answer codes and
-candidate types, no addresses; how the call answer carried its key and IV, as labels
-only, never the key; and `commands_returned_unopened`, commands the station handed back
-unopened; for a camera behind it streamed on a WebRTC live call, `rtc_live_call` what
-the newest call received: media packets, heartbeats, frames, FEC and audio packets, NAL
-types and drops by reason, counts only), LAN warnings, storage figures, event-video copy
+candidate types, no addresses; how the newest answered call carried its key and IV, as
+labels only, never the key (kept when a later call goes unanswered, cleared by a reload:
+download it before reloading or restarting); and `commands_returned_unopened`, commands
+the station handed back unopened; for a camera behind it streamed on a WebRTC live call,
+`rtc_live_call` what the newest call received: media packets, heartbeats, frames, FEC
+and audio packets, NAL types, the frame trailers the station adds and how they checked
+out, and drops by reason, counts only), LAN warnings, storage figures, event-video copy
 counters (`recording_sync`; each camera's recordings given up for Local Advanced
 Encryption in `pin_protected_by_camera`; `codec_changes` counts the MP4s the sync stored
 after a recording's first because its video codec changed,
