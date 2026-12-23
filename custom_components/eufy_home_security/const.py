@@ -817,3 +817,34 @@ EXC_QUICK_RESPONSE_REJECTED: Final = "quick_response_rejected"
 EXC_QUICK_RESPONSE_NO_ANSWER: Final = "quick_response_no_answer"
 # The station could not be reached (session, key or cloud); see its repairs.
 EXC_QUICK_RESPONSE_UNREACHABLE: Final = "quick_response_unreachable"
+# The per-mode actions action (``mode_actions.py``) and its mode field; each action flag
+# is a field of its own, named as the library names it.
+SERVICE_SET_MODE_ACTIONS: Final = "set_mode_actions"
+ATTR_MODE: Final = "mode"
+# No device or entity targeted, or an area, floor or label; nothing was sent.
+EXC_MODE_ACTIONS_NO_TARGET: Final = "mode_actions_no_target"
+# A target that is no device of a loaded account; nothing was sent.
+EXC_MODE_ACTIONS_DEVICE_UNKNOWN: Final = "mode_actions_device_unknown"
+# A device whose kind has no per-mode actions (a HomeBase, a lock, a keypad); nothing sent.
+EXC_MODE_ACTIONS_NO_ACTIONS: Final = "mode_actions_no_actions"
+# No action flag given; nothing was sent.
+EXC_MODE_ACTIONS_NO_FLAGS: Final = "mode_actions_no_flags"
+# A flag the device's kind, type and serial do not have; nothing was sent.
+EXC_MODE_ACTIONS_FLAG_UNSUPPORTED: Final = "mode_actions_flag_unsupported"
+# A mode that is neither a mode id nor one of the station's mode names; nothing was sent.
+EXC_MODE_ACTIONS_MODE_UNKNOWN: Final = "mode_actions_mode_unknown"
+# A mode without per-device actions (Off, Disarmed, Schedule, Geofencing); nothing sent.
+EXC_MODE_ACTIONS_MODE_NO_ACTIONS: Final = "mode_actions_mode_no_actions"
+# The library refused before sending (``UnsupportedError``: its reason).
+EXC_MODE_ACTIONS_UNSUPPORTED: Final = "mode_actions_unsupported"
+# A station whose mode tables the library grades unknown (its reason); nothing was sent.
+EXC_MODE_ACTIONS_STATION_UNSUPPORTED: Final = "mode_actions_station_unsupported"
+# Flags that clash in one write (``ValueError``: its reason); nothing was sent.
+EXC_MODE_ACTIONS_INVALID: Final = "mode_actions_invalid"
+# A fresh read or read-back that does not show the device or the write
+# (``CommandNotAppliedError``: its reason); sent or not.
+EXC_MODE_ACTIONS_NOT_APPLIED: Final = "mode_actions_not_applied"
+# The station refused the table write (its code).
+EXC_MODE_ACTIONS_REJECTED: Final = "mode_actions_rejected"
+# No answer within the library's wait; the write may still apply.
+EXC_MODE_ACTIONS_UNCONFIRMED: Final = "mode_actions_unconfirmed"

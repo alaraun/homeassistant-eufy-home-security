@@ -512,6 +512,60 @@ back** is off; see
 [troubleshooting.md](troubleshooting.md#no-detections-from-a-camera). Motion sensors get no
 such sensor: whether their Notification switch holds detections back is not known.
 
+### Setting a mode's actions
+
+The `eufy_home_security.set_mode_actions` action turns a security mode's per-device
+actions on or off from an automation: the same switches as the
+[HomeBase card](homebase-card.md)'s **Devices** and the eufy app's mode editor.
+
+| Field | Value |
+|---|---|
+| target | the cameras, doorbells and sensors, as devices or any of their entities; areas, floors and labels are refused |
+| `mode` | `home`, `away`, `custom_1`, `custom_2`, `custom_3`, or the mode's name as the **Security mode** select shows it; an id wins over a name (a custom mode titled Away is `custom_1`, not `away`) |
+| `notification`, `record`, `camera_siren`, `station_alarm`, `light_alarm`, `motion_sensor_respond`, `report_monitor_center` | `true` or `false`; an action left out stays as it is. Give at least one |
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: input_boolean.arrival_watch
+    from: ["on", "off"]
+    to: ["on", "off"]
+actions:
+  - action: eufy_home_security.set_mode_actions
+    target:
+      entity_id: camera.front_door
+    data:
+      mode: home
+      notification: "{{ trigger.to_state.state == 'on' }}"
+```
+
+- Which actions a device has follows the eufy app's mode editor for its model: a
+  camera records, notifies, sounds its own alarm and the HomeBase alarm, and reports to
+  the monitoring center, plus a light alarm where the eufy app shows one; a doorbell has
+  the ones the eufy app offers for its model; a sensor notifies, sounds the HomeBase
+  alarm and reports, and a motion sensor also reacts to motion. Turning **React to
+  motion** off also turns that sensor's Notification and HomeBase alarm off, and asking
+  for either on in the same call is refused.
+- Every target and action is checked first: an unknown mode, a mode without per-device
+  actions (Off, Disarmed, Schedule, Geofencing), a device without per-mode actions (a
+  HomeBase, a lock, a keypad), an action a device does not have or a device on a station
+  the library sets no per-mode actions on (below) refuses the whole call, and nothing is
+  sent. The error names the device and its actions.
+- Each station's mode is read, written once for all its targets and checked by reading
+  it back; the error names a device whose change does not show. Targets on several
+  stations are written one station after another, and a failure a station reports
+  during its write stops there: the stations before it keep their change.
+- The library sets per-mode actions only on stations whose mode settings it knows from
+  the eufy app: the HomeBase, HomeBase E, HomeBase 2, HomeBase 3 and HomeBase Mini, the
+  MiniBase Chime, the Wi-Fi Doorbell Chime and Chime 2, and the Repeater. On the other
+  stations (the HomeBase Professional S1, the MindBase, the Wi-Fi Bridge & Doorbell
+  Chime, the eufy Doorbell Chime mini, and the Network Video Recorders E5 and S4), and on
+  a camera without a HomeBase, which is its own station (such as a T8400), the action is
+  refused with the library's reason and nothing is sent, also to the other targets of
+  the call.
+- The library's table write is verified on a HomeBase 3 and declared from the eufy app
+  on the other stations; this action is not tested on hardware.
+
 ### Baby and pet cameras
 
 A baby camera (T8352, T8354, T8360) or pet camera (T7200, T7203) gets a camera's
@@ -1402,14 +1456,15 @@ the camera and its settings. The limits above apply.
   ringtone, a volume and a switch ([Doorbell chimes](#doorbell-chimes)).
 - **Per-mode actions and delays** (what each camera, doorbell and sensor does in Home,
   Away and Custom 1–3, and each mode's entry and leaving delays) have no entities: the
-  [HomeBase card](homebase-card.md) edits them. Their switches, numbers and sensors from
-  an older release are removed at the next start. A doorbell behind a HomeBase offers
-  the actions the eufy app shows for its model, and a camera a light alarm only where
-  the eufy app shows one for it, decided by its model and for some models by its serial:
-  none on a eufyCam, eufyCam E, eufyCam 2, 2C, 2 Pro or 2C Pro, nor on some indoor
-  cameras, SoloCams, floodlights, wall lights and other cameras, as the eufy app; a
-  light alarm already on there stays on when another action of the mode is written
-  (declared from the eufy app, not tested).
+  [HomeBase card](homebase-card.md) edits them, and the `set_mode_actions` action sets
+  the actions from an automation ([Setting a mode's actions](#setting-a-modes-actions)).
+  Their switches, numbers and sensors from an older release are removed at the next
+  start. A doorbell behind a HomeBase offers the actions the eufy app shows for its
+  model, and a camera a light alarm only where the eufy app shows one for it, decided by
+  its model and for some models by its serial: none on a eufyCam, eufyCam E, eufyCam 2,
+  2C, 2 Pro or 2C Pro, nor on some indoor cameras, SoloCams, floodlights, wall lights
+  and other cameras, as the eufy app; a light alarm already on there stays on when
+  another action of the mode is written (declared from the eufy app, not tested).
 - A write shows the written value at once.
   - The station refuses it or does not apply it: one of the setting errors in
     [troubleshooting.md](troubleshooting.md#setting-errors); the entity keeps the value

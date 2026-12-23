@@ -238,6 +238,9 @@
     },
     "play_quick_response": {
       "service": "mdi:account-voice"
+    },
+    "set_mode_actions": {
+      "service": "mdi:shield-edit"
     }
   }
 }

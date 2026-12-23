@@ -141,3 +141,51 @@ play_quick_response:
           max: 2147483647
           step: 1
           mode: box
+
+set_mode_actions:
+  target:
+    entity:
+      integration: eufy_home_security
+  fields:
+    mode:
+      required: true
+      example: away
+      selector:
+        select:
+          translation_key: mode_actions_mode
+          custom_value: true
+          options:
+            - home
+            - away
+            - custom_1
+            - custom_2
+            - custom_3
+    notification:
+      required: false
+      example: true
+      selector:
+        boolean:
+    record:
+      required: false
+      selector:
+        boolean:
+    camera_siren:
+      required: false
+      selector:
+        boolean:
+    station_alarm:
+      required: false
+      selector:
+        boolean:
+    light_alarm:
+      required: false
+      selector:
+        boolean:
+    motion_sensor_respond:
+      required: false
+      selector:
+        boolean:
+    report_monitor_center:
+      required: false
+      selector:
+        boolean:
