@@ -13,6 +13,7 @@ import logging
 from collections.abc import Callable
 from typing import Any, Final
 
+import attr
 import pytest
 from conftest import add_entry, entity_id_for, seed_setting, set_up_warm, setting_param, setup_entry
 from conftest import state_of as _state_of
@@ -403,6 +404,35 @@ async def test_the_switch_rows_customisations_carry_over_to_the_light_row(
     assert f"light.{object_id}" in line
     assert redact_serial(_CAMERA) in line
     assert _CAMERA not in line
+    await _unload(hass, entry)
+
+
+async def test_a_deleted_area_and_label_of_the_switch_row_are_left_out(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A switch row still naming an area and a label that do not exist: the entry sets up,
+    and the light row gets the row's name and its other label."""
+    seed_warm_cache()
+    entry = add_entry(hass)
+    registry = er.async_get(hass)
+    outdoor = lr.async_get(hass).async_create("Outdoor")
+    old = _old_switch(hass, entry)
+    old = registry.async_update_entity(old.entity_id, name="Garden lamp", labels={outdoor.label_id})
+    # Written past async_update_entity, which refuses them from Home Assistant 2026.12.
+    registry.entities[old.entity_id] = attr.evolve(
+        old, area_id="deleted_area", labels={outdoor.label_id, "deleted_label"}
+    )
+
+    assert await setup_entry(hass, entry)
+    assert registry.async_get(old.entity_id) is None
+    light = registry.async_get(_light_id(hass))
+    assert light is not None
+    assert light.name == "Garden lamp"
+    assert light.area_id is None
+    assert light.labels == {outdoor.label_id}
     await _unload(hass, entry)
 
 
