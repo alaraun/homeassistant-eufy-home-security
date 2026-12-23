@@ -8,9 +8,11 @@ accounts list, and the others build nothing for it. An entry that gains a lock a
 entity once the entity of the entry that lost it is gone. Such a lock has no station
 session: it follows its broker connection (``MqttConnectionChanged`` naming it),
 unavailable once a drop has lasted ``CONNECTION_LOSS_GRACE_SECONDS`` and available again
-when the connection is back. Before the first change it is available. While its MQTT
-connection is not up, a command is refused with the library's error after its connect
-wait.
+when the connection is back. Before the first change it is available. Such a lock, and one
+that is its own station reached on demand, is also unavailable while the library reads it as
+offline from eufy's device list (``EufySecurity.device_online``). While the MQTT
+connection of a lock no station serves is not up, a command is refused with the library's
+error after its connect wait.
 
 The state is the library's one merged reading of the lock (``EufySecurity.lock_state``:
 its station's reports, the device list's copy, pushes and the lock's own reports over its
@@ -60,6 +62,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 
 from eufy_home_security import (
+    DeviceOnlineChanged,
     EufySecurityError,
     LockReading,
     LockState,
@@ -79,7 +82,12 @@ from .const import (
     LOCK_KEY,
 )
 from .coordinator import StationCoordinator
-from .entity import EufyDeviceEntity, EufyPushAvailability, async_free_entities
+from .entity import (
+    EufyDeviceEntity,
+    EufyPushAvailability,
+    async_free_entities,
+    listed_offline,
+)
 
 if TYPE_CHECKING:
     from .runtime import EufyConfigEntry
@@ -209,6 +217,19 @@ class _EufyLockBase(LockEntity):
                 self._async_on_lock_state,
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_online_signal(self._entry.entry_id, self._serial),
+                self._async_on_online,
+            )
+        )
+
+    @callback
+    def _async_on_online(self, event: DeviceOnlineChanged) -> None:
+        """Show whether eufy lists the lock as online; ``listed_offline`` already reads it."""
+        del event
+        self.async_write_ha_state()
 
     @callback
     def _async_on_lock_state(self, event: LockStateChanged) -> None:
@@ -270,12 +291,18 @@ class _EufyLockBase(LockEntity):
 
 
 class EufyLock(EufyPushAvailability, EufyDeviceEntity, _EufyLockBase):
-    """A lock of a built station: its availability is the station's session."""
+    """A lock of a built station: its availability is the station's session, or, reached on
+    demand, whether eufy lists it as online."""
 
     def __init__(self, coordinator: StationCoordinator, serial: str) -> None:
         station = coordinator.station
         super().__init__(coordinator, None if serial == station.serial else serial, LOCK_KEY)
         self._serial = serial
+
+    @property
+    @override
+    def available(self) -> bool:
+        return super().available and not listed_offline(self._entry, self._serial)
 
     @property
     @override
@@ -304,7 +331,8 @@ class EufyLock(EufyPushAvailability, EufyDeviceEntity, _EufyLockBase):
 class EufyStationLessLock(_EufyLockBase):
     """A lock no station of the entry serves, served over eufy's MQTT broker, on a device
     of its own (registered at setup). Unavailable while its broker connection has been
-    down for ``CONNECTION_LOSS_GRACE_SECONDS``; available before the first change."""
+    down for ``CONNECTION_LOSS_GRACE_SECONDS`` (available before the first change) and
+    while eufy lists it as offline."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -317,6 +345,11 @@ class EufyStationLessLock(_EufyLockBase):
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
         # The pending unavailable mark of a broker connection that went down.
         self._cancel_loss: CALLBACK_TYPE | None = None
+
+    @property
+    @override
+    def available(self) -> bool:
+        return self._attr_available and not listed_offline(self._entry, self._serial)
 
     @property
     @override

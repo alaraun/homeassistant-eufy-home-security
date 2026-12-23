@@ -274,6 +274,26 @@ does not reload it automatically.
   broker needs no connection to it. Its storage is not read: storage entities it had are
   removed at the next start. A T853A or T85M2 on its own keeps its connection, as the
   library has no bundled settings for its model.
+- <a id="locks-offline"></a>A lock that is its own station reached on demand, and a Wi-Fi
+  lock no HomeBase serves (below), show unavailable, their **Battery** too, while eufy
+  lists the lock as offline (empty batteries or lost Wi-Fi, for example). The camera,
+  detection entities and image buttons of a video lock on its own go unavailable with it;
+  its settings stay.
+  - Home Assistant reads eufy's device list again a minute after it first names the lock
+    offline, and only a second offline makes the lock unavailable. So an offline lock
+    still shows available for about a minute after a restart or a reload, and one that
+    goes silent can stay available for about an hour, until the next hourly read.
+  - A lock, unlock or jammed push, a message of the lock over eufy's broker or a
+    connection to the lock makes it available at once. Otherwise the list is read every
+    15 minutes for the first 6 hours, then hourly.
+  - A ring or detection push alone does not make it available: a ring while eufy still
+    lists the lock as offline shows only once the lock is available again.
+  - Home Assistant skips an action on an unavailable lock without an error: an
+    automation's `lock.lock` does nothing then. Check the lock's state in an automation
+    that must not miss it.
+  - Declared from the eufy app; which status eufy gives an offline lock has not been seen
+    from a device. If a working lock shows unavailable, open an issue with the
+    diagnostics download.
 - The **Battery** of a lock without a camera that is its own station (T8500, T8501, T8502,
   T8503, T8504, T8506, T8510, T8520) reads the level the eufy app reads for a lock on its
   own. Where the lock reports that level as 0, 255 or empty, the sensor shows unknown,
@@ -284,7 +304,8 @@ does not reload it automatically.
   not build, such as a station reached only over WebRTC) is served over eufy's MQTT
   broker, on a device of its own; so is a lock on its own whose station is left out
   (above). It shows unavailable once its broker connection has been down for 10 s, and
-  available again when the connection is back; before the first change it is available.
+  available again when the connection is back; before the first change it is available. It
+  also shows unavailable while eufy lists it as [offline](#locks-offline).
   While the broker connection is not up, a command ends, after up to 10 s, with the
   lock-unreachable message, also one for the state the lock already shows. After a
   restart it shows its last state at once, and the device list's copy within seconds of
@@ -294,9 +315,10 @@ does not reload it automatically.
   hourly, as for its state, also while the broker connection is down) and the level the
   lock names in its own reports over the broker. It shows unknown until a level has been
   read, and keeps the last level while the lock is silent or its broker connection is
-  down. After a restart it shows the last level at once; the first start after updating to
-  this version shows unknown until the device list is read at the start. The lock is not
-  woken for it. Declared from the eufy app, not tested on hardware.
+  down; it is unavailable while eufy lists the lock as offline. After a restart it shows
+  the last level at once; the first start after updating to this version shows unknown
+  until the device list is read at the start. The lock is not woken for it. Declared from
+  the eufy app, not tested on hardware.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the

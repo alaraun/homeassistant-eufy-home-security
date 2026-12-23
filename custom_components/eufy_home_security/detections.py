@@ -16,8 +16,9 @@ Station pushes (arming, alarm, alarm delay) are decided by
 :func:`station_event_consumed` and travel on :func:`station_signal`, one per station.
 The alarm's own state, the library's ``AlarmChanged``, travels on
 :func:`alarm_signal`. A lock's state (``LockStateChanged``) travels on :func:`lock_signal`,
-its broker connection (``MqttConnectionChanged``) on :func:`mqtt_connection_signal`, a
-garage door's (``GarageDoorChanged``) on :func:`garage_door_signal`.
+whether eufy lists it as online (``DeviceOnlineChanged``) on :func:`lock_online_signal`, its
+broker connection (``MqttConnectionChanged``) on :func:`mqtt_connection_signal`, a garage
+door's state (``GarageDoorChanged``) on :func:`garage_door_signal`.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from eufy_home_security import (
     DetectionType,
     DeviceAlarm,
     DeviceAlarmChanged,
+    DeviceOnlineChanged,
     GarageDoorChanged,
     GuardMode,
     ImageSource,
@@ -766,6 +768,14 @@ def lock_battery_signal(entry_id: str, device_sn: str) -> SignalType[LockBattery
     The name is never logged or stored.
     """
     return SignalType(f"{DOMAIN}_lock_battery_changed_{entry_id}_{device_sn}")
+
+
+def lock_online_signal(entry_id: str, device_sn: str) -> SignalType[DeviceOnlineChanged]:
+    """The dispatcher signal of one lock's online status changes in one entry.
+
+    The name is never logged or stored.
+    """
+    return SignalType(f"{DOMAIN}_lock_online_changed_{entry_id}_{device_sn}")
 
 
 def mqtt_connection_signal(entry_id: str, device_sn: str) -> SignalType[MqttConnectionChanged]:

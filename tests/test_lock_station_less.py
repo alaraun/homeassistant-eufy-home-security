@@ -45,6 +45,7 @@ from eufy_home_security import (
     StationClaims,
     UnsupportedError,
     entity_unique_id,
+    lock_online,
     redact_serial,
 )
 from eufy_home_security.cloud.models import CloudDevice
@@ -927,6 +928,105 @@ async def test_one_broker_change_naming_two_locks_reaches_both(
 
     await broker_connection(hass, accounts[0], True, LOCK_SN, SECOND_LOCK_SN)
     assert [state_of(hass, e) for e in both] == [HALockState.LOCKED] * 2
+
+
+@pytest.fixture
+def confirmed_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The library reads the device list again at once, not 60 s after a first offline."""
+    monkeypatch.setattr(lock_online, "OFFLINE_CONFIRM_SECONDS", 0.0)
+
+
+async def list_online(entry: MockConfigEntry, cloud: FakeCloud, status: str | None) -> None:
+    """Have the device list name the lock's own status, and read the list."""
+    cloud.set_online_status(LOCK_SN, hub_status=status)
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+
+
+@pytest.mark.usefixtures("accounts", "confirmed_at_once")
+@pytest.mark.parametrize("back", ["1", None], ids=["online", "not_told"])
+async def test_a_station_less_lock_and_its_battery_are_unavailable_while_listed_offline(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    back: str | None,
+) -> None:
+    """Both go unavailable once the device list repeats the lock's offline status, and show
+    their states again when the list has it online or no longer tells."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass)
+    shown = [lock_id(hass), battery_id(hass)]
+    assert [state_of(hass, e) for e in shown] == [HALockState.LOCKED, "55"]
+
+    await list_online(entry, cloud, "0")
+    await wait_until(lambda: [state_of(hass, e) for e in shown] == [STATE_UNAVAILABLE] * 2)
+
+    await list_online(entry, cloud, back)
+    await wait_until(lambda: [state_of(hass, e) for e in shown] == [HALockState.LOCKED, "55"])
+
+
+@pytest.mark.usefixtures("accounts", "confirmed_at_once")
+async def test_a_station_less_lock_listed_offline_at_the_start_becomes_unavailable(
+    hass: HomeAssistant, hass_storage: dict[str, Any], clouds: dict[str, FakeCloud]
+) -> None:
+    """The start's own device-list reads name the lock offline: no later change is needed."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    cloud.set_online_status(LOCK_SN, hub_status="0")
+    await set_up_account(hass, hass_storage, clouds, cloud)
+    shown = [lock_id(hass), battery_id(hass)]
+    await wait_until(lambda: [state_of(hass, e) for e in shown] == [STATE_UNAVAILABLE] * 2)
+
+
+@pytest.mark.usefixtures("accounts")
+async def test_one_offline_listing_leaves_the_lock_available(
+    hass: HomeAssistant, hass_storage: dict[str, Any], clouds: dict[str, FakeCloud]
+) -> None:
+    """A single device list naming the lock offline changes nothing: the library waits for
+    a second one."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass)
+
+    await list_online(entry, cloud, "0")
+    await hass.async_block_till_done()
+    assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
+    assert state_of(hass, battery_id(hass)) == "55"
+
+
+@pytest.mark.usefixtures("confirmed_at_once")
+@pytest.mark.parametrize("first_back", ["broker", "lock"])
+async def test_a_station_less_lock_needs_both_its_broker_connection_and_its_online_status(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+    first_back: str,
+) -> None:
+    """Broker connection down and listed offline: whichever comes back first, the lock stays
+    unavailable until the other is back too. The battery follows the online status alone."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    await start_fetch_done(hass)
+    lock, battery = lock_id(hass), battery_id(hass)
+
+    await broker_connection(hass, accounts[0], False, LOCK_SN)
+    await past_the_grace(hass)
+    assert [state_of(hass, e) for e in (lock, battery)] == [STATE_UNAVAILABLE, "55"]
+    await list_online(entry, cloud, "0")
+    await wait_until(lambda: state_of(hass, battery) == STATE_UNAVAILABLE)
+
+    if first_back == "broker":
+        await broker_connection(hass, accounts[0], True, LOCK_SN)
+        assert [state_of(hass, e) for e in (lock, battery)] == [STATE_UNAVAILABLE] * 2
+        await list_online(entry, cloud, "1")
+    else:
+        await list_online(entry, cloud, "1")
+        await wait_until(lambda: state_of(hass, battery) == "55")
+        assert state_of(hass, lock) == STATE_UNAVAILABLE
+        await broker_connection(hass, accounts[0], True, LOCK_SN)
+    await wait_until(
+        lambda: [state_of(hass, e) for e in (lock, battery)] == [HALockState.LOCKED, "55"]
+    )
 
 
 async def test_an_unload_within_the_grace_cancels_the_pending_unavailable_mark(
@@ -1974,3 +2074,78 @@ async def test_a_lock_whose_other_entity_goes_once_the_entry_unloads_is_not_adde
     assert served_by(lock_entry) == {LOCK_SN: "mqtt"}
     assert lock_entry_ids(hass) == [lock_entry.entry_id]
     assert hand_over_errors(caplog) == []
+
+
+@pytest.mark.usefixtures("accounts", "confirmed_at_once")
+async def test_an_offline_status_that_lands_while_the_entry_sets_up_shows(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lock and its battery sensor go unavailable for a status that lands after they are
+    added and before the router consumes events, without waiting for a later change."""
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    forward = hass.config_entries.async_forward_entry_setups
+    before: list[tuple[list[str | None], bool]] = []
+
+    async def forward_then_list(entry: Any, platforms: Any) -> None:
+        await forward(entry, platforms)
+        shown = [state_of(hass, e) for e in (lock_id(hass), battery_id(hass))]
+        before.append((shown, entry.runtime_data.router._consuming))
+        for _ in range(2):  # the second list confirms the first
+            await list_online(entry, cloud, "0")
+
+    monkeypatch.setattr(hass.config_entries, "async_forward_entry_setups", forward_then_list)
+    await set_up_account(hass, hass_storage, clouds, cloud)
+
+    [(shown, consuming)] = before
+    assert STATE_UNAVAILABLE not in shown
+    assert consuming is False
+    assert [state_of(hass, e) for e in (lock_id(hass), battery_id(hass))] == [STATE_UNAVAILABLE] * 2
+
+
+async def test_an_unloaded_entry_leaves_no_online_listener(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """The lock and its battery sensor listen on the online signal while loaded and not
+    after the unload."""
+    del accounts
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    signal = detections.lock_online_signal(entry.entry_id, LOCK_SN)
+    assert len(hass.data.get(DATA_DISPATCHER, {}).get(signal, {})) == 2
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not hass.data.get(DATA_DISPATCHER, {}).get(signal)
+
+
+@pytest.mark.usefixtures("accounts", "confirmed_at_once")
+async def test_a_lock_of_a_homebase_stays_available_when_the_list_names_it_offline(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    fake_station: FakeStation,
+) -> None:
+    """A lock paired to a station that keeps its session follows that session, not the
+    device list's online status."""
+    cloud = FakeCloud.for_stations(fake_station)
+    cloud.devices.append(wifi_lock(station_sn=fake_station.serial))
+    cloud.owner_ids[LOCK_SN] = SYNTHETIC.account_id
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    assert entry.runtime_data.coordinators[fake_station.serial].station.connected
+    shown = state_of(hass, lock_id(hass))
+    assert shown not in (None, STATE_UNAVAILABLE)
+
+    cloud.set_online_status(LOCK_SN, hub_status="0", device_status="0")
+    cloud.set_online_status(fake_station.serial, hub_status="0")
+    for _ in range(2):
+        await entry.runtime_data.eufy.async_refresh_cloud_state()
+    await hass.async_block_till_done()
+    assert entry.runtime_data.eufy.device_online(LOCK_SN) is None
+    assert state_of(hass, lock_id(hass)) == shown
