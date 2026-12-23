@@ -44,6 +44,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.util import dt as dt_util
 
 from eufy_home_security import (
     CommunicationError,
@@ -187,7 +188,10 @@ class RecordingMatcher:
                     # Let a detection already being matched finish first.
                     if not self._cameras.get(device_sn, 0):
                         try:
-                            rows = await station.async_list_recordings(device_sn, days=2, limit=1)
+                            # Today and the day before in Home Assistant's zone.
+                            rows = await station.async_list_recordings(
+                                device_sn, days=2, limit=1, zone=dt_util.get_default_time_zone()
+                            )
                         except CommunicationError as err:
                             _LOGGER.debug(
                                 "Recording activity of %s: listing failed (%s)",
