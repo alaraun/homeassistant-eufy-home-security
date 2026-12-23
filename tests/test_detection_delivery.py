@@ -23,6 +23,7 @@ from conftest import (
     advance_to_poll,
     configure_options,
     entity_id_for,
+    open_options_form,
     set_guard_mode,
     set_up_warm,
     setup_entry,
@@ -1273,7 +1274,7 @@ async def test_turning_the_repair_option_off_and_on_through_the_form(
     assert _issue(hass, entry) is not None
 
     for value in (False, True):
-        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await open_options_form(hass, entry)
         result = await configure_options(
             hass, result["flow_id"], {CONF_MODE_HOLDS_DETECTIONS_REPAIR: value}
         )

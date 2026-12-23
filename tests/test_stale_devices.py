@@ -13,7 +13,14 @@ from collections.abc import Callable
 from typing import Any, Final
 
 import pytest
-from conftest import add_entry, configure_options, entity_id_for, set_up_warm, setup_entry
+from conftest import (
+    add_entry,
+    configure_options,
+    entity_id_for,
+    open_options_form,
+    set_up_warm,
+    setup_entry,
+)
 from eufy_home_security import CommunicationError, EufySecurity, entity_unique_id
 from eufy_home_security.testing import SYNTHETIC, FakeCloud
 from homeassistant.config_entries import ConfigEntry
@@ -114,7 +121,7 @@ async def test_a_removed_sign_in_country_takes_its_devices_and_entities(
     ]
     assert ch_entities
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await open_options_form(hass, entry)
     await configure_options(hass, result["flow_id"], {CONF_EXTRA_COUNTRIES: []})
     await hass.async_block_till_done()
 
@@ -140,7 +147,7 @@ async def test_a_removed_country_goes_also_when_eufy_refuses_the_new_list(
     assert _device(hass, entry, CH_CAMERA_SN) is not None
     fake_cloud.call_errors = [CommunicationError("unreachable")]
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await open_options_form(hass, entry)
     await configure_options(hass, result["flow_id"], {CONF_EXTRA_COUNTRIES: []})
     await hass.async_block_till_done()
 

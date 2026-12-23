@@ -247,7 +247,9 @@ def clients(
         country: str | Sequence[str] = "",
         local_networks: Sequence[IPv4Network] | None = None,
         rtc: bool = False,
+        station_hosts: Mapping[str, str] | None = None,
     ) -> EufySecurity:
+        del station_hosts  # the fake stations answer on loopback only
         cloud = clouds[email]
         stamp_product_codes(cloud)
         station_map = inclusion.get(email)

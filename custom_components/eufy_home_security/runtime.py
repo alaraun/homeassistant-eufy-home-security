@@ -53,6 +53,7 @@ from . import errors
 from .const import (
     CONF_COUNTRY,
     CONF_EXTRA_COUNTRIES,
+    CONF_STATION_HOSTS,
     CONF_STATION_SESSIONS,
     DOMAIN,
     LOCK_MQTT_STOP_TIMEOUT_SECONDS,
@@ -306,6 +307,7 @@ def build_client(
     country: str | Sequence[str] = "",
     local_networks: Sequence[IPv4Network] | None = None,
     rtc: bool = False,
+    station_hosts: Mapping[str, str] | None = None,
 ) -> EufySecurity:
     """Build a ``EufySecurity`` on the account store: the single construction site.
 
@@ -330,6 +332,8 @@ def build_client(
     ``rtc`` builds the stations, cameras, doorbells and locks on their own included, that
     the eufy app reaches only over WebRTC (the entry's experimental option); a flow's
     client keeps the library default.
+    ``station_hosts`` is the fixed address per station serial (:func:`station_hosts`),
+    passed only by entry setup.
     """
     return EufySecurity(
         async_get_clientsession(hass),
@@ -344,7 +348,17 @@ def build_client(
         timezone=hass.config.time_zone,
         local_networks=local_networks,
         rtc=rtc,
+        station_hosts=station_hosts,
     )
+
+
+def station_hosts(options: Mapping[str, Any]) -> dict[str, str]:
+    """The fixed address per station serial the options store; empty when none is set.
+
+    A serial the entry no longer builds a station for is passed on too: the library
+    searches only the stations it builds.
+    """
+    return dict(options.get(CONF_STATION_HOSTS) or {})
 
 
 async def async_local_networks(hass: HomeAssistant) -> list[IPv4Network] | None:

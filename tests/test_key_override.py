@@ -49,7 +49,9 @@ from custom_components.eufy_home_security import errors, repairs, runtime
 from custom_components.eufy_home_security.const import (
     DOMAIN,
     ISSUE_KEY_REJECTED,
+    OPTIONS_ERROR_INVALID_STATION_HOST,
     OPTIONS_STEP_INIT,
+    OPTIONS_STEP_STATION_HOSTS,
 )
 
 _CIPHER_CALL: Final = f"cipher:{redact_serial(SYNTHETIC.station_sn)}"
@@ -426,19 +428,20 @@ def test_the_override_text_says_what_the_guide_asks() -> None:
 # ── removing it ─────────────────────────────────────────────────────────────
 
 
-async def test_the_options_offer_no_menu_without_an_override(
+async def test_without_an_override_the_options_menu_offers_no_removal(
     hass: HomeAssistant,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     misfiled_key: None,
 ) -> None:
-    """A rejected station without an override: the options open on their form."""
+    """A rejected station without an override: the menu holds the form and the address."""
     entry = await _set_up_rejected(hass, seed_warm_cache)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
 
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == OPTIONS_STEP_INIT
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "menu"
+    assert result["menu_options"] == [OPTIONS_STEP_INIT, OPTIONS_STEP_STATION_HOSTS]
     hass.config_entries.options.async_abort(result["flow_id"])
     await _unload(hass, entry)
 
@@ -454,8 +457,12 @@ async def test_with_an_override_the_options_open_on_a_menu_whose_first_item_is_t
     result = await hass.config_entries.options.async_init(entry.entry_id)
 
     assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "menu"
-    assert result["menu_options"] == [OPTIONS_STEP_INIT, "remove_key_override"]
+    assert result["step_id"] == "menu_key_override"
+    assert result["menu_options"] == [
+        OPTIONS_STEP_INIT,
+        OPTIONS_STEP_STATION_HOSTS,
+        "remove_key_override",
+    ]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": OPTIONS_STEP_INIT}
     )
@@ -641,12 +648,13 @@ async def test_the_remove_form_and_its_result_name_the_station(
 def test_every_options_step_and_abort_has_its_text() -> None:
     for name in _STRINGS:
         options = json.loads((_COMPONENT / name).read_text())["options"]
-        assert set(options["step"]["menu"]["menu_options"]) == {
+        assert set(options["step"]["menu_key_override"]["menu_options"]) == {
             OPTIONS_STEP_INIT,
+            OPTIONS_STEP_STATION_HOSTS,
             "remove_key_override",
         }, name
         assert set(options["step"]["remove_key_override"]["data"]) == {"station"}, name
-        assert set(options["error"]) == {"remove_failed"}, name
+        assert set(options["error"]) == {"remove_failed", OPTIONS_ERROR_INVALID_STATION_HOST}, name
         assert set(options["abort"]) == {
             "key_override_removed",
             "key_override_still_stored",

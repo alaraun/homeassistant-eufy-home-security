@@ -324,6 +324,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         country=runtime.login_countries(hass, entry.options),
         local_networks=await runtime.async_local_networks(hass),
         rtc=entry.options.get(CONF_WEBRTC_STATIONS, False) is True,
+        station_hosts=runtime.station_hosts(entry.options),
     )
     # The cloud push start, once setup has started it (below).
     push_start: list[asyncio.Task[None]] = []

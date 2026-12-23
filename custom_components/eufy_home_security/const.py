@@ -151,6 +151,17 @@ SESSION_PROBE_INTERVAL_SECONDS: Final = 6 * 60 * 60
 # constant is looked up under ``config.step`` by tests/test_packaging.py, and this
 # step lives under ``options.step``.
 OPTIONS_STEP_INIT: Final = "init"
+# A fixed IPv4 address per station serial (the library's ``station_hosts``), set in the
+# options flow's station address steps and absent while none is set. The library
+# searches that address instead of relying on the LAN broadcast. A change reloads the
+# entry.
+CONF_STATION_HOSTS: Final = "station_hosts"
+# The options flow's station address steps: pick a station, then its address.
+OPTIONS_STEP_STATION_HOSTS: Final = "station_hosts"
+OPTIONS_STEP_STATION_HOST: Final = "station_host"
+# The address form's error for a value that is no IPv4 unicast address. Not ``ERROR_*``:
+# tests/test_packaging.py looks those up under ``config.error``.
+OPTIONS_ERROR_INVALID_STATION_HOST: Final = "invalid_station_host"
 # The options form's collapsible sections, in form order; each holds the options
 # OPTIONS_SECTIONS in config_flow.py names. The options are stored flat.
 OPTIONS_SECTION_DETECTIONS: Final = "detections"
