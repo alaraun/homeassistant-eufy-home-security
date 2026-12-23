@@ -813,6 +813,9 @@
     "mode_actions_unsupported": {
       "message": "Nothing was sent for {target}: {reason}"
     },
+    "mode_actions_station_unsupported": {
+      "message": "{station} is not among the stations Home Assistant sets per-mode actions on ({reason}), so nothing was sent for {target}."
+    },
     "mode_actions_invalid": {
       "message": "These actions cannot be set together, so nothing was sent: {reason}"
     },
@@ -1300,7 +1303,7 @@
     },
     "set_mode_actions": {
       "name": "Set mode actions",
-      "description": "Turns the per-mode actions of cameras, doorbells and sensors on or off: what each device does when it detects something in a security mode, as the HomeBase card and the eufy app's mode editor set them. An action left out stays as it is. Nothing is sent unless every target takes every action given.",
+      "description": "Turns the per-mode actions of cameras, doorbells and sensors on or off: what each device does when it detects something in a security mode, as the HomeBase card and the eufy app's mode editor set them. An action left out stays as it is. Every target is checked first, and nothing is sent unless all pass; targets on several stations are then written one station at a time, and a station that fails stops the call there.",
       "fields": {
         "mode": {
           "name": "Mode",

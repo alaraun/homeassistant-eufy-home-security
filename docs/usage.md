@@ -547,18 +547,19 @@ actions:
   motion** off also turns that sensor's Notification and HomeBase alarm off, and asking
   for either on in the same call is refused.
 - Every target and action is checked first: an unknown mode, a device without per-mode
-  actions (a HomeBase, a lock, a keypad) or an action a device does not have refuses the
-  whole call, and nothing is sent. The error names the device and its actions.
+  actions (a HomeBase, a lock, a keypad), an action a device does not have or a device
+  on a station the library sets no per-mode actions on (below) refuses the whole call,
+  and nothing is sent. The error names the device and its actions.
 - Each station's mode is read, written once for all its targets and checked by reading
   it back; the error names a device whose change does not show. Targets on several
-  stations are written one station after another, and a failure stops there: the
-  stations before it keep their change.
+  stations are written one station after another, and a failure a station reports
+  during its write stops there: the stations before it keep their change.
 - The library sets per-mode actions only on stations whose mode settings it knows from
   the eufy app: the HomeBase, HomeBase E, HomeBase 2, HomeBase 3 and HomeBase Mini, the
   MiniBase Chime, the Wi-Fi Doorbell Chime and Chime 2, and the Repeater. On other
   stations (the HomeBase S1, the MindBase, the network video recorders), and on a camera
   without a HomeBase, which is its own station (such as a T8400), the action is refused
-  with the library's reason and nothing is sent.
+  with the library's reason and nothing is sent, also to the other targets of the call.
 - The library's table write is verified on a HomeBase 3 and declared from the eufy app
   on the other stations; this action is not tested on hardware.
 

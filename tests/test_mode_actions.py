@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Final
 
 import pytest
@@ -22,12 +24,19 @@ from eufy_home_security import (
     GuardMode,
     KeyRejectedError,
     Station,
+    StationFeature,
     StationUnreachableError,
     UnsupportedConnInitError,
     UnsupportedError,
     redact_serial,
 )
-from eufy_home_security.devices import MODE_ACTION_FLAGS, MODE_ACTION_LABELS
+from eufy_home_security.devices import (
+    MODE_ACTION_FLAGS,
+    MODE_ACTION_LABELS,
+    Evidence,
+    Support,
+    config_support,
+)
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.testing import (
     SYNTHETIC,
@@ -44,6 +53,7 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.eufy_home_security import mode_actions
 from custom_components.eufy_home_security.const import ATTR_MODE, DOMAIN, SERVICE_SET_MODE_ACTIONS
+from custom_components.eufy_home_security.settings_layout import resolve_device
 
 _COMPONENT: Final = Path(__file__).parents[1] / "custom_components" / DOMAIN
 _CAMERA_ACTION_AWAY: Final = "camera_action_away"
@@ -53,6 +63,11 @@ _RECORD_NOTIFY: Final = 9
 STANDALONE_SN: Final = "T8400P0000000001"
 # A T8214 doorbell on its own.
 STANDALONE_DOORBELL_SN: Final = "T8214P0000000001"
+# The device id of a target on a second station (``_other_station``).
+_OTHER_ID: Final = "other-station-device"
+# A second HomeBase 2, and a T8400 on its own, as stand-in second stations.
+_OTHER_HOMEBASE_SN: Final = "T8010P0000000009"
+_OTHER_STANDALONE_SN: Final = "T8400P0000000009"
 
 
 def _device_id(hass: HomeAssistant, serial: str) -> str:
@@ -561,12 +576,18 @@ class TestStandaloneCamera:
         built_clients: list[EufySecurity],
         seed_warm_cache: Callable[..., None],
     ) -> None:
+        """Once the library grades the camera's mode tables (here a stand-in grade), the
+        write names the camera's own serial on its own station."""
         calls: list[tuple[str, Any, dict[str, Any]]] = []
 
         async def record(self: Station, mode: Any, changes: Any, **kwargs: Any) -> None:
             calls.append((self.serial, mode, dict(changes)))
 
+        def declared(self: Station, feature: StationFeature) -> Evidence:
+            return Evidence(Support.DECLARED, "stand-in grade")
+
         monkeypatch.setattr(Station, "async_set_mode_actions", record)
+        monkeypatch.setattr(Station, "config_support", declared)
         await set_up_warm(hass, seed_warm_cache)
 
         await _call(
@@ -582,8 +603,8 @@ class TestStandaloneCamera:
         built_clients: list[EufySecurity],
         seed_warm_cache: Callable[..., None],
     ) -> None:
-        """The library grades no mode tables for a standalone T8400: refused before
-        sending, the reason shown, the camera named by its HA name."""
+        """The library grades no mode tables for a standalone T8400: refused before the
+        library is called, its reason shown, the camera named by its HA name."""
         await set_up_warm(hass, seed_warm_cache)
 
         with pytest.raises(ServiceValidationError) as err:
@@ -594,10 +615,11 @@ class TestStandaloneCamera:
                 notification=False,
             )
 
-        assert err.value.translation_key == "mode_actions_unsupported"
+        assert err.value.translation_key == "mode_actions_station_unsupported"
         placeholders = err.value.translation_placeholders or {}
+        assert placeholders["station"] == _name(hass, STANDALONE_SN)
         assert placeholders["target"] == f"the Home actions of {_name(hass, STANDALONE_SN)}"
-        assert "mode_tables" in placeholders["reason"]
+        assert placeholders["reason"] == "T8400 is not a station model on record"
         assert fake_station.mode_tables_received == []
         _no_serial(json.dumps(placeholders), STANDALONE_SN)
 
@@ -654,6 +676,102 @@ class TestStandaloneDoorbell:
         assert err.value.translation_key == "mode_actions_flag_unsupported"
         placeholders = err.value.translation_placeholders or {}
         assert placeholders["offered"] == "record, notification, report_monitor_center"
+
+
+# ── targets on two stations ──────────────────────────────────────────────────
+
+
+def _record_writes(
+    monkeypatch: pytest.MonkeyPatch, calls: list[Any], err: Exception | None = None
+) -> None:
+    """Each ``Station.async_set_mode_actions`` appends (station serial, mode) to ``calls``
+    and raises ``err``; nothing reaches the fake station."""
+
+    async def write(self: Station, mode: Any, changes: Any, **_: Any) -> None:
+        calls.append((self.serial, mode))
+        if err is not None:
+            raise err
+
+    monkeypatch.setattr(Station, "async_set_mode_actions", write)
+
+
+def _other_station(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    calls: list[Any],
+    serial: str,
+    *,
+    config: bool = True,
+) -> None:
+    """``_OTHER_ID`` resolves to a target on a second station ``serial`` that appends
+    (serial, mode) to ``calls`` on a write. The fixtures run one fake station, so this is
+    a stand-in sharing the camera's device data: a HomeBase with the camera paired, or for
+    a T8400 serial the camera itself as its own station. Its mode tables are graded by the
+    library's ``config_support`` for its model; ``config`` False: no mode names known."""
+    real = resolve_device(hass, _device_id(hass, SYNTHETIC.camera_sn))
+    standalone = serial.startswith("T8400")
+
+    async def write(mode: Any, changes: Any, **_: Any) -> None:
+        calls.append((serial, mode))
+
+    station = SimpleNamespace(
+        serial=serial,
+        name="Indoor" if standalone else "Other",
+        sub_devices=real.station.sub_devices,
+        devices=real.station.devices,
+        device=SimpleNamespace(device_type=30) if standalone else real.station.device,
+        connects_on_demand=False,
+        async_set_mode_actions=write,
+        config_support=lambda feature: config_support(serial[:5], feature),
+    )
+    coordinator = SimpleNamespace(
+        hass=hass,
+        config_entry=real.entry,
+        station=station,
+        station_config=real.coordinator.station_config if config else None,
+    )
+    other = replace(
+        real,
+        coordinator=coordinator,  # type: ignore[arg-type]
+        device_sn=None if standalone else real.device_sn,
+    )
+
+    def resolve(hass_: HomeAssistant, device_id: str) -> Any:
+        return other if device_id == _OTHER_ID else resolve_device(hass_, device_id)
+
+    monkeypatch.setattr(mode_actions, "resolve_device", resolve)
+
+
+async def test_a_station_without_mode_tables_refuses_the_call_before_any_write(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A HomeBase camera and a T8400 on its own in one call: the library grades the
+    T8400's mode tables unknown, so the call is refused naming it and the library's
+    reason, and the HomeBase is not written either."""
+    await set_up_warm(hass, seed_warm_cache)
+    calls: list[Any] = []
+    _record_writes(monkeypatch, calls)
+    _other_station(hass, monkeypatch, calls, _OTHER_STANDALONE_SN)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(
+            hass,
+            {ATTR_DEVICE_ID: [_device_id(hass, SYNTHETIC.camera_sn), _OTHER_ID]},
+            mode="home",
+            notification=False,
+        )
+
+    assert err.value.translation_key == "mode_actions_station_unsupported"
+    placeholders = err.value.translation_placeholders or {}
+    assert placeholders["station"] == "Indoor"
+    assert placeholders["target"] == "the Home actions of Indoor"
+    assert "T8400 is not a station model on record" in placeholders["reason"]
+    assert calls == []
+    _no_serial(json.dumps(placeholders), _OTHER_STANDALONE_SN)
 
 
 # ── the action's description ─────────────────────────────────────────────────

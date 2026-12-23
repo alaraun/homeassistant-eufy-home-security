@@ -835,6 +835,8 @@ EXC_MODE_ACTIONS_FLAG_UNSUPPORTED: Final = "mode_actions_flag_unsupported"
 EXC_MODE_ACTIONS_MODE_UNKNOWN: Final = "mode_actions_mode_unknown"
 # The library refused before sending (``UnsupportedError``: its reason).
 EXC_MODE_ACTIONS_UNSUPPORTED: Final = "mode_actions_unsupported"
+# A station whose mode tables the library grades unknown (its reason); nothing was sent.
+EXC_MODE_ACTIONS_STATION_UNSUPPORTED: Final = "mode_actions_station_unsupported"
 # Flags that clash in one write (``ValueError``: its reason); nothing was sent.
 EXC_MODE_ACTIONS_INVALID: Final = "mode_actions_invalid"
 # The read-back does not show the write (``CommandNotAppliedError``: its reason).

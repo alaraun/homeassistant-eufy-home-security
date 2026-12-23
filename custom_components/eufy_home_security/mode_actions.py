@@ -5,13 +5,15 @@ refused). ``mode`` is a mode id (``home``, ``away``, ``custom_1``...) or the nam
 station's Security mode select shows for it; an id wins over a name. Each action flag is
 a field of its own, named as the library names it (``MODE_ACTION_FLAGS``); a flag left out
 is unchanged. A flag the device does not have (``homebase.action_flags``, as the HomeBase
-card lists them) is refused before anything is sent, as is every check of every target:
-nothing is written unless the whole call is valid.
+card lists them) is refused before anything is sent, as is a station whose mode tables
+the library grades unknown in ``config_support(MODE_TABLES)``, the grade it refuses a
+write on (every standalone camera): ``mode_actions_station_unsupported``. Nothing is
+written unless every target of the call passes every check.
 
 One ``Station.async_set_mode_actions`` per station (a paired device's HomeBase, a
 standalone camera itself), in the order the targets name them: the library reads the
-mode's table fresh, writes it once and confirms it by read-back. A failure stops the
-call; a station written before it keeps its write.
+mode's table fresh, writes it once and confirms it by read-back. A failure the library
+reports during a write stops the call; a station written before it keeps its write.
 
 Errors: ``UnsupportedConnInitError`` -> ``connection_unsupported``; ``ValueError`` (flags
 that clash) -> ``mode_actions_invalid``; ``AccountRejectedError`` and ``CameraWakeError`` as
@@ -48,11 +50,12 @@ from eufy_home_security import (
     DeviceTimeoutError,
     EufySecurityError,
     GuardMode,
+    StationFeature,
     UnsupportedConnInitError,
     UnsupportedError,
     guard_mode_label,
 )
-from eufy_home_security.devices import MODE_ACTION_FLAGS
+from eufy_home_security.devices import MODE_ACTION_FLAGS, Support
 
 from . import errors
 from .const import (
@@ -68,6 +71,7 @@ from .const import (
     EXC_MODE_ACTIONS_NO_TARGET,
     EXC_MODE_ACTIONS_NOT_APPLIED,
     EXC_MODE_ACTIONS_REJECTED,
+    EXC_MODE_ACTIONS_STATION_UNSUPPORTED,
     EXC_MODE_ACTIONS_UNCONFIRMED,
     EXC_MODE_ACTIONS_UNSUPPORTED,
     SERVICE_SET_MODE_ACTIONS,
@@ -188,6 +192,25 @@ def _check_flags(target: ResolvedDevice, flags: Mapping[str, bool]) -> None:
         )
 
 
+def _what(write: _StationWrite) -> str:
+    """How a message names a station's part of the call: the mode's actions of its
+    targets."""
+    return f"the {mode_name(write.first, write.mode)} actions of {', '.join(write.names)}"
+
+
+def _check_station(hass: HomeAssistant, write: _StationWrite) -> None:
+    """``mode_actions_station_unsupported`` with the library's reason for a station whose
+    mode tables it grades unknown: it would refuse that write before sending."""
+    evidence = write.first.station.config_support(StationFeature.MODE_TABLES)
+    if evidence.support is Support.UNKNOWN:
+        raise _refused(
+            EXC_MODE_ACTIONS_STATION_UNSUPPORTED,
+            station=errors.station_display_name(write.first.coordinator),
+            target=_what(write),
+            reason=name_devices(hass, write.first, evidence.source),
+        )
+
+
 def _plan(
     hass: HomeAssistant, device_ids: Iterable[str], text: str, flags: Mapping[str, bool]
 ) -> list[_StationWrite]:
@@ -206,6 +229,8 @@ def _plan(
             writes[station_sn] = write
         write.changes[target.serial] = dict(flags)
         write.names.append(_name(target))
+    for write in writes.values():
+        _check_station(hass, write)
     return list(writes.values())
 
 
@@ -217,7 +242,7 @@ def write_failed(
     target = write.first
     coordinator = target.coordinator
     station = errors.station_display_name(coordinator)
-    what = f"the {mode_name(target, write.mode)} actions of {', '.join(write.names)}"
+    what = _what(write)
     if isinstance(err, UnsupportedConnInitError):
         return errors.station_connection_unsupported(coordinator)
     reason = name_devices(hass, target, str(err), err.device_sns)
