@@ -21,12 +21,12 @@ finished and stored by ``history.EventHistory.async_save_clip``:
   again marks a new moment. Older recordings are fetched one by one on request
   (``station_recordings.py``).
 - **What.** A pass lists the station's recordings since the newest one stored (with a
-  margin, so one left unsettled or failed is listed again), keeps the settled rows
-  not stored yet, and downloads them oldest first, one at a time. It lists one
-  host-local day per request (the library's days), oldest first, the whole day (rows
-  before the pass's start dropped here), and stores a day's rows before asking the
-  next, so each request stays within ``LIST_TIMEOUT_SECONDS`` on a slow station and a
-  pass that stops resumes at the last day it finished or the day it stopped on.
+  margin, so one left unsettled or failed is listed again), keeps the settled rows not
+  stored yet, and downloads them oldest first, one at a time. It lists one day of Home
+  Assistant's time zone per request, oldest first, the whole day (rows before the pass's
+  start dropped here), and stores a day's rows before asking the next, so each request
+  stays within ``LIST_TIMEOUT_SECONDS`` on a slow station and a pass that stops resumes
+  at the last day it finished or the day it stopped on.
 - **Names.** A recording whose detection's still was written takes that still's stamp
   and kind (the history notes them per camera and ``record_id``), so a browser pairs
   the two by name; any other is named by the recording's start, kind ``event``. A
@@ -719,15 +719,17 @@ class RecordingManager:
         sync.stats.last_pass = dt_util.utcnow().isoformat(timespec="seconds")
         since = self._since(sync)
         running: list[HistoryRecord] = []
-        days = _host_days(since)
+        zone = dt_util.get_default_time_zone()
+        days = _local_days(since)
         for day in days:
             back = (days[-1] - day).days + 1
             try:
-                # One whole day (the station's own day, which a host zone behind the
-                # station's starts before host midnight), bounded as a request's listing
-                # is; a hung day ends the pass, the next pass starts at it again.
+                # One whole day (the station's own day, which starts before Home
+                # Assistant's midnight where its zone is behind the station's), counted in
+                # Home Assistant's zone, bounded as a request's listing is; a hung day
+                # ends the pass, the next pass starts at it again.
                 async with asyncio.timeout(LIST_TIMEOUT_SECONDS):
-                    rows = await station.async_list_recordings(days=back, until=day)
+                    rows = await station.async_list_recordings(days=back, until=day, zone=zone)
             except (EufySecurityError, TimeoutError) as err:
                 sync.stats.last_error = type(err).__name__
                 _LOGGER.debug(
@@ -771,7 +773,7 @@ class RecordingManager:
             # A stop after this day lists it again, not the days before it, unless a
             # recording listed so far still runs.
             if not running:
-                reached = min(_host_day_start(day), now - _SINCE_MARGIN)
+                reached = min(dt_util.start_of_local_day(day), now - _SINCE_MARGIN)
                 sync.watermark = max(sync.watermark or since, reached)
                 self._stored.relist_reached(station.serial, reached)
         sync.watermark = min(
@@ -931,16 +933,11 @@ def _clip_seconds(station: Station, device_sn: str | None) -> float:
     return RECORDING_DEFAULT_CLIP_SECONDS
 
 
-def _host_days(since: datetime) -> list[date]:
-    """The host-local days from ``since``'s through today, oldest first: the days the
-    library lists by."""
-    first, today = since.astimezone().date(), datetime.now().astimezone().date()
+def _local_days(since: datetime) -> list[date]:
+    """Home Assistant's days from ``since``'s through today, oldest first: the days a pass
+    lists by."""
+    first, today = dt_util.as_local(since).date(), dt_util.now().date()
     return [first + timedelta(days=n) for n in range((today - first).days + 1)]
-
-
-def _host_day_start(day: date) -> datetime:
-    """The start of the host-local ``day``, aware."""
-    return datetime(day.year, day.month, day.day).astimezone()
 
 
 def _plain(name: str) -> bool:

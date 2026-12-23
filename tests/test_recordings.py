@@ -15,7 +15,7 @@ import json
 import logging
 import time
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -63,6 +63,7 @@ from pytest_homeassistant.typing import (
     ClientSessionGenerator,
     WebSocketGenerator,
 )
+from zones import ZONE_CELLS, ZONE_IDS, offset_text, one_zone, place_zones  # noqa: F401
 
 from custom_components.eufy_home_security import errors, history, recordings, station_recordings
 from custom_components.eufy_home_security.const import (
@@ -75,6 +76,9 @@ from custom_components.eufy_home_security.const import (
     RECORDING_SYNC_FIRST_DELAY_SECONDS,
     RECORDING_SYNC_INTERVAL_SECONDS,
 )
+
+# Home Assistant's zone and the host's are one unless a test sets them apart.
+pytestmark = pytest.mark.usefixtures("one_zone")
 
 CAMERA_NAME: Final = "Front"
 # A history row's record id: its day (YYYYMMDD) times 100000 plus a sequence.
@@ -1025,9 +1029,9 @@ def _record_listings(monkeypatch: pytest.MonkeyPatch) -> list[tuple[date, int]]:
     return calls
 
 
-def _host_days(since: datetime) -> list[date]:
-    """Every host-local day from ``since``'s to today."""
-    day, today = since.astimezone().date(), datetime.now().astimezone().date()
+def _local_days(since: datetime) -> list[date]:
+    """Every day of Home Assistant's zone from ``since``'s to today."""
+    day, today = dt_util.as_local(since).date(), dt_util.now().date()
     return [day + timedelta(days=n) for n in range((today - day).days + 1)]
 
 
@@ -1039,7 +1043,7 @@ async def test_a_backlog_is_listed_one_day_at_a_time_oldest_first(
     hass_storage: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each listing asks one whole host-local day, oldest first, and that day's
+    """Each listing asks one whole day of Home Assistant's zone, oldest first, and that day's
     recordings are stored before the next day is asked, so no request covers the whole
     backlog; a row of the first day before the pass's start is not copied."""
     downloads = _count_downloads(monkeypatch)
@@ -1054,7 +1058,7 @@ async def test_a_backlog_is_listed_one_day_at_a_time_oldest_first(
 
     await _first_pass(hass, entry)
 
-    days = _host_days(since)
+    days = _local_days(since)
     assert calls == [(day, (days[-1] - day).days + 1) for day in days]
     by_start = sorted(rows, key=_started)
     assert downloads == [row["record_id"] for row in by_start]
@@ -1078,7 +1082,7 @@ async def test_a_day_that_never_answers_ends_the_pass_and_the_next_pass_starts_a
     rows = [_row(n + 1, started=noon - timedelta(days=n) + timedelta(hours=1)) for n in (2, 1)]
     rows.append(_row(9, started=datetime.now().astimezone() - timedelta(minutes=10)))
     fake_station.rows = list(reversed(rows))
-    hung = _host_days(since)[1]
+    hung = _local_days(since)[1]
     hang = True
     bounds = _hang_listings(monkeypatch, lambda kwargs: hang and kwargs["until"] == hung)
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON, hass_storage, since=since)
@@ -1091,13 +1095,13 @@ async def test_a_day_that_never_answers_ends_the_pass_and_the_next_pass_starts_a
     assert stats["last_error"] == "TimeoutError"
     assert downloads == [rows[0]["record_id"]]
     # The hung day never reaches the recorder below the hang.
-    assert [until for until, _days in calls] == _host_days(since)[:1]
+    assert [until for until, _days in calls] == _local_days(since)[:1]
 
     hang = False
     calls.clear()
     await _pass(hass, entry, RECORDING_SYNC_INTERVAL_SECONDS + 1)
 
-    assert [until for until, _days in calls[:2]] == [_host_days(since)[0], hung]
+    assert [until for until, _days in calls[:2]] == [_local_days(since)[0], hung]
     assert downloads == [row["record_id"] for row in sorted(rows, key=_started)]
     await _unload(hass, entry)
 
@@ -1118,7 +1122,7 @@ async def test_the_listing_point_of_dropped_cut_give_ups_moves_on_with_each_fini
     calls = _record_listings(monkeypatch)
     noon = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
     since = noon - timedelta(days=3)
-    days = _host_days(since)
+    days = _local_days(since)
     cut, second, third = (
         _row(n + 1, started=noon - timedelta(days=3 - n) + timedelta(hours=1)) for n in range(3)
     )
@@ -1161,7 +1165,7 @@ async def test_the_listing_point_of_dropped_cut_give_ups_moves_on_with_each_fini
 
     assert [until for until, _days in calls] == days[:2]
     stored_recordings = _manager(entry)._stored
-    relist = recordings._host_day_start(days[1])
+    relist = dt_util.start_of_local_day(days[1])
     assert stored_recordings.relist_from(SYNTHETIC.station_sn) == relist
 
     hang = False
@@ -1189,7 +1193,7 @@ async def test_a_recording_still_running_on_an_earlier_day_keeps_the_next_pass_t
     since = noon - timedelta(days=2)
     long_running = _row(1, started=since + timedelta(hours=1), length_s=3 * 86_400)
     fake_station.rows = [long_running]
-    days = _host_days(since)
+    days = _local_days(since)
     hang = True
     bounds = _hang_listings(monkeypatch, lambda kwargs: hang and kwargs["until"] == days[-1])
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON, hass_storage, since=since)
@@ -1220,7 +1224,7 @@ async def test_a_failed_day_after_a_running_recording_still_follows_it_up(
     started = since + timedelta(hours=1)
     ends_soon = int((datetime.now().astimezone() - started).total_seconds()) + 60
     fake_station.rows = [_row(1, started=started, length_s=ends_soon)]
-    today = _host_days(since)[-1]
+    today = _local_days(since)[-1]
     real = Station.async_list_recordings
 
     async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
@@ -1239,16 +1243,6 @@ async def test_a_failed_day_after_a_running_recording_still_follows_it_up(
     await _unload(hass, entry)
 
 
-@pytest.fixture
-def host_utc(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """The host's local zone is UTC for the test."""
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
-
-
 def _station_row(counter: int, local: datetime, offset: str) -> dict[str, Any]:
     """A row in the station's local time ``local`` (naive) with its ``time_zone``."""
     return {
@@ -1262,8 +1256,7 @@ def _station_row(counter: int, local: datetime, offset: str) -> dict[str, Any]:
     }
 
 
-@pytest.mark.usefixtures("host_utc")
-async def test_a_recording_early_in_a_station_day_ahead_of_the_host_is_copied(
+async def test_a_recording_early_in_a_station_day_ahead_of_home_assistant_is_copied(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
@@ -1271,8 +1264,10 @@ async def test_a_recording_early_in_a_station_day_ahead_of_the_host_is_copied(
     hass_storage: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A station two hours ahead of the host: its day starts before host midnight, and a
-    recording at 00:30 station time on an earlier day of the backlog is still copied."""
+    """A station two hours ahead of Home Assistant: its day starts before Home Assistant's
+    midnight, and a recording at 00:30 station time on an earlier day of the backlog is
+    still copied."""
+    await hass.config.async_set_time_zone("UTC")
     downloads = _count_downloads(monkeypatch)
     midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
     since = (datetime.now(UTC) - timedelta(days=3)).replace(
@@ -1286,6 +1281,66 @@ async def test_a_recording_early_in_a_station_day_ahead_of_the_host_is_copied(
     await _first_pass(hass, entry)
 
     assert downloads == [early["record_id"], later["record_id"]]
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(("ha_hour", "host"), ZONE_CELLS, ids=ZONE_IDS)
+async def test_a_pass_lists_home_assistants_days_whatever_the_hosts_zone(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    ha_hour: int,
+    host: tuple[int, int],
+) -> None:
+    """A pass lists Home Assistant's days from its start through Home Assistant's today,
+    each in Home Assistant's zone, and copies a recording of that today."""
+    ha_day, _host_day, offset = await place_zones(hass, ha_hour, host)
+    downloads = _count_downloads(monkeypatch)
+    calls = _record_listings(monkeypatch)
+    day_before = ha_day - timedelta(days=1)
+    since = dt_util.start_of_local_day(day_before)
+    # The station's wall time is Home Assistant's.
+    wall = since.replace(tzinfo=None)
+    zone = offset_text(offset)
+    earlier = _station_row(1, wall + timedelta(hours=12), zone)
+    today = _station_row(2, wall + timedelta(days=1, minutes=5), zone)
+    fake_station.rows = [today, earlier]
+    entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON, hass_storage, since=since)
+
+    await _first_pass(hass, entry)
+
+    assert calls == [(day_before, 2), (ha_day, 1)]
+    assert downloads == [earlier["record_id"], today["record_id"]]
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(("ha_hour", "host"), ZONE_CELLS, ids=ZONE_IDS)
+async def test_a_pass_that_stops_resumes_at_the_start_of_home_assistants_day(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    ha_hour: int,
+    host: tuple[int, int],
+) -> None:
+    """A pass that stops at today's listing resumes at the start of the last day it
+    finished, that day's midnight in Home Assistant's zone."""
+    ha_day, _host_day, _offset = await place_zones(hass, ha_hour, host)
+    day_before = ha_day - timedelta(days=1)
+    since = dt_util.start_of_local_day(day_before - timedelta(days=1)) + timedelta(hours=12)
+    bounds = _hang_listings(monkeypatch, lambda kwargs: kwargs["until"] == ha_day)
+    entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON, hass_storage, since=since)
+
+    await _first_pass(hass, entry)
+
+    assert bounds == [recordings.LIST_TIMEOUT_SECONDS]
+    sync = _manager(entry)._syncs[SYNTHETIC.station_sn]
+    assert sync.watermark == dt_util.start_of_local_day(day_before)
     await _unload(hass, entry)
 
 
