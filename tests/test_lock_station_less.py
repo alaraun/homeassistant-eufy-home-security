@@ -386,12 +386,16 @@ def state_attributes(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
     return dict(state.attributes)
 
 
-async def start_fetch_done(hass: HomeAssistant, cloud: FakeCloud) -> None:
-    """Wait for the device-list fetch the library starts beside the stations for a lock
-    no station serves (a library task Home Assistant does not track)."""
-    async with asyncio.timeout(5):
-        while "houses" not in cloud.calls:
-            await asyncio.sleep(0.01)
+async def start_fetch_done(hass: HomeAssistant) -> None:
+    """Wait until every lock shows the state of the device-list fetch the library starts
+    beside the stations for a lock no station serves (a library task Home Assistant does
+    not track). The library applies the list some time after its last cloud call."""
+
+    def shown() -> bool:
+        states = [hass.states.get(row.entity_id) for row in lock_entities(hass)]
+        return bool(states) and all(s is not None and s.state != STATE_UNKNOWN for s in states)
+
+    await wait_until(shown)
     await hass.async_block_till_done()
 
 
@@ -406,7 +410,7 @@ async def test_a_station_less_lock_is_a_lock_on_a_device_of_its_own(
     start of a warm start whose cache holds no lock state, and its copy shows."""
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
     entry = await set_up_account(hass, hass_storage, clouds, cloud)
-    await start_fetch_done(hass, cloud)
+    await start_fetch_done(hass)
 
     assert served_by(entry) == {LOCK_SN: "mqtt"}
     assert entry.runtime_data.eufy.skipped_devices == ()
@@ -732,7 +736,7 @@ async def test_disabling_a_station_less_wifi_lock_served_over_mqtt_reloads_nothi
     del accounts
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
     entry = await set_up_account(hass, hass_storage, clouds, cloud)
-    await start_fetch_done(hass, cloud)
+    await start_fetch_done(hass)
     assert entry.runtime_data.mqtt_locks == (LOCK_SN,)
     assert not entry.runtime_data.eufy.listed_devices[LOCK_SN].is_standalone
     reloads: list[str] = []
@@ -797,7 +801,7 @@ async def test_the_lock_is_available_and_a_command_while_its_connection_is_down_
     library's refusal, mapped, not a silent skip, and leaves the shown state as it was."""
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
     await set_up_account(hass, hass_storage, clouds, cloud)
-    await start_fetch_done(hass, cloud)
+    await start_fetch_done(hass)
 
     shown = state_of(hass, lock_id(hass))
     assert shown == HALockState.LOCKED
@@ -816,7 +820,7 @@ async def set_up_lock(
     """The station-less lock's entry, set up warm, its start fetch landed."""
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
     entry = await set_up_account(hass, hass_storage, clouds, cloud)
-    await start_fetch_done(hass, cloud)
+    await start_fetch_done(hass)
     return entry
 
 
@@ -913,7 +917,7 @@ async def test_one_broker_change_naming_two_locks_reaches_both(
         SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock(), wifi_lock(SECOND_LOCK_SN)
     )
     await set_up_account(hass, hass_storage, clouds, cloud)
-    await start_fetch_done(hass, cloud)
+    await start_fetch_done(hass)
     both = [lock_id(hass), lock_id(hass, SECOND_LOCK_SN)]
     assert [state_of(hass, e) for e in both] == [HALockState.LOCKED] * 2
 
@@ -1101,7 +1105,7 @@ async def test_a_station_less_lock_shows_its_battery_level_and_keeps_it_over_a_r
     del accounts
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
     entry = await set_up_account(hass, hass_storage, clouds, cloud)
-    await start_fetch_done(hass, cloud)
+    await start_fetch_done(hass)
 
     entity_id = battery_id(hass)
     assert state_of(hass, entity_id) == "55"
@@ -1135,7 +1139,7 @@ async def test_a_station_less_lock_that_reported_no_level_shows_unknown(
     del accounts
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
     await set_up_account(hass, hass_storage, clouds, cloud)
-    await start_fetch_done(hass, cloud)
+    await start_fetch_done(hass)
 
     assert state_of(hass, battery_id(hass)) == STATE_UNKNOWN
 
@@ -1162,6 +1166,7 @@ async def test_a_station_less_lock_the_library_gives_no_battery_gets_no_battery_
         clouds,
         lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55")),
     )
+    await start_fetch_done(hass)
 
     assert state_of(hass, lock_id(hass)) == HALockState.LOCKED
     unique_id = entity_unique_id(LOCK_SN, BATTERY_KEY)
@@ -1201,6 +1206,7 @@ async def test_the_battery_sensor_follows_the_locks_report_over_the_broker(
         assert isinstance(account, EufyMqttAccount)
         await account.async_wait_connected(5)
         await broker.wait_for(lambda: any(t.endswith("/res") for _, t, _ in broker.subscriptions))
+        await start_fetch_done(hass)
         assert state_of(hass, battery_id(hass)) == "55"
 
         await lock.async_report(4)
@@ -1228,7 +1234,7 @@ async def test_a_station_less_lock_with_an_unknown_battery_rule_gets_a_battery_s
     monkeypatch.setattr(EufySecurity, "has_battery", unknown)
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
     await set_up_account(hass, hass_storage, clouds, cloud)
-    await start_fetch_done(hass, cloud)
+    await start_fetch_done(hass)
 
     assert state_of(hass, battery_id(hass)) == "55"
 
@@ -1264,7 +1270,7 @@ async def test_a_battery_sensor_of_a_lock_the_list_no_longer_names_shows_unknown
     del accounts
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
     entry = await set_up_account(hass, hass_storage, clouds, cloud)
-    await start_fetch_done(hass, cloud)
+    await start_fetch_done(hass)
     assert state_of(hass, battery_id(hass)) == "55"
 
     def gone(self: EufySecurity, device_sn: str) -> None:
