@@ -1,8 +1,9 @@
 """The ``set_mode_actions`` action: turn a guard mode's per-device actions on or off.
 
-Targets cameras, doorbells and sensors by device or entity (areas, floors and labels are
-refused). ``mode`` is a mode id (``home``, ``away``, ``custom_1``...) or the name the
-station's Security mode select shows for it; an id wins over a name. Each action flag is
+Targets cameras, doorbells and sensors by device or entity (areas, floors, labels, ``all``
+and ``none`` are refused). ``mode`` is a mode id (``home``, ``away``, ``custom_1``...) or the
+name the station's Security mode select shows for it; an id wins over a name, and a mode
+without per-device actions (Off, Schedule...) is refused. Each action flag is
 a field of its own, named as the library names it (``MODE_ACTION_FLAGS``); a flag left out
 is unchanged. A flag the device does not have (``homebase.action_flags``, as the HomeBase
 card lists them) is refused before anything is sent, as is a station whose mode tables
