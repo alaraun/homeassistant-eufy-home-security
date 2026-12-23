@@ -2526,9 +2526,10 @@ def _ignored(device_sn: str, reason: str) -> None:
 def _station_local_time(value: str | None) -> datetime | None:
     """A history record's ``start_time`` as an aware time; None when it does not parse.
 
-    The station writes it in its own local time with no zone, and the library picks
-    the history day by the host's local date (``Station._newest_camera_record``), so
-    it is read in Home Assistant's configured zone. The value is never logged.
+    The station writes it in its own local time with no zone, so it is read in Home
+    Assistant's configured zone; the library looks for the newest image from the
+    station's today (its own zone, the host's where that is not known). The value is
+    never logged.
     """
     if value is None:
         return None
