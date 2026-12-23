@@ -820,7 +820,7 @@
       "message": "These actions cannot be set together, so nothing was sent: {reason}"
     },
     "mode_actions_not_applied": {
-      "message": "{station} took the change but does not show it: {reason}. Check that the device is online and try again."
+      "message": "{station} does not show the change: {reason}. Check that the device is online and try again."
     },
     "mode_actions_rejected": {
       "message": "{station} refused {target} (code {code})."

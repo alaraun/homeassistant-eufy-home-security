@@ -839,7 +839,8 @@ EXC_MODE_ACTIONS_UNSUPPORTED: Final = "mode_actions_unsupported"
 EXC_MODE_ACTIONS_STATION_UNSUPPORTED: Final = "mode_actions_station_unsupported"
 # Flags that clash in one write (``ValueError``: its reason); nothing was sent.
 EXC_MODE_ACTIONS_INVALID: Final = "mode_actions_invalid"
-# The read-back does not show the write (``CommandNotAppliedError``: its reason).
+# A fresh read or read-back that does not show the device or the write
+# (``CommandNotAppliedError``: its reason); sent or not.
 EXC_MODE_ACTIONS_NOT_APPLIED: Final = "mode_actions_not_applied"
 # The station refused the table write (its code).
 EXC_MODE_ACTIONS_REJECTED: Final = "mode_actions_rejected"

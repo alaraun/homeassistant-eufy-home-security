@@ -19,7 +19,7 @@ Errors: ``UnsupportedConnInitError`` -> ``connection_unsupported``; ``ValueError
 that clash) -> ``mode_actions_invalid``; ``AccountRejectedError`` and ``CameraWakeError`` as
 a setting write's; any other station refusal (``CommandRejectedError``) ->
 ``mode_actions_rejected`` (its code); any other ``CommandError``
-(``CommandNotAppliedError``: the read-back does not show the write) ->
+(``CommandNotAppliedError``: a fresh read or the read-back lacks it) ->
 ``mode_actions_not_applied``; any other ``UnsupportedError`` (the library's refusal before
 sending: the station's mode tables unknown, a mode without per-device actions) ->
 ``mode_actions_unsupported``; ``DeviceTimeoutError`` -> ``mode_actions_unconfirmed``;
