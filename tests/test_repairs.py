@@ -199,7 +199,7 @@ async def test_the_session_replaced_fix_logs_in_only_after_the_user_confirms(
     assert issue is not None
     assert issue.learn_more_url == docs
 
-    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
     # the fix dialog shows the description, not the issue's link
@@ -234,7 +234,7 @@ async def test_a_fix_whose_login_fails_keeps_the_issue(
     manager = await _repairs(hass)
 
     result = await manager.async_init(
-        DOMAIN, data={"issue_id": f"session_replaced_{entry.entry_id}"}
+        DOMAIN, context={"issue_id": f"session_replaced_{entry.entry_id}"}
     )
     assert result["type"] is FlowResultType.FORM
     fake_cloud.login_error = AuthenticationError("rejected")
@@ -400,7 +400,7 @@ async def test_the_key_rejected_fix_releases_the_latch_and_reloads(
     manager = await _repairs(hass)
     (issue_id,) = _key_rejected_issues(hass, entry)
 
-    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
     assert result["type"] is FlowResultType.MENU
     # No held key opens the station's reply: the library's finding picks the retry text.
     result = await manager.async_configure(
@@ -610,7 +610,7 @@ async def test_the_key_rejected_fix_names_the_librarys_finding(
     entry.runtime_data.router.handle(_rejection(_rejected(cause, ids)))
     (issue_id,) = _key_rejected_issues(hass, entry)
 
-    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
     if step != "confirm":
         assert result["type"] is FlowResultType.MENU
         assert result["menu_options"] == [step, "use_matching_key"]
@@ -663,7 +663,7 @@ async def test_a_later_rejection_with_another_finding_replaces_the_fix_text(
     async def shown_step() -> str:
         """The retry form the fix's menu offers."""
         (issue_id,) = _key_rejected_issues(hass, entry)
-        result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+        result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
         manager.async_abort(result["flow_id"])
         return cast(list[str], result["menu_options"])[0]
 
@@ -969,7 +969,7 @@ async def test_a_fix_whose_login_fails_leaves_the_latch_set_so_the_next_setup_ne
 
     manager = await _repairs(hass)
     result = await manager.async_init(
-        DOMAIN, data={"issue_id": f"session_replaced_{entry.entry_id}"}
+        DOMAIN, context={"issue_id": f"session_replaced_{entry.entry_id}"}
     )
 
     fake_cloud.login_error = CommunicationError("down")

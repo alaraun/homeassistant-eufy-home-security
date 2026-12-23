@@ -402,7 +402,7 @@ async def test_the_invitation_fix_rescans_and_sets_up_the_shared_station(
     # The user accepts in the eufy app: the invitation leaves, the devices are listed.
     fake_cloud.house_invites = []
     fake_cloud.devices = listed
-    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
     result = await manager.async_configure(result["flow_id"], {})
@@ -567,7 +567,7 @@ async def test_finishing_the_fix_with_devices_reads_the_invitations_at_the_reloa
     assert shown is not None
     issue_id = shown.issue_id
     fake_cloud.house_invites = []
-    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
     assert result["step_id"] == "confirm"
 
     fake_cloud.call_errors = [CommunicationError("synthetic")] * 2

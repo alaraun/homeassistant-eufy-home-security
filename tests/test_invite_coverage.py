@@ -155,7 +155,7 @@ async def test_the_fix_lists_the_invitations_of_a_partial_read(
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(DOMAIN, data={"issue_id": shown.issue_id})
+    result = await manager.async_init(DOMAIN, context={"issue_id": shown.issue_id})
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "accept"
@@ -179,7 +179,7 @@ async def test_the_fix_confirms_when_the_read_raises(
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(DOMAIN, data={"issue_id": shown.issue_id})
+    result = await manager.async_init(DOMAIN, context={"issue_id": shown.issue_id})
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
@@ -392,7 +392,7 @@ async def _fix(hass: HomeAssistant, issue_id: str) -> tuple[Any, dict[str, Any]]
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
     return manager, dict(result)
 
 

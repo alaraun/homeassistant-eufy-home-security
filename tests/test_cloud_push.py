@@ -519,7 +519,7 @@ async def test_the_push_needed_fix_switches_push_on_and_reloads(
     manager = repairs_flow_manager(hass)
     assert manager is not None
 
-    result = await manager.async_init(DOMAIN, data={"issue_id": issue.issue_id})
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue.issue_id})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
     assert issue.translation_placeholders is not None

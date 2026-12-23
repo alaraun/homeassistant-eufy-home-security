@@ -134,7 +134,7 @@ async def _set_up_with_override(
 async def _open_fix(hass: HomeAssistant, entry: MockConfigEntry) -> tuple[RepairsFlowManager, Any]:
     manager = await _repairs(hass)
     (issue_id,) = _key_rejected_issues(hass, entry)
-    return manager, await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    return manager, await manager.async_init(DOMAIN, context={"issue_id": issue_id})
 
 
 async def _choose_override(hass: HomeAssistant, entry: MockConfigEntry) -> tuple[Any, Any]:

@@ -464,11 +464,16 @@ def test_the_dev_environment_pins_the_manifest_requirements() -> None:
     assert [entry for entry in _SANCTIONED_REQUIREMENTS if entry not in dev] == []
 
 
-def test_hacs_and_test_harness_pin_the_same_core() -> None:
+def _release(version: str) -> tuple[int, ...]:
+    """``2026.9.2`` as numbers, so that 2026.9 sorts before 2026.10."""
+    return tuple(int(part) for part in version.split("."))
+
+
+def test_hacs_minimum_is_not_newer_than_the_test_harness() -> None:
     # pytest-homeassistant carries Home Assistant's own version and pins exactly that
-    # release. Raising hacs.json's floor without bumping the pin means the test suite
-    # imports a different core than the one the Marketplace gates installs on, so
-    # every assertion in this repository would be made against the wrong platform.
+    # release: the latest one. hacs.json's minimum may be older. A newer minimum would
+    # leave every Home Assistant release that can install this integration untested.
+    assert _release("2026.9.2") < _release("2026.10.0")
     hacs_floor = _load_hacs()["homeassistant"]
     pyproject = tomllib.loads(_PYPROJECT_PATH.read_text())
     dev_group = pyproject["dependency-groups"]["dev"]
@@ -486,16 +491,14 @@ def test_hacs_and_test_harness_pin_the_same_core() -> None:
     harness = pins[0]
     assert re.fullmatch(r"\d+\.\d+\.\d+", harness), (
         f"pytest-homeassistant=={harness} is a pre-release; the suite runs the "
-        f"Home Assistant release production runs"
+        f"latest Home Assistant release"
     )
     assert "prerelease-mode" not in (_REPO_ROOT / "uv.lock").read_text(), (
         "uv.lock was resolved with pre-releases allowed; relock without --prerelease"
     )
-    assert harness == hacs_floor, (
-        f"hacs.json declares Home Assistant {hacs_floor} but the test harness pins "
-        f"pytest-homeassistant=={harness}. These must name the same release: bump "
-        f"them in the same commit or the suite tests a different core than the "
-        f"Marketplace gates on"
+    assert _release(hacs_floor) <= _release(harness), (
+        f"hacs.json requires Home Assistant {hacs_floor} but the test harness pins the "
+        f"older pytest-homeassistant=={harness}: bump the harness with the minimum"
     )
 
 

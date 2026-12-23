@@ -147,7 +147,7 @@ async def _open_fix(
     assert await async_setup_component(hass, "repairs", {})
     manager = repairs_flow_manager(hass)
     assert manager is not None
-    result = await manager.async_init(DOMAIN, data={"issue_id": _issue_id(hass, entry)})
+    result = await manager.async_init(DOMAIN, context={"issue_id": _issue_id(hass, entry)})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] in ("accept", "accept_code")
     return manager, result["flow_id"], result
@@ -878,7 +878,7 @@ async def test_an_invitation_accepted_meanwhile_opens_on_loading_the_devices(
     manager = repairs_flow_manager(hass)
     assert manager is not None
 
-    result = await manager.async_init(DOMAIN, data={"issue_id": _issue_id(hass, entry)})
+    result = await manager.async_init(DOMAIN, context={"issue_id": _issue_id(hass, entry)})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
     assert result["description_placeholders"] == {
