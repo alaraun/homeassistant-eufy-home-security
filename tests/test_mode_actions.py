@@ -33,10 +33,10 @@ from eufy_home_security import (
 from eufy_home_security.devices import (
     MODE_ACTION_FLAGS,
     MODE_ACTION_LABELS,
-    Evidence,
     Support,
     config_support,
 )
+from eufy_home_security.p2p import FrameType
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.testing import (
     SYNTHETIC,
@@ -50,8 +50,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.eufy_home_security import mode_actions
+from custom_components.eufy_home_security import homebase, mode_actions
 from custom_components.eufy_home_security.const import ATTR_MODE, DOMAIN, SERVICE_SET_MODE_ACTIONS
 from custom_components.eufy_home_security.settings_layout import resolve_device
 
@@ -61,13 +62,17 @@ _CAMERA_ACTION_AWAY: Final = "camera_action_away"
 _RECORD_NOTIFY: Final = 9
 # A T8400 Indoor Cam on its own, as its own station.
 STANDALONE_SN: Final = "T8400P0000000001"
+_STANDALONE_TYPE: Final = 30
+# The parameters of a device's Home and Away actions.
+_HOME_PARAM: Final = 1225
+_AWAY_PARAM: Final = 1239
 # A T8214 doorbell on its own.
 STANDALONE_DOORBELL_SN: Final = "T8214P0000000001"
 # The device id of a target on a second station (``_other_station``).
 _OTHER_ID: Final = "other-station-device"
-# A second HomeBase 2, and a T8400 on its own, as stand-in second stations.
+# A second HomeBase 2, and a T8174 on its own, as stand-in second stations.
 _OTHER_HOMEBASE_SN: Final = "T8010P0000000009"
-_OTHER_STANDALONE_SN: Final = "T8400P0000000009"
+_OTHER_STANDALONE_SN: Final = "T8174P0000000009"
 
 
 def _device_id(hass: HomeAssistant, serial: str) -> str:
@@ -580,7 +585,9 @@ class TestStandaloneCamera:
 
     @pytest.fixture
     async def fake_station(self) -> AsyncIterator[FakeStation]:
-        station = FakeStation(serial=STANDALONE_SN, guard_mode=1)
+        # Home and Away: record + notification, in the camera's one parameter block.
+        own = {_HOME_PARAM: str(_RECORD_NOTIFY), _AWAY_PARAM: str(_RECORD_NOTIFY)}
+        station = FakeStation(serial=STANDALONE_SN, guard_mode=1, params={_STANDALONE_TYPE: own})
         await station.start()
         yield station
         station.stop()
@@ -595,7 +602,7 @@ class TestStandaloneCamera:
     def fake_cloud(self, fake_station: FakeStation) -> FakeCloud:
         entry = {
             "device_sn": STANDALONE_SN,
-            "device_type": 30,
+            "device_type": _STANDALONE_TYPE,
             "device_name": "Indoor",
             "parent_sn": STANDALONE_SN,
             "device_channel": 0,
@@ -608,7 +615,68 @@ class TestStandaloneCamera:
             cipher_keys={STANDALONE_SN: fake_station.ecc_private_key_hex},
         )
 
-    async def test_the_call_reaches_the_camera_as_its_own_station(
+    async def test_a_write_sets_the_cameras_own_entry(
+        self,
+        hass: HomeAssistant,
+        fake_station: FakeStation,
+        built_clients: list[EufySecurity],
+        seed_warm_cache: Callable[..., None],
+    ) -> None:
+        """One table for the camera itself; the action not named keeps its value."""
+        await set_up_warm(hass, seed_warm_cache)
+
+        await _call(
+            hass, {ATTR_DEVICE_ID: _device_id(hass, STANDALONE_SN)}, mode="away", notification=False
+        )
+
+        assert len(fake_station.mode_tables_received) == 1
+        assert fake_station.params[_STANDALONE_TYPE][_AWAY_PARAM] == "1"
+
+    async def test_only_record_and_notification_are_offered(
+        self,
+        hass: HomeAssistant,
+        fake_station: FakeStation,
+        built_clients: list[EufySecurity],
+        seed_warm_cache: Callable[..., None],
+    ) -> None:
+        await set_up_warm(hass, seed_warm_cache)
+
+        with pytest.raises(ServiceValidationError) as err:
+            await _call(
+                hass,
+                {ATTR_DEVICE_ID: _device_id(hass, STANDALONE_SN)},
+                mode="away",
+                camera_siren=True,
+            )
+
+        assert err.value.translation_key == "mode_actions_flag_unsupported"
+        placeholders = err.value.translation_placeholders or {}
+        assert placeholders["offered"] == "record, notification"
+        assert fake_station.mode_tables_received == []
+
+    async def test_a_mode_the_camera_does_not_report_is_refused_unsent(
+        self,
+        hass: HomeAssistant,
+        fake_station: FakeStation,
+        built_clients: list[EufySecurity],
+        seed_warm_cache: Callable[..., None],
+    ) -> None:
+        del fake_station.params[_STANDALONE_TYPE][_AWAY_PARAM]
+        await set_up_warm(hass, seed_warm_cache)
+
+        with pytest.raises(HomeAssistantError) as err:
+            await _call(
+                hass,
+                {ATTR_DEVICE_ID: _device_id(hass, STANDALONE_SN)},
+                mode="away",
+                notification=False,
+            )
+
+        assert err.value.translation_key == "mode_actions_unsupported"
+        assert fake_station.mode_tables_received == []
+        _no_serial(json.dumps(err.value.translation_placeholders), STANDALONE_SN)
+
+    async def test_the_librarys_refusal_names_the_camera_and_its_reason(
         self,
         hass: HomeAssistant,
         monkeypatch: pytest.MonkeyPatch,
@@ -616,35 +684,12 @@ class TestStandaloneCamera:
         built_clients: list[EufySecurity],
         seed_warm_cache: Callable[..., None],
     ) -> None:
-        """Once the library grades the camera's mode tables (here a stand-in grade), the
-        write names the camera's own serial on its own station."""
-        calls: list[tuple[str, Any, dict[str, Any]]] = []
-
-        async def record(self: Station, mode: Any, changes: Any, **kwargs: Any) -> None:
-            calls.append((self.serial, mode, dict(changes)))
-
-        def declared(self: Station, feature: StationFeature) -> Evidence:
-            return Evidence(Support.DECLARED, "stand-in grade")
-
-        monkeypatch.setattr(Station, "async_set_mode_actions", record)
-        monkeypatch.setattr(Station, "config_support", declared)
-        await set_up_warm(hass, seed_warm_cache)
-
-        await _call(
-            hass, {ATTR_DEVICE_ID: _device_id(hass, STANDALONE_SN)}, mode="home", notification=False
-        )
-
-        assert calls == [(STANDALONE_SN, GuardMode.HOME, {STANDALONE_SN: {"notification": False}})]
-
-    async def test_the_librarys_refusal_names_the_camera_and_its_reason(
-        self,
-        hass: HomeAssistant,
-        fake_station: FakeStation,
-        built_clients: list[EufySecurity],
-        seed_warm_cache: Callable[..., None],
-    ) -> None:
-        """The library grades no mode tables for a standalone T8400: refused before the
-        library is called, its reason shown, the camera named by its HA name."""
+        """A model whose own mode tables the library grades unknown (the grade of a T8174):
+        refused before the library is called, its reason shown, the camera named by its HA
+        name."""
+        grade = config_support("T8174", StationFeature.MODE_TABLES)
+        assert grade.support is Support.UNKNOWN
+        monkeypatch.setattr(Station, "config_support", lambda self, feature: grade)
         await set_up_warm(hass, seed_warm_cache)
 
         with pytest.raises(ServiceValidationError) as err:
@@ -659,13 +704,143 @@ class TestStandaloneCamera:
         placeholders = err.value.translation_placeholders or {}
         assert placeholders["station"] == _name(hass, STANDALONE_SN)
         assert placeholders["target"] == f"the Home actions of {_name(hass, STANDALONE_SN)}"
-        assert placeholders["reason"] == "T8400 is not a station model on record"
+        assert placeholders["reason"] == grade.source
         assert fake_station.mode_tables_received == []
         _no_serial(json.dumps(placeholders), STANDALONE_SN)
 
+    async def test_the_card_gets_the_camera_with_its_two_actions_and_no_delays(
+        self,
+        hass: HomeAssistant,
+        hass_ws_client: WebSocketGenerator,
+        fake_station: FakeStation,
+        built_clients: list[EufySecurity],
+        seed_warm_cache: Callable[..., None],
+    ) -> None:
+        """The HomeBase card's payload lists the camera itself, and a write by its device id
+        answers the table read back."""
+        await set_up_warm(hass, seed_warm_cache)
+        client = await hass_ws_client(hass)
+        camera_id = _device_id(hass, STANDALONE_SN)
+
+        await client.send_json_auto_id({"type": homebase.WS_HOMEBASE, "device_id": camera_id})
+        before = (await client.receive_json())["result"]
+
+        (device,) = before["devices"]
+        assert (device["device_id"], device["flags"]) == (camera_id, ["record", "notification"])
+        assert before["support"]["mode_tables"]["available"] is True
+        assert before["support"]["mode_delays"]["grade"] == "unknown"
+        assert before["mode_tables"]["away"]["devices"] == {
+            camera_id: {
+                "flags": {"record": True, "notification": True},
+                "entry": None,
+                "leaving": None,
+            }
+        }
+
+        await client.send_json_auto_id(
+            {
+                "type": homebase.WS_MODE_TABLE_SET,
+                "device_id": camera_id,
+                "mode": "away",
+                "actions": {camera_id: {"notification": False}},
+                "expect_revision": before["revision"],
+            }
+        )
+        reply = await client.receive_json()
+
+        assert reply["success"], reply
+        away = reply["result"]["mode_tables"]["away"]["devices"][camera_id]
+        assert away["flags"] == {"record": True, "notification": False}
+        assert len(fake_station.mode_tables_received) == 1
+
+    async def test_the_card_gets_no_device_where_the_library_sets_no_actions(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        hass_ws_client: WebSocketGenerator,
+        fake_station: FakeStation,
+        built_clients: list[EufySecurity],
+        seed_warm_cache: Callable[..., None],
+    ) -> None:
+        grade = config_support("T8174", StationFeature.MODE_TABLES)
+        monkeypatch.setattr(Station, "config_support", lambda self, feature: grade)
+        await set_up_warm(hass, seed_warm_cache)
+        client = await hass_ws_client(hass)
+
+        await client.send_json_auto_id(
+            {"type": homebase.WS_HOMEBASE, "device_id": _device_id(hass, STANDALONE_SN)}
+        )
+        payload = (await client.receive_json())["result"]
+
+        assert payload["devices"] == []
+        assert payload["support"]["mode_tables"]["grade"] == "unknown"
+
+
+@pytest.mark.usefixtures("away_table")
+@pytest.mark.parametrize("parent", [None, SYNTHETIC.station_sn])
+async def test_a_hub_that_names_itself_as_its_parent_keeps_its_paired_devices_actions(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    parent: str | None,
+) -> None:
+    """The cloud lists some hubs (seen for a T8024) with their own serial as ``parent_sn``:
+    the paired camera keeps its actions, and the hub is no device of its own mode tables."""
+    station = next(d for d in fake_cloud.devices if d["device_sn"] == SYNTHETIC.station_sn)
+    station["parent_sn"] = parent
+    camera = next(d for d in fake_cloud.devices if d["device_sn"] == SYNTHETIC.camera_sn)
+    # The library files the block of such a hub under channel 0 too, labelled by its type.
+    camera["device_channel"] = 1
+    fake_station.params[1] = fake_station.params.pop(0)
+    if parent is not None:
+        fake_station.params[station["device_type"]] = fake_station.params.pop(255)
+
+    def one_frame(**_: Any) -> None:
+        """Every block in one dump frame, as a HomeBase sends it."""
+        params = [
+            {"dev_type": block, "param_type": param, "param_value": value}
+            for block, values in fake_station.params.items()
+            for param, value in values.items()
+        ]
+        fake_station.send_json(FrameType.PARAM_NOTIFY, {"params": params})
+
+    monkeypatch.setattr(fake_station, "send_param_dump", one_frame)
+    await set_up_warm(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    camera_id = _device_id(hass, SYNTHETIC.camera_sn)
+
+    await client.send_json_auto_id(
+        {"type": homebase.WS_HOMEBASE, "device_id": _device_id(hass, SYNTHETIC.station_sn)}
+    )
+    payload = (await client.receive_json())["result"]
+    assert [d["device_id"] for d in payload["devices"]] == [camera_id]
+    assert payload["mode_tables"]["away"]["devices"][camera_id]["flags"]["record"] is True
+
+    await _call(hass, {ATTR_DEVICE_ID: camera_id}, mode="away", notification=False)
+
+    assert len(fake_station.mode_tables_received) == 1
+    assert fake_station.params[1][setting_param(_CAMERA_ACTION_AWAY)] == "1"
+
+
+def test_a_device_paired_to_a_standalone_camera_has_no_actions() -> None:
+    """The library writes a standalone camera's own entry only. A station the cloud lists
+    without itself as parent is no standalone camera, whatever its model."""
+    own = SimpleNamespace(serial=STANDALONE_SN, is_standalone=True)
+    assert homebase.action_flags(own, SYNTHETIC.camera_sn, None) == ()  # type: ignore[arg-type]
+
+    for serial in (_OTHER_HOMEBASE_SN, STANDALONE_SN):
+        hub = SimpleNamespace(serial=serial, is_standalone=False)
+        flags = homebase.action_flags(hub, SYNTHETIC.camera_sn, None)  # type: ignore[arg-type]
+        assert "record" in flags
+
 
 class TestStandaloneDoorbell:
-    """A T8214 on its own (cloud type 5): its own type's actions, no HomeBase alarm."""
+    """A T8214 on its own (cloud type 5): the actions of a device without a HomeBase, not
+    its type's behind one."""
 
     @pytest.fixture(autouse=True)
     def _short_storage(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -696,7 +871,7 @@ class TestStandaloneDoorbell:
             cipher_keys={STANDALONE_DOORBELL_SN: fake_station.ecc_private_key_hex},
         )
 
-    async def test_its_own_types_flags_are_checked(
+    async def test_only_record_and_notification_are_offered(
         self,
         hass: HomeAssistant,
         fake_station: FakeStation,
@@ -710,12 +885,12 @@ class TestStandaloneDoorbell:
                 hass,
                 {ATTR_DEVICE_ID: _device_id(hass, STANDALONE_DOORBELL_SN)},
                 mode="away",
-                station_alarm=True,
+                report_monitor_center=True,
             )
 
         assert err.value.translation_key == "mode_actions_flag_unsupported"
         placeholders = err.value.translation_placeholders or {}
-        assert placeholders["offered"] == "record, notification, report_monitor_center"
+        assert placeholders["offered"] == "record, notification"
 
 
 # ── targets on two stations ──────────────────────────────────────────────────
@@ -746,10 +921,10 @@ def _other_station(
     """``_OTHER_ID`` resolves to a target on a second station ``serial`` that appends
     (serial, mode) to ``calls`` on a write. The fixtures run one fake station, so this is
     a stand-in sharing the camera's device data: a HomeBase with the camera paired, or for
-    a T8400 serial the camera itself as its own station. Its mode tables are graded by the
+    a T8174 serial the camera itself as its own station. Its mode tables are graded by the
     library's ``config_support`` for its model; ``config`` False: no mode names known."""
     real = resolve_device(hass, _device_id(hass, SYNTHETIC.camera_sn))
-    standalone = serial.startswith("T8400")
+    standalone = serial.startswith("T8174")
 
     async def write(mode: Any, changes: Any, **_: Any) -> None:
         calls.append((serial, mode))
@@ -760,6 +935,7 @@ def _other_station(
         sub_devices=real.station.sub_devices,
         devices=real.station.devices,
         device=SimpleNamespace(device_type=30) if standalone else real.station.device,
+        is_standalone=standalone,
         connects_on_demand=False,
         async_set_mode_actions=write,
         config_support=lambda feature: config_support(serial[:5], feature),
@@ -789,8 +965,8 @@ async def test_a_station_without_mode_tables_refuses_the_call_before_any_write(
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
 ) -> None:
-    """A HomeBase camera and a T8400 on its own in one call: the library grades the
-    T8400's mode tables unknown, so the call is refused naming it and the library's
+    """A HomeBase camera and a T8174 on its own in one call: the library grades the
+    T8174's mode tables unknown, so the call is refused naming it and the library's
     reason, and the HomeBase is not written either."""
     await set_up_warm(hass, seed_warm_cache)
     calls: list[Any] = []
@@ -809,7 +985,7 @@ async def test_a_station_without_mode_tables_refuses_the_call_before_any_write(
     placeholders = err.value.translation_placeholders or {}
     assert placeholders["station"] == "Indoor"
     assert placeholders["target"] == "the Home actions of Indoor"
-    assert "T8400 is not a station model on record" in placeholders["reason"]
+    assert placeholders["reason"] == config_support("T8174", StationFeature.MODE_TABLES).source
     assert calls == []
     _no_serial(json.dumps(placeholders), _OTHER_STANDALONE_SN)
 

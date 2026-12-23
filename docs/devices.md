@@ -54,7 +54,8 @@ library release adds models and controls; update the integration to get them.
 A device paired to a HomeBase gets no time zone, clock format, switching
 notification or NAS storage settings: the eufy app offers those only for a device
 without a HomeBase. Their entities from an older release are removed at the next start.
-A paired camera's or sensor's per-mode actions and delays are edited on the
+A paired camera's or sensor's per-mode actions and delays, and the Record and
+Notification actions of many cameras without a HomeBase, are edited on the
 [HomeBase card](homebase-card.md), not through entities; an automation sets the actions
 with the `set_mode_actions` action ([usage.md](usage.md#setting-a-modes-actions)).
 Details: [usage.md](usage.md#device-settings).

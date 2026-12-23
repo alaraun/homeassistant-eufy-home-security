@@ -23,10 +23,10 @@ name: House                                  # optional: the header name (defaul
 - Instead of `device_id`, `entity: alarm_control_panel.<homebase>` (the HomeBase's alarm panel) works too.
 - The editor lists the integration's devices that have an alarm panel. With one HomeBase it is picked when the
   card is added.
-- A standalone camera that is its own station can be picked too (its own device id), with less on the card: the
-  library grades none of the station configuration for it, so the card shows its Settings and Status but no modes
-  in the menu, no Devices (its per-mode actions), Schedule or Groups. Set its security mode with its alarm panel
-  or Security mode select.
+- A standalone camera that is its own station can be picked too (its own device id), with less on the card: its
+  Settings and Status, and on many models **Devices** with the camera itself and its Record and Notification
+  actions per mode ([which models](usage.md#setting-a-modes-actions)). It has no modes in the menu, no delays,
+  Schedule or Groups. Set its security mode with its alarm panel or Security mode select.
 - Colours come from the HA theme, light or dark: the mode button, the HomeBase ring and the lens dot use HA's
   alarm-panel state colours.
 
