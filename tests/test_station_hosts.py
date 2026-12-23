@@ -185,6 +185,24 @@ async def test_an_unloaded_entry_opens_on_the_form(
     hass.config_entries.options.async_abort(result["flow_id"])
 
 
+async def test_a_loaded_entry_without_a_station_opens_on_the_form(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No station to address (an account with only a station-less lock): no menu."""
+    entry = await _set_up(hass, seed_warm_cache)
+    with monkeypatch.context() as patch:
+        patch.setattr(entry.runtime_data.eufy, "stations", {})
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == OPTIONS_STEP_INIT
+    hass.config_entries.options.async_abort(result["flow_id"])
+    await _unload(hass, entry)
+
+
 async def test_the_picker_names_each_station_and_shows_its_address(
     hass: HomeAssistant,
     built_clients: list[EufySecurity],
