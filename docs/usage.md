@@ -565,7 +565,8 @@ actions:
   camera records, notifies, sounds its own alarm and the HomeBase alarm, and reports to
   the monitoring center, plus a light alarm where the eufy app shows one; a doorbell has
   the ones the eufy app offers for its model; a sensor notifies, sounds the HomeBase
-  alarm and reports, and a motion sensor also reacts to motion. Turning **React to
+  alarm and reports, and a motion sensor also reacts to motion. A camera or doorbell
+  without a HomeBase has Record and Notification only. Turning **React to
   motion** off also turns that sensor's Notification and HomeBase alarm off, and asking
   for either on in the same call is refused.
 - Every target and action is checked first: an unknown mode, a mode without per-device
@@ -581,12 +582,18 @@ actions:
   the eufy app: the HomeBase, HomeBase E, HomeBase 2, HomeBase 3 and HomeBase Mini, the
   MiniBase Chime, the Wi-Fi Doorbell Chime and Chime 2, and the Repeater. On the other
   stations (the HomeBase Professional S1, the MindBase, the Wi-Fi Bridge & Doorbell
-  Chime, the eufy Doorbell Chime mini, and the Network Video Recorders E5 and S4), and on
-  a camera without a HomeBase, which is its own station (such as a T8400), the action is
-  refused with the library's reason and nothing is sent, also to the other targets of
-  the call.
+  Chime, the eufy Doorbell Chime mini, and the Network Video Recorders E5 and S4) the
+  action is refused with the library's reason and nothing is sent, also to the other
+  targets of the call.
+- A camera or doorbell without a HomeBase is its own station. The action works on the
+  models whose own mode settings the library knows from the eufy app (such as the T8400,
+  T8410, T8203 and T8214) and is refused the same way on the others (such as the T8174
+  and T8210, and most T8170 from firmware 3.4.0.0). It is also refused when the camera
+  does not report the mode's actions over its local connection, or when the mode sounds
+  a siren accessory.
 - The library's table write is verified on a HomeBase 3 and declared from the eufy app
-  on the other stations; this action is not tested on hardware.
+  on the other stations and on a camera without a HomeBase; this action is not tested on
+  hardware.
 
 ### Baby and pet cameras
 

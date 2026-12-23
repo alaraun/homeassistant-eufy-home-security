@@ -8,8 +8,9 @@ serial: devices are named by HA device id and name, a device HA does not know by
 - ``eufy_home_security/homebase`` ``{device_id}`` (read): the station's configuration
   (``Station.config``, no I/O) with its revision, defined modes and their names, mode
   tables, schedule and cross-camera tracking; the support of every ``StationFeature``;
-  the per-mode action flags with the library's labels; the paired devices; the alarm
-  panel, security-mode select, alarm and storage status. See ``payload``.
+  the per-mode action flags with the library's labels; the paired devices, or a standalone
+  camera itself where the library sets its per-mode actions; the alarm panel,
+  security-mode select, alarm and storage status. See ``payload``.
 - ``eufy_home_security/homebase/subscribe`` ``{device_id}`` (read): the same payload as
   an event at once, then after every update of the station's coordinator (which the
   router makes on ``StationConfigChanged``, ``GuardModeChanged`` and every state) and
@@ -66,6 +67,7 @@ from eufy_home_security import (
     AccountRejectedError,
     ArmingGroupList,
     ArmingGroupPreset,
+    CloudDevice,
     CommandNotAppliedError,
     ConfigChangedError,
     EufySecurityError,
@@ -85,6 +87,7 @@ from eufy_home_security import (
 )
 from eufy_home_security.devices import (
     MODE_ACTION_FLAGS,
+    Support,
     mode_action_flags,
     mode_action_label,
     scope_for_kind,
@@ -195,13 +198,34 @@ def parse_mode_id(text: str) -> GuardMode | int:
         raise ValueError(f"unknown mode {text!r}") from None
 
 
-def action_flags(serial: str, device_type: int | None) -> tuple[str, ...]:
-    """The per-mode action flags of device ``serial`` of cloud type ``device_type``
-    (``mode_action_flags``); empty for a kind without per-mode actions."""
+def _is_own_device(station: Station) -> bool:
+    """Whether ``station`` is a camera or doorbell on its own, a device of its own mode
+    tables. A hub the cloud lists with its own serial as parent is ``is_standalone`` too."""
+    scope = scope_for_kind(detections.device_kind(station.serial))
+    return station.is_standalone and bool(mode_action_flags(scope, own_station=True))
+
+
+def action_flags(station: Station, serial: str, device_type: int | None) -> tuple[str, ...]:
+    """The per-mode action flags of ``station``'s device ``serial`` of cloud type
+    ``device_type`` (``mode_action_flags``); empty for a kind without per-mode actions, and
+    for a device paired to a standalone camera, which takes its own entry only."""
     scope = scope_for_kind(detections.device_kind(serial))
-    if scope not in MODE_ACTION_FLAGS:
+    own = serial == station.serial
+    if scope not in MODE_ACTION_FLAGS or (_is_own_device(station) and not own):
         return ()
-    return tuple(mode_action_flags(scope, device_type or None, serial=serial))
+    return tuple(mode_action_flags(scope, device_type or None, serial=serial, own_station=own))
+
+
+def _mode_devices(station: Station) -> list[CloudDevice]:
+    """The devices ``station``'s mode tables are for: the paired ones, and a standalone
+    camera itself where the library sets its per-mode actions."""
+    devices = [d for d in station.sub_devices if d.device_sn and d.device_sn != station.serial]
+    if (
+        _is_own_device(station)
+        and station.config_support(StationFeature.MODE_TABLES).support is not Support.UNKNOWN
+    ):
+        devices.insert(0, station.device)
+    return devices
 
 
 def name_devices(
@@ -249,7 +273,8 @@ def _parse_clock(text: str, *, end: bool = False) -> time:
 
 
 class _Paired:
-    """A station's paired devices for one payload: HA device ids, names, flags, state."""
+    """A station's devices (:func:`_mode_devices`) for one payload: HA device ids, names,
+    flags, state."""
 
     def __init__(
         self, hass: HomeAssistant, target: ResolvedDevice, data: StationState | None
@@ -262,13 +287,11 @@ class _Paired:
             states = {d.serial: d for d in data.devices.values() if d.serial is not None}
         station = target.station
         listed: list[tuple[tuple[str, str], dict[str, Any]]] = []
-        for sub in station.sub_devices:
+        for sub in _mode_devices(station):
             serial = sub.device_sn
-            if not serial or serial == station.serial:
-                continue
             device = _device_of(hass, target.entry.entry_id, serial)
             kind = detections.device_kind(serial)
-            flags = list(action_flags(serial, sub.device_type))
+            flags = list(action_flags(station, serial, sub.device_type))
             self.ids[serial] = None if device is None else device.id
             self.flags[serial] = flags
             state = states.get(serial)
@@ -292,7 +315,8 @@ class _Paired:
         self.devices.extend(entry for _, entry in sorted(listed, key=lambda item: item[0]))
 
     def device_id(self, serial: str | None) -> str | None:
-        """The HA device id of a paired ``serial``; None when HA does not know it."""
+        """The HA device id of ``serial``, one of these devices; None when HA does not
+        know it."""
         return None if serial is None else self.ids.get(serial)
 
 
@@ -313,6 +337,8 @@ def _support(station: Station, config: StationConfig | None) -> dict[str, Any]:
 
 
 def _mode_tables(config: StationConfig, paired: _Paired) -> dict[str, Any]:
+    """Each mode's actions and delays by HA device id; a standalone camera's delays are
+    null (the library sets none on it)."""
     tables: dict[str, Any] = {}
     for mode, view in config.mode_tables.items():
         if view is None:
@@ -326,8 +352,8 @@ def _mode_tables(config: StationConfig, paired: _Paired) -> dict[str, Any]:
             on = item.flags
             devices[device_id] = {
                 "flags": {flag: flag in on for flag in paired.flags[item.device_sn]},
-                "entry": item.alarm_delay,
-                "leaving": item.leaving_delay,
+                "entry": None if item.own_station else item.alarm_delay,
+                "leaving": None if item.own_station else item.leaving_delay,
             }
         tables[mode_id(mode)] = {"devices": devices}
     return tables
@@ -492,12 +518,10 @@ class _Serials:
             f"{device_id} is not a HomeBase or standalone camera of this account",
         )
 
-    def paired_serial(self, device_id: str) -> str:
-        """The serial of a device paired to the target station; ``invalid_format`` otherwise."""
-        station = self._target.station
-        for sub in station.sub_devices:
-            if not sub.device_sn or sub.device_sn == station.serial:
-                continue
+    def mode_serial(self, device_id: str) -> str:
+        """The serial of a device of the target station (:func:`_mode_devices`);
+        ``invalid_format`` otherwise."""
+        for sub in _mode_devices(self._target.station):
             device = self.device(sub.device_sn)
             if device is not None and device.id == device_id:
                 return sub.device_sn
@@ -837,7 +861,7 @@ async def _ws_mode_table_set(
         def by_serial[T](values: Mapping[str, T] | None) -> dict[str, T] | None:
             if values is None:
                 return None
-            return {serials.paired_serial(device_id): v for device_id, v in values.items()}
+            return {serials.mode_serial(device_id): v for device_id, v in values.items()}
 
         await target.station.async_set_mode_actions(
             mode,
@@ -961,9 +985,9 @@ async def _ws_cross_camera_set(
     station = target.station
     revision: int | None = msg[ATTR_EXPECT_REVISION]
     cameras = msg.get(ATTR_CAMERAS)
-    groups = [[serials.paired_serial(d) for d in group] for group in msg.get(ATTR_GROUPS, ())]
+    groups = [[serials.mode_serial(d) for d in group] for group in msg.get(ATTR_GROUPS, ())]
     if ATTR_CAMERAS in msg:
-        chosen = None if cameras is None else [serials.paired_serial(d) for d in cameras]
+        chosen = None if cameras is None else [serials.mode_serial(d) for d in cameras]
         await station.async_set_cross_camera_cameras(chosen, expect_revision=revision)
         # The cameras write changed the revision the request names.
         revision = None

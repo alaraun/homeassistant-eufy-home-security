@@ -1,15 +1,16 @@
 """The ``set_mode_actions`` action: turn a guard mode's per-device actions on or off.
 
 Targets cameras, doorbells and sensors by device or entity (areas, floors, labels, ``all``
-and ``none`` are refused). ``mode`` is a mode id (``home``, ``away``, ``custom_1``...) or the
-name the station's Security mode select shows for it; an id wins over a name, and a mode
-without per-device actions (Off, Schedule...) is refused. Each action flag is
-a field of its own, named as the library names it (``MODE_ACTION_FLAGS``); a flag left out
-is unchanged. A flag the device does not have (``homebase.action_flags``, as the HomeBase
-card lists them) is refused before anything is sent, as is a station whose mode tables
-the library grades unknown in ``config_support(MODE_TABLES)``, the grade it refuses a
-write on (every standalone camera): ``mode_actions_station_unsupported``. Nothing is
-written unless every target of the call passes every check.
+and ``none`` are refused). ``mode`` is a mode id (``home``, ``away``, ``custom_1``...) or
+the name the station's Security mode select shows for it; an id wins over a name, and a
+mode without per-device actions (Off, Schedule...) is refused. Each action flag is a field
+of its own, named as the library names it (``MODE_ACTION_FLAGS``); a flag left out is
+unchanged. A flag the device does not have (``homebase.action_flags``, as the HomeBase
+card lists them; a standalone camera has ``record`` and ``notification`` only) is refused
+before anything is sent, as is a station whose mode tables the library grades unknown in
+``config_support(MODE_TABLES)``, the grade it refuses a write on (some standalone cameras
+too): ``mode_actions_station_unsupported``. Nothing is written unless every target of the
+call passes every check.
 
 One ``Station.async_set_mode_actions`` per station (a paired device's HomeBase, a
 standalone camera itself), in the order the targets name them: the library reads the
@@ -17,16 +18,16 @@ mode's table fresh, writes it once and confirms it by read-back. A failure the l
 reports during a write stops the call; a station written before it keeps its write.
 
 Errors: ``UnsupportedConnInitError`` -> ``connection_unsupported``; ``ValueError`` (flags
-that clash) -> ``mode_actions_invalid``; ``AccountRejectedError`` and ``CameraWakeError`` as
-a setting write's; any other station refusal (``CommandRejectedError``) ->
+that clash) -> ``mode_actions_invalid``; ``AccountRejectedError`` and ``CameraWakeError``
+as a setting write's; any other station refusal (``CommandRejectedError``) ->
 ``mode_actions_rejected`` (its code); any other ``CommandError``
 (``CommandNotAppliedError``: a fresh read or the read-back lacks it) ->
 ``mode_actions_not_applied``; any other ``UnsupportedError`` (the library's refusal before
-sending: a custom mode the station stores no table for) ->
-``mode_actions_unsupported``; ``DeviceTimeoutError`` -> ``mode_actions_unconfirmed``;
-anything else as a setting write's (session, key, cloud, unreachable). A library message is
-shown with the devices it names (``device_sns``) and the station as their HA names, never a
-serial.
+sending: a custom mode the station stores no table for, a standalone camera that does not
+report the mode's actions over its local connection) -> ``mode_actions_unsupported``;
+``DeviceTimeoutError`` -> ``mode_actions_unconfirmed``; anything else as a setting write's
+(session, key, cloud, unreachable). A library message is shown with the devices it names
+(``device_sns``) and the station as their HA names, never a serial.
 """
 
 from __future__ import annotations
@@ -212,7 +213,7 @@ def mode_name(target: ResolvedDevice, mode: GuardMode | int) -> str:
 def _check_flags(target: ResolvedDevice, flags: Mapping[str, bool]) -> None:
     """``mode_actions_no_actions`` for a device without per-mode actions,
     ``mode_actions_flag_unsupported`` for a flag it does not have."""
-    offered = action_flags(target.serial, _device_type(target))
+    offered = action_flags(target.station, target.serial, _device_type(target))
     if not offered:
         raise _refused(EXC_MODE_ACTIONS_NO_ACTIONS, device=_name(target))
     missing = [flag for flag in flags if flag not in offered]
