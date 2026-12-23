@@ -1921,3 +1921,30 @@ async def test_another_cameras_newer_recording_leaves_the_pin_repair(
     assert len(_videos(hass)) == 2
     assert _pin_issue(hass, entry, SYNTHETIC.camera_sn)[1] is None
     await _unload(hass, entry)
+
+
+async def test_every_sync_listing_passes_home_assistants_zone(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each day a pass lists hands the library Home Assistant's zone object."""
+    await hass.config.async_set_time_zone("Etc/GMT-5")
+    zones: list[Any] = []
+    real = Station.async_list_recordings
+
+    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
+        zones.append(kwargs.get("zone"))
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    since = dt_util.start_of_local_day(dt_util.now().date() - timedelta(days=1))
+    entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON, hass_storage, since=since)
+
+    await _first_pass(hass, entry)
+
+    assert zones == [dt_util.get_default_time_zone()] * 2
+    await _unload(hass, entry)

@@ -2045,3 +2045,29 @@ async def test_activity_survives_later_older_detection(
     finally:
         released.set()
         await _unload(hass, entry)
+
+
+async def test_activity_passes_home_assistants_zone(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A recording count's lookup hands the library Home Assistant's zone object."""
+    zones: list[Any] = []
+    real = Station.async_list_recordings
+
+    async def listing(self: Station, *args: Any, **kwargs: Any) -> Any:
+        zones.append(kwargs.get("zone"))
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    await hass.config.async_set_time_zone("Etc/GMT-5")
+    entry = await _set_up(hass, seed_warm_cache, {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value})
+    try:
+        _recorded_activity(entry)
+        await wait_until(lambda: len(zones) >= 1)
+        assert zones[0] == dt_util.get_default_time_zone()
+    finally:
+        await _unload(hass, entry)

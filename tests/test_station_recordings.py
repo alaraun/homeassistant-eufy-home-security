@@ -1908,3 +1908,40 @@ async def test_diagnostics_count_the_requests(
     assert str(row["record_id"]) not in str(data)
     assert ref not in str(data)
     await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"days": 3}, {"days": 3, "limit": 5}, {"day": "today"}],
+    ids=["window", "page", "day"],
+)
+async def test_every_listing_passes_home_assistants_zone(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    fields: dict[str, Any],
+) -> None:
+    """The whole window, a page and a picked day each hand the library Home Assistant's
+    zone object, not another fixed zone that happens to share its date."""
+    zones: list[Any] = []
+    for name in ("async_list_recordings", "async_list_recordings_page"):
+        real = getattr(Station, name)
+
+        async def call(self: Station, *args: Any, _real: Any = real, **kwargs: Any) -> Any:
+            zones.append(kwargs.get("zone"))
+            return await _real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Station, name, call)
+    await hass.config.async_set_time_zone("Etc/GMT-5")
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    if fields.get("day") == "today":
+        fields = {"day": dt_util.now().date().isoformat()}
+
+    await _list(client, _camera(hass), **fields)
+
+    assert zones == [dt_util.get_default_time_zone()]
+    await _unload(hass, entry)
