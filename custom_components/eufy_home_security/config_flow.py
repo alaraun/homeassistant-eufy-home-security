@@ -6,6 +6,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from ipaddress import IPv4Address
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -20,7 +21,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
-from homeassistant.const import CONF_EMAIL, CONF_NAME, CONF_PASSWORD, UnitOfTime
+from homeassistant.const import CONF_EMAIL, CONF_HOST, CONF_NAME, CONF_PASSWORD, UnitOfTime
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import UnknownFlow, section
 from homeassistant.generated.countries import COUNTRIES
@@ -81,6 +82,7 @@ from .const import (
     CONF_REPEAT_ALARM_TEST_DURATION,
     CONF_SCAN_REGIONS,
     CONF_SESSION_PROBE,
+    CONF_STATION_HOSTS,
     CONF_STATION_SESSIONS,
     CONF_VERIFY_CODE,
     CONF_WEBRTC_STATIONS,
@@ -111,6 +113,7 @@ from .const import (
     MIN_DETECTION_HOLD_SECONDS,
     MIN_FAST_ACTIVITY_POLL_SECONDS,
     MIN_RECORD_LENGTH_SECONDS,
+    OPTIONS_ERROR_INVALID_STATION_HOST,
     OPTIONS_SECTION_ACCESSORY_SIRENS,
     OPTIONS_SECTION_CAMERA_ACTIVITY,
     OPTIONS_SECTION_CAMERA_IMAGES,
@@ -121,6 +124,8 @@ from .const import (
     OPTIONS_SECTION_LIVE_VIEW,
     OPTIONS_SECTION_MORE_COUNTRIES,
     OPTIONS_STEP_INIT,
+    OPTIONS_STEP_STATION_HOST,
+    OPTIONS_STEP_STATION_HOSTS,
     STEP_CAPTCHA,
     STEP_CAPTCHA_NO_PICTURE,
     STEP_REAUTH_CONFIRM,
@@ -339,6 +344,30 @@ OPTIONS_FORM_SCHEMA = _options_form_schema()
 # Options applied to the running entry without a reload: the recording length is read
 # at each record action.
 _LIVE_OPTIONS = frozenset({CONF_STATION_SESSIONS, CONF_RECORD_LENGTH})
+
+
+_LIMITED_BROADCAST: Final = IPv4Address("255.255.255.255")
+_REMOVE_KEY_OVERRIDE: Final = "remove_key_override"
+
+
+def _station_host(text: str) -> str | None:
+    """``text`` as a station address to store: an IPv4 unicast address, else None.
+
+    The library's discovery is IPv4 only and sends to the address as given, so a host
+    name or an IPv6 address never reaches a station.
+    """
+    try:
+        address = IPv4Address(text)
+    except ValueError:
+        return None
+    if (
+        address.is_unspecified
+        or address.is_loopback
+        or address.is_multicast
+        or address == _LIMITED_BROADCAST
+    ):
+        return None
+    return str(address)
 
 
 def _camera_image_placeholders() -> dict[str, str]:
@@ -1085,8 +1114,8 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
-    """The entry's twenty-one options, in nine collapsible sections, stored flat, and the
-    removal of a station's key override.
+    """The entry's twenty-one options, in nine collapsible sections, stored flat, a fixed
+    address per station, and the removal of a station's key override.
 
     Four things worth knowing about this class:
 
@@ -1102,26 +1131,31 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
       forbids one beside this class and raises when the flow finishes;
       an AST gate in ``tests/test_packaging.py``
       keeps it that way, so the two reload paths can never both exist.
-    - While a station of the loaded entry holds a key override (the key-rejected
-      repair's other choice), the flow opens on a menu: the options form, or removing an
-      override. Without one it opens on the form, as before.
+    - A loaded entry with a station opens on a menu: the options form, a station's
+      address, and, while a station holds a key override (the key-rejected repair's
+      other choice), removing it. An entry that is not loaded opens on the form.
     """
 
     _menu_shown = False
     # The stations with a key override when the removal form was shown: choice -> serial.
     _overrides: Mapping[str, str] = MappingProxyType({})
+    # The loaded entry's stations when the address picker was shown: choice -> serial.
+    _stations: Mapping[str, str] = MappingProxyType({})
+    # The picked station's choice and serial, for the address form.
+    _picked: tuple[str, str] | None = None
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Show the options in their sections, and save exactly the twenty-one they offer
-        flat: ten bools, eight ints, a choice, a country and a country list. Opens on
-        the menu first while a station holds a key override.
+        flat: ten bools, eight ints, a choice, a country and a country list, beside the
+        stored station addresses. Opens on the menu first when it offers more than this
+        form.
 
         The saved mapping is rebuilt from those twenty-one keys rather than passing
         ``user_input`` through, so a submission carrying more than the schema asked
         for cannot persist anything else into the entry's options. The selectors
         have already refused a duration outside its range.
         """
-        if user_input is None and not self._menu_shown and self._key_overrides():
+        if user_input is None and not self._menu_shown and len(self._menu_options()) > 1:
             return await self.async_step_menu()
         if user_input is not None:
             flat: dict[str, Any] = {
@@ -1156,6 +1190,8 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
                 CONF_SCAN_REGIONS: bool(flat[CONF_SCAN_REGIONS]),
                 CONF_WEBRTC_STATIONS: bool(flat[CONF_WEBRTC_STATIONS]),
             }
+            if CONF_STATION_HOSTS in self.config_entry.options:
+                data[CONF_STATION_HOSTS] = self.config_entry.options[CONF_STATION_HOSTS]
             if self._login_country_changed(data):
                 # The reload below logs in with the new country and lists every scope.
                 runtime.request_rescan_at_setup(self.hass, self.config_entry.entry_id)
@@ -1210,11 +1246,116 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
         if self.config_entry.state is ConfigEntryState.LOADED:
             runtime.apply_session_budget(self.config_entry, runtime.session_budget(data))
 
+    def _menu_options(self) -> list[str]:
+        """The menu's items: the form, a station's address while the loaded entry has a
+        station, and removing a key override while a station holds one."""
+        options = [OPTIONS_STEP_INIT]
+        if self._station_choices():
+            options.append(OPTIONS_STEP_STATION_HOSTS)
+        if self._key_overrides():
+            options.append(_REMOVE_KEY_OVERRIDE)
+        return options
+
     async def async_step_menu(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """The options form, or removing a station's key override."""
+        """The options form, a station's address, or removing a station's key override;
+        the menu says why the last one is offered."""
         self._menu_shown = True
+        options = self._menu_options()
         return self.async_show_menu(
-            step_id="menu", menu_options=[OPTIONS_STEP_INIT, "remove_key_override"]
+            step_id="menu_key_override" if _REMOVE_KEY_OVERRIDE in options else "menu",
+            menu_options=options,
+        )
+
+    async_step_menu_key_override = async_step_menu
+
+    def _station_choices(self) -> dict[str, str]:
+        """The loaded entry's stations, by the choice that names each: its registered
+        device's id, else its redacted serial."""
+        entry = self.config_entry
+        if entry.state is not ConfigEntryState.LOADED:
+            return {}
+        registry = dr.async_get(self.hass)
+        found: dict[str, str] = {}
+        for serial in entry.runtime_data.eufy.stations:
+            device = registry.async_get_device_by_identifier((DOMAIN, serial), entry.entry_id)
+            found[device.id if device is not None else redact_serial(serial)] = serial
+        return found
+
+    async def async_step_station_hosts(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick a station; its address form follows. Each choice shows the station's
+        stored address."""
+        if user_input is not None and (serial := self._stations.get(user_input["station"])):
+            self._picked = (user_input["station"], serial)
+            return await self.async_step_station_host()
+        self._stations = MappingProxyType(self._station_choices())
+        if not self._stations:
+            return await self.async_step_init()
+        hosts = runtime.station_hosts(self.config_entry.options)
+        choices = []
+        for choice, serial in self._stations.items():
+            label = self._station_label(choice)
+            if serial in hosts:
+                label = f"{label} ({hosts[serial]})"
+            choices.append(SelectOptionDict(value=choice, label=label))
+        return self.async_show_form(
+            step_id=OPTIONS_STEP_STATION_HOSTS,
+            data_schema=vol.Schema(
+                {
+                    vol.Required("station", default=next(iter(self._stations))): SelectSelector(
+                        SelectSelectorConfig(options=choices, mode=SelectSelectorMode.DROPDOWN)
+                    )
+                }
+            ),
+        )
+
+    async def async_step_station_host(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The picked station's address: an IPv4 unicast address, or empty to remove it.
+
+        The saved options are the stored ones with the station addresses rebuilt from
+        the picker's stations, so an address of a station the entry no longer has is
+        dropped. Home Assistant reloads the entry when they changed.
+        """
+        if self._picked is None:
+            return await self.async_step_station_hosts()
+        choice, serial = self._picked
+        stored = runtime.station_hosts(self.config_entry.options)
+        form_errors: dict[str, str] = {}
+        suggested = {CONF_HOST: stored[serial]} if serial in stored else {}
+        if user_input is not None:
+            text = str(user_input.get(CONF_HOST) or "").strip()
+            host = _station_host(text) if text else None
+            if text and host is None:
+                form_errors[CONF_HOST] = OPTIONS_ERROR_INVALID_STATION_HOST
+                suggested = {CONF_HOST: text}
+            else:
+                hosts = {
+                    station: address
+                    for station, address in stored.items()
+                    if station in self._stations.values() and station != serial
+                }
+                if host is not None:
+                    hosts[serial] = host
+                data = {
+                    key: value
+                    for key, value in self.config_entry.options.items()
+                    if key != CONF_STATION_HOSTS
+                }
+                if hosts:
+                    data[CONF_STATION_HOSTS] = hosts
+                return self.async_create_entry(data=data)
+        return self.async_show_form(
+            step_id=OPTIONS_STEP_STATION_HOST,
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema({vol.Optional(CONF_HOST): TextSelector()}), suggested
+            ),
+            errors=form_errors,
+            description_placeholders={
+                "station": errors.markdown_literal(self._station_label(choice))
+            },
         )
 
     def _key_overrides(self) -> dict[str, str]:
@@ -1233,7 +1374,7 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
             found[device.id if device is not None else redact_serial(serial)] = serial
         return found
 
-    def _override_label(self, choice: str) -> str:
+    def _station_label(self, choice: str) -> str:
         device = dr.async_get(self.hass).async_get(choice)
         return (errors.station_label(device) if device is not None else "") or choice
 
@@ -1249,7 +1390,7 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
         """
         form_errors: dict[str, str] = {}
         if user_input is not None and (serial := self._overrides.get(user_input["station"])):
-            label = errors.markdown_literal(self._override_label(user_input["station"]))
+            label = errors.markdown_literal(self._station_label(user_input["station"]))
             entry = self.config_entry
             try:
                 await entry.runtime_data.eufy.async_remove_key_override(serial)
@@ -1273,7 +1414,7 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
         if not self._overrides:
             return await self.async_step_init()
         choices = [
-            SelectOptionDict(value=choice, label=self._override_label(choice))
+            SelectOptionDict(value=choice, label=self._station_label(choice))
             for choice in self._overrides
         ]
         return self.async_show_form(

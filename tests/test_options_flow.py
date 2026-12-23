@@ -15,6 +15,7 @@ import probatio as vol
 import pytest
 from conftest import (
     configure_options,
+    open_options_form,
     set_up_warm,
 )
 from eufy_home_security import (
@@ -78,7 +79,7 @@ from custom_components.eufy_home_security.const import (
 
 async def _open_options(hass: HomeAssistant, entry: MockConfigEntry) -> Any:
     """Open the entry's options form and check it is the step the integration names."""
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await open_options_form(hass, entry)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == OPTIONS_STEP_INIT
     return result
@@ -765,7 +766,7 @@ async def test_options_enable_and_disable_fast_poll_with_reload(
     initial_clients = len(built_clients)
 
     async def save(enabled: bool) -> None:
-        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await open_options_form(hass, entry)
         assert result["type"] is FlowResultType.FORM
         saved = await configure_options(
             hass,
@@ -803,7 +804,7 @@ async def test_fast_poll_interval_outside_configured_range_is_rejected(
     """Invalid intervals never save an options entry."""
     entry = await set_up_warm(hass, seed_warm_cache)
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await open_options_form(hass, entry)
     assert result["type"] is FlowResultType.FORM
 
     for seconds in (0, 45):

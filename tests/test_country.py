@@ -21,6 +21,7 @@ from conftest import (
     cloud_calls,
     configure_options,
     entity_id_for,
+    open_options_form,
     set_up_warm,
     setup_entry,
     wait_until,
@@ -148,7 +149,7 @@ async def test_an_added_extra_country_signs_in_with_it_and_asks_every_scope_once
     entry = await set_up_warm(hass, seed_warm_cache)
     clients = len(built_clients)
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await open_options_form(hass, entry)
     result = await configure_options(hass, result["flow_id"], {CONF_EXTRA_COUNTRIES: ["CH"]})
     await hass.async_block_till_done()
 
@@ -199,14 +200,14 @@ async def test_a_changed_login_country_reloads_and_asks_every_login_scope_once(
     assert discover_calls[-1] == {"rescan_regions": False}
     clients = len(built_clients)
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await open_options_form(hass, entry)
     assert result["step_id"] == OPTIONS_STEP_INIT
     result = await configure_options(hass, result["flow_id"], {CONF_COUNTRY: "EE"})
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert len(built_clients) == clients, "Home Assistant's own country is no change"
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await open_options_form(hass, entry)
     result = await configure_options(hass, result["flow_id"], {CONF_COUNTRY: "CH"})
     await hass.async_block_till_done()
 

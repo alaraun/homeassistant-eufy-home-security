@@ -52,6 +52,7 @@ from homeassistant.components.alarm_control_panel import DOMAIN as ALARM_DOMAIN
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import ATTR_ENTITY_ID, CONF_EMAIL, EVENT_STATE_CHANGED
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import (
@@ -67,6 +68,7 @@ from custom_components.eufy_home_security.config_flow import (
 from custom_components.eufy_home_security.const import (
     DOMAIN,
     GUARD_MODE_KEY,
+    OPTIONS_STEP_INIT,
 )
 
 __all__ = [
@@ -82,6 +84,7 @@ __all__ = [
     "detection_event",
     "entity_id_for",
     "now_ms",
+    "open_options_form",
     "panel_entity_id",
     "record_states",
     "seed_setting",
@@ -323,6 +326,12 @@ def client_rtc() -> list[bool]:
 
 
 @pytest.fixture
+def client_station_hosts() -> list[Mapping[str, str] | None]:
+    """The ``station_hosts`` each client of ``built_clients`` was built with, in order."""
+    return []
+
+
+@pytest.fixture
 def client_options() -> dict[str, Any]:
     """Extra ``EufySecurity`` keyword arguments for every client ``built_clients`` builds."""
     return {}
@@ -336,6 +345,7 @@ def built_clients(
     client_countries: list[str | list[str]],
     client_local_networks: list[Sequence[IPv4Network] | None],
     client_rtc: list[bool],
+    client_station_hosts: list[Mapping[str, str] | None],
     client_options: dict[str, Any],
 ) -> list[EufySecurity]:
     """Replace ``runtime.build_client``; returns every client built, in order.
@@ -344,8 +354,9 @@ def built_clients(
     caller's password as it is, ``None`` from setup included, never the testing
     helper's synthetic default. It sends Home Assistant's time zone, as the real one
     does, records the login country in ``client_countries``, the host networks in
-    ``client_local_networks`` and the WebRTC opt-in in ``client_rtc``, and passes
-    ``client_options`` on.
+    ``client_local_networks``, the WebRTC opt-in in ``client_rtc`` and the station
+    addresses in ``client_station_hosts``, and passes ``client_options`` on. The
+    addresses are recorded, not passed: the fake stations answer on loopback only.
     """
     built: list[EufySecurity] = []
 
@@ -361,6 +372,7 @@ def built_clients(
         country: str | Sequence[str] = "",
         local_networks: Sequence[IPv4Network] | None = None,
         rtc: bool = False,
+        station_hosts: Mapping[str, str] | None = None,
     ) -> EufySecurity:
         stamp_product_codes(fake_cloud)
         eufy = build_eufy_security(
@@ -383,6 +395,7 @@ def built_clients(
         client_countries.append(country if isinstance(country, str) else list(country))
         client_local_networks.append(local_networks)
         client_rtc.append(rtc)
+        client_station_hosts.append(station_hosts)
         return eufy
 
     monkeypatch.setattr(runtime, "build_client", build)
@@ -512,6 +525,18 @@ async def configure_options(
             for name, keys in OPTIONS_SECTIONS.items()
         },
     )
+
+
+async def open_options_form(hass: HomeAssistant, entry: MockConfigEntry) -> ConfigFlowResult:
+    """Open the entry's options on their form, through the menu when they open on one."""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    if result["type"] is FlowResultType.MENU:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": OPTIONS_STEP_INIT}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == OPTIONS_STEP_INIT
+    return result
 
 
 async def set_up_warm(

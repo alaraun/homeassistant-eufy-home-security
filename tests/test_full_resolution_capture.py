@@ -24,6 +24,7 @@ from conftest import (
     SYNTHETIC,
     configure_options,
     entity_id_for,
+    open_options_form,
     set_up_warm,
     wait_until,
 )
@@ -329,7 +330,7 @@ async def test_the_option_set_through_the_options_flow_applies_after_its_reload(
     calls = _record_live_calls(monkeypatch)
 
     for value in (True, False):
-        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await open_options_form(hass, entry)
         result = await configure_options(
             hass, result["flow_id"], {CONF_FULL_RESOLUTION_CAPTURE: value}
         )

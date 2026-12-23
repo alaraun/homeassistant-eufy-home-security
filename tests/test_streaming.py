@@ -37,6 +37,7 @@ from conftest import (
     detection_event,
     entity_id_for,
     now_ms,
+    open_options_form,
     set_up_warm,
     setup_entry,
     state_of,
@@ -533,7 +534,7 @@ async def test_raising_the_session_budget_serves_a_waiting_live_view(
     await asyncio.sleep(0.3)
     assert not opening.done()
 
-    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = await open_options_form(hass, entry)
     await configure_options(
         hass, flow["flow_id"], {CONF_STATION_SESSIONS: MIN_STATION_SESSIONS + 1}
     )
