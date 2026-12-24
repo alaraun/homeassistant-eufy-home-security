@@ -22,13 +22,14 @@ finished and stored by ``history.EventHistory.async_save_clip``:
   (``station_recordings.py``).
 - **What.** A pass lists the station's recordings from where the last one left off (the
   station's ``listed`` mark in the Store), keeps the settled rows not stored yet, and
-  downloads them oldest first, one at a time. It lists one day per request, oldest first,
-  the whole day (rows before the pass's start dropped here), and stores a day's rows
-  before asking the next, so each request stays within ``LIST_TIMEOUT_SECONDS`` on a slow
-  station and a pass that stops resumes at the last day it finished or the day it stopped
-  on. The mark is taken from the pass's own start (less a margin), never past a recording
-  still running or owed a retry, and never from what is stored: a recording fetched on
-  request or matched to a detection says nothing of those before it.
+  downloads them oldest first, one at a time. It lists one day per request, oldest
+  first, the whole day (rows before the pass's start dropped here), and stores a day's
+  rows before asking the next, so each request stays within ``LIST_TIMEOUT_SECONDS`` on
+  a slow station and a pass that stops resumes at the last day it finished or the day it
+  stopped on. The mark is taken from the pass's own start (less a margin), never past a
+  recording still running (without an end: for a day after its start) or owed a retry,
+  and never from what is stored: a recording fetched on request or matched to a
+  detection says nothing of those before it.
 - **Whose days.** The station lists by the days of its own time zone
   (:func:`async_station_zone`), so the pass counts in it. The mark notes the zone; one
   noted in another zone, or none, lists every kept day again once.

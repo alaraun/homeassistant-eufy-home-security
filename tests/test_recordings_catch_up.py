@@ -482,9 +482,31 @@ async def test_a_recording_that_never_ends_holds_the_mark_no_longer_than_a_day(
             replace(listed(self, number), end_time=None) if number == 1 else listed(self, number)
         ),
     )
-    await sim.run(timedelta(days=4))
+    await sim.run(timedelta(days=2))
     sim.asked.clear()
 
     await sim.copy()
 
     assert len(sim.asked) <= 2
+
+
+async def test_a_recording_that_ends_within_a_day_is_copied(
+    sim: Sim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recording without an end is waited for until a day after its start."""
+    listed = Sim.row
+
+    def ends_late(self: Sim, number: int) -> HistoryRecord:
+        row = listed(self, number)
+        started = row.started_at
+        assert started is not None
+        if number != 1 or self.now >= started + timedelta(hours=23):
+            return row
+        return replace(row, end_time=None)
+
+    monkeypatch.setattr(Sim, "row", ends_late)
+    await sim.run(timedelta(hours=22))
+    assert 1 not in sim.copied
+    await sim.run(timedelta(hours=2))
+
+    assert_all_copied(sim, await sim.settle())
