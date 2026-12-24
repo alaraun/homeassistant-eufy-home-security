@@ -790,16 +790,17 @@ from then on is copied into the event history as an MP4:
   name another MP4 already holds moves on by a second: no video is overwritten.
 - The HomeBase plays the recording off its own storage: no camera is woken. Each copy
   uses one session of **Sessions per HomeBase** while it runs.
-- Copied once: a restart or a deleted file does not copy it again. A copy that fails
-  is tried again on later passes, three times in all; then one warning is logged and
-  the recording stays on the HomeBase only. A recording whose video codec changes
-  partway (recordings of an S4 (T8172) were seen to go from HEVC to H.264 midway) is
-  copied whole as one MP4 per codec: the first named like the event, each later one by
-  that name's time plus how far into the recording it starts (at least a second after
-  the one before), same kind. Recordings an earlier version gave up at such a change
-  are copied once after the update, within the kept days. A recording end-to-end
-  encrypted under the owner's cloud key whose key could not be fetched or used counts
-  as a failed copy and is tried again the same way.
+- Copied once: a restart or a deleted file does not copy it again. A copy that fails is
+  tried again on later passes, three times in all (counted anew after a restart); then
+  one warning is logged and the recording stays on the HomeBase only. A recording the
+  HomeBase still lists without an end a day after its start is not waited for any
+  longer. A recording whose video codec changes partway (recordings of an S4 (T8172)
+  were seen to go from HEVC to H.264 midway) is copied whole as one MP4 per codec: the
+  first named like the event, each later one by that name's time plus how far into the
+  recording it starts (at least a second after the one before), same kind. Recordings an
+  earlier version gave up at such a change are copied once after the update, within the
+  kept days. A recording end-to-end encrypted under the owner's cloud key whose key
+  could not be fetched or used counts as a failed copy and is tried again the same way.
 - A recording protected by the eufy app's **Local Advanced Encryption** cannot be
   copied: its key is protected by the PIN of that encryption, which Home Assistant
   neither asks for nor stores. It is not tried again and logs no warning; a repair
@@ -818,8 +819,9 @@ from then on is copied into the event history as an MP4:
   before it stay copied.
 - After Home Assistant was off or the HomeBase out of reach, the next pass goes on where
   the last one left off, within the kept days and since the option was switched on. When
-  the HomeBase's time zone changes, and once after the update to this version, every kept
-  day is listed again and a recording missed before is copied.
+  the HomeBase's time zone changes, every kept day is listed again and a recording missed
+  before is copied. A HomeBase in another time zone than Home Assistant for which eufy
+  names no zone, or a wrong one, can still miss recordings around midnight.
 - The video is the camera's own (HEVC, or H.264 where the camera sends it) and AAC in an
   MP4, never re-encoded. It plays in
   browsers that play the live view (see [network.md](network.md#browsers)).

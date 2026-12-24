@@ -4,6 +4,7 @@ time zone, clock and slow copies, after outages, restarts and copies made outsid
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from types import SimpleNamespace
@@ -327,7 +328,7 @@ async def test_a_failed_copy_outside_a_pass_is_tried_again(sim: Sim) -> None:
 
 async def test_a_recording_the_station_lists_late_is_copied(sim: Sim) -> None:
     """A pass lists again what started up to the margin before the last one."""
-    sim.listed_late = timedelta(minutes=17)
+    sim.listed_late = timedelta(minutes=29)
     await sim.run(timedelta(hours=6))
     made = sim.made(sim.now - timedelta(hours=1))
 
@@ -428,3 +429,62 @@ async def test_an_unreadable_mark_lists_every_kept_day(
     await sim.copy()
 
     assert_all_copied(sim, sim.made(sim.now))
+
+
+async def test_a_stop_between_two_copies_leaves_the_mark(sim: Sim) -> None:
+    """The recordings a stopped pass did not reach are copied after the restart."""
+    await sim.copy()
+    sim.freezer.tick(timedelta(hours=3, minutes=5))
+    store = sim.stored.async_store
+
+    async def stops(station: Station, row: HistoryRecord) -> SavedClip:
+        sim.manager._stopped = True
+        return await store(station, row)
+
+    sim.stored.async_store = stops  # type: ignore[method-assign]
+    await sim.copy()
+    assert sim.copied == [1]
+    await sim.restart()
+
+    assert_all_copied(sim, await sim.settle())
+
+
+async def test_a_recording_that_runs_longer_than_the_margin_is_copied(
+    sim: Sim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mark after a whole pass waits for a recording of the same day still running."""
+    listed = Sim.row
+
+    def runs_an_hour(self: Sim, number: int) -> HistoryRecord:
+        row = listed(self, number)
+        started = row.started_at
+        assert started is not None
+        if number != 1 or self.now >= started + timedelta(hours=1):
+            return row
+        return replace(row, end_time=None)
+
+    monkeypatch.setattr(Sim, "row", runs_an_hour)
+    await sim.run(timedelta(minutes=70))
+    assert 1 not in sim.copied
+
+    assert_all_copied(sim, await sim.settle())
+
+
+async def test_a_recording_that_never_ends_holds_the_mark_no_longer_than_a_day(
+    sim: Sim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row the station left without an end does not make every pass list from its day."""
+    listed = Sim.row
+    monkeypatch.setattr(
+        Sim,
+        "row",
+        lambda self, number: (
+            replace(listed(self, number), end_time=None) if number == 1 else listed(self, number)
+        ),
+    )
+    await sim.run(timedelta(days=4))
+    sim.asked.clear()
+
+    await sim.copy()
+
+    assert len(sim.asked) <= 2

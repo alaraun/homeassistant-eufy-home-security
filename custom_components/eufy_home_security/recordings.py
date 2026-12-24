@@ -125,6 +125,9 @@ _STORE_MINOR_VERSION: Final = 3
 _EVENT_KIND: Final = "event"
 # Rows that started up to this long before a pass are listed again by the next one.
 _SINCE_MARGIN: Final = timedelta(minutes=30)
+# A row still without an end this long after its start is not waited for: it would hold the
+# sync at its day.
+_ENDLESS_AFTER: Final = timedelta(days=1)
 # The soonest a follow-up pass for a running recording is scheduled.
 _MIN_FOLLOW_UP_SECONDS: Final = 5.0
 # The camera setting that holds its recording length in seconds.
@@ -754,7 +757,7 @@ class RecordingManager:
                     continue
                 if Station.recording_settled(row, now=now):
                     wanted.append(row)
-                else:
+                elif row.ended_at is not None or now - row.started_at < _ENDLESS_AFTER:
                     held.append(row)
             wanted.sort(key=lambda row: row.started_at or now)
             _LOGGER.debug(
