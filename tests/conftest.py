@@ -10,6 +10,7 @@ P2P id, owner account id or e-mail.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import shlex
@@ -163,6 +164,24 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:
     if tests < _MIN_DISTRIBUTED_TESTS:
         return 0
     return min(os.cpu_count() or 1, tests // _TESTS_PER_WORKER)
+
+
+def shard_of(nodeid: str, total: int) -> int:
+    """Which of ``total`` CI jobs runs this test: the same answer on every machine."""
+    return int.from_bytes(hashlib.sha256(nodeid.encode()).digest()[:8]) % total
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Keep one CI job's share of the tests: ``TEST_SHARD`` is ``<index>/<total>``, from 0."""
+    shard = os.environ.get("TEST_SHARD")
+    if not shard:
+        return
+    index, total = (int(part) for part in shard.split("/"))
+    if not 0 <= index < total:
+        raise pytest.UsageError(f"TEST_SHARD={shard}: the index runs from 0 to {total - 1}")
+    kept = [item for item in items if shard_of(item.nodeid, total) == index]
+    config.hook.pytest_deselected(items=[i for i in items if shard_of(i.nodeid, total) != index])
+    items[:] = kept
 
 
 # The station's guard-mode parameter in its dump. The fake's `guard_mode` field
