@@ -14,12 +14,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # On main: does the merged commit have the exact files its pull request passed with? Any
-  # doubt or API error leaves same_tree unset, and the tests run.
+  # On main: does the merged commit have the exact files its pull request passed with? That
+  # run tested the pull request merged with main, which is its own head only while the head
+  # holds all of main (behind_by 0). Any doubt or API error leaves same_tree unset, and the
+  # tests run.
   tested:
     if: github.event_name == 'push'
     continue-on-error: true
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -41,8 +44,12 @@ jobs:
               length > 0 and all(.conclusion == "success")')
           merged_tree=$(gh api "$repo/git/commits/$GITHUB_SHA" --jq .tree.sha)
           head_tree=$(gh api "$repo/git/commits/$head" --jq .tree.sha)
-          echo "head $head: checks green $green, tree $head_tree, merged tree $merged_tree"
-          if [ "$green" = true ] && [ -n "$merged_tree" ] && [ "$merged_tree" = "$head_tree" ]; then
+          parent=$(gh api "$repo/git/commits/$GITHUB_SHA" --jq '.parents[0].sha')
+          behind=$(gh api "$repo/compare/$parent...$head" --jq .behind_by)
+          echo "head $head: checks green $green, behind main by $behind"
+          echo "tree $head_tree, merged tree $merged_tree"
+          if [ "$green" = true ] && [ "$behind" = 0 ] &&
+            [ -n "$merged_tree" ] && [ "$merged_tree" = "$head_tree" ]; then
             echo "same_tree=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -61,8 +68,7 @@ jobs:
           activate-environment: true
       # A library commit in .github/library-ref must be on library main and ahead of the
       # release the manifest pins.
-      - &check-ref
-        name: Check the library ref
+      - name: Check the library ref
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/library_ref.py check
@@ -103,7 +109,6 @@ jobs:
     steps:
       - *checkout
       - *uv
-      - *check-ref
       - *install
       - name: pytest
         env:
@@ -116,6 +121,8 @@ jobs:
     needs: [tested, lint, tests]
     if: ${{ always() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
     steps:
       - name: Every job passed
         env:

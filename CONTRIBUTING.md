@@ -29,8 +29,8 @@ mypy custom_components tests scripts
 ```
 
 CI splits pytest over four jobs; `TEST_SHARD=0/4 pytest` runs the first one's share. The
-check `checks` passes when every job passed. After a merge the tests run again only when the
-merged files differ from those the pull request passed with.
+check `checks` passes when every job passed. After a merge the tests are skipped when the
+pull request passed and its branch held all of `main`: the merged files are then the tested ones.
 
 ### HomeBase card geometry tests
 
