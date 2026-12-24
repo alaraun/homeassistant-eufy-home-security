@@ -5,6 +5,28 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.33](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.32...v0.4.33) (2026-12-24)
+
+
+### Features
+
+* a lock without a HomeBase, and its battery, show unavailable while eufy lists the lock as offline (library 0.4.29, [issue 331](https://github.com/alaraun/homeassistant-eufy-home-security/issues/331), [library PR 389](https://github.com/alaraun/python-eufy-home-security/pull/389)) ([#340](https://github.com/alaraun/homeassistant-eufy-home-security/issues/340)) ([19499c1](https://github.com/alaraun/homeassistant-eufy-home-security/commit/19499c15ec5d4b5671466bdb09a22965b5fb5d4a))
+* camera card: a button on the still that turns the camera on or off (`camera_switch`) by [@fast2doc](https://github.com/fast2doc) ([issue 305](https://github.com/alaraun/homeassistant-eufy-home-security/issues/305)) ([#343](https://github.com/alaraun/homeassistant-eufy-home-security/issues/343)) ([0116867](https://github.com/alaraun/homeassistant-eufy-home-security/commit/0116867144e2e85bf488a36657e526151d56f4d7))
+* set Record and Notification per security mode on many cameras and doorbells without a HomeBase, with the set_mode_actions action or the HomeBase card; not tested on hardware (library 0.4.29, [issue 310](https://github.com/alaraun/homeassistant-eufy-home-security/issues/310), [library PR 390](https://github.com/alaraun/python-eufy-home-security/pull/390)) ([#341](https://github.com/alaraun/homeassistant-eufy-home-security/issues/341)) ([4fadc90](https://github.com/alaraun/homeassistant-eufy-home-security/commit/4fadc90cd5d0d63b2257881bda84a15cef6d4047))
+
+
+### Bug Fixes
+
+* **Save event videos** no longer skips recordings after an outage, during a long catch-up, or when the HomeBase is in another time zone than Home Assistant; recordings missed before are copied once after the update, within the kept days; pin eufy-home-security 0.4.29 ([library PR 393](https://github.com/alaraun/python-eufy-home-security/pull/393)) ([#342](https://github.com/alaraun/homeassistant-eufy-home-security/issues/342)) ([81c2d17](https://github.com/alaraun/homeassistant-eufy-home-security/commit/81c2d176907cd0ff29de5bf1c45802676061cd47))
+* **Streaming quality** and **Video encoding format** show a value on seven doorbell models (T8203, T8210, T8210C, T8213, T8220, T8221, T8222) with High encoding, and changing one no longer resets the other; not tested on hardware (library 0.4.29, [issue 221](https://github.com/alaraun/homeassistant-eufy-home-security/issues/221), [library PR 391](https://github.com/alaraun/python-eufy-home-security/pull/391)) ([#341](https://github.com/alaraun/homeassistant-eufy-home-security/issues/341)) ([4fadc90](https://github.com/alaraun/homeassistant-eufy-home-security/commit/4fadc90cd5d0d63b2257881bda84a15cef6d4047))
+* on Home Assistant 2026.12 an account sets up again when a camera light's earlier switch names a deleted area or label ([#337](https://github.com/alaraun/homeassistant-eufy-home-security/issues/337)) ([0857335](https://github.com/alaraun/homeassistant-eufy-home-security/commit/0857335aebe3f2add0daf673bc264a320d0c30c4))
+* the camera card's Station list counts its days in Home Assistant's time zone, and the camera image's newest-recording lookup in the HomeBase's, not the host's (library 0.4.29, [library PR 382](https://github.com/alaraun/python-eufy-home-security/pull/382)) ([#335](https://github.com/alaraun/homeassistant-eufy-home-security/issues/335)) ([be556dc](https://github.com/alaraun/homeassistant-eufy-home-security/commit/be556dc6e749e0ba0ee9d273f023e88f05f299cd))
+* the experimental WebRTC live view takes off the trailer a station adds to every frame, the likely reason keyframes failed authentication; no picture confirmed on a device yet (library 0.4.29, [issue 324](https://github.com/alaraun/homeassistant-eufy-home-security/issues/324), [issue 268](https://github.com/alaraun/homeassistant-eufy-home-security/issues/268), [library PR 388](https://github.com/alaraun/python-eufy-home-security/pull/388)) ([#335](https://github.com/alaraun/homeassistant-eufy-home-security/issues/335)) ([be556dc](https://github.com/alaraun/homeassistant-eufy-home-security/commit/be556dc6e749e0ba0ee9d273f023e88f05f299cd))
+
+### New contributors
+
+* [@fast2doc](https://github.com/fast2doc) made their first contribution in [PR 343](https://github.com/alaraun/homeassistant-eufy-home-security/pull/343)
+
 ## [0.4.32](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.31...v0.4.32) (2026-12-23)
 
 
