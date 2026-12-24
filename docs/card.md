@@ -126,15 +126,16 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
   than wide (a doorbell), else landscape; the card reads the shape from the still and the live video and keeps it
   in the browser, so the next visit starts in the right shape.
 - `camera_switch`: the switch that turns the camera on or off, as a button at the lower right of the still; none
-  by default: the camera's own [**Camera** switch](usage.md#device-settings), a smart plug, any other switch.
-  The first press asks `Press again to turn off …`, a second one within 4 s calls `switch.turn_off` or
-  `switch.turn_on`; when the switch changed in between, that press asks again. The icon shows the switch's
-  state; while the switch is unavailable, unknown or missing the button is disabled and carries a warning mark.
-  It stays usable while the camera itself is unavailable, as long as the switch is available (a smart plug, for
-  one). It is not shown during live view, on an item chosen under History, or with `show_controls: false`
-  outside full screen. With several cameras, list one switch per camera: each camera shows the switch of its own
-  device, and a camera without one has no button. A switch that belongs to none of the cameras (a smart plug)
-  goes with the first camera. The editor offers the switches of the card's cameras; YAML takes any switch.
+  by default. It can be the camera's own [**Camera** switch](usage.md#device-settings), a smart plug or any
+  other switch. The first press asks `Press again to turn off …`, a second one within 4 s calls
+  `switch.turn_off` or `switch.turn_on`; when the switch changed in between, that press asks again. The icon
+  shows the switch's state; while the switch is unavailable, unknown or missing the button is disabled and
+  carries a warning mark. It stays usable while the camera itself is unavailable, as long as the switch is
+  available (a smart plug, for one). It is not shown during live view, on an item chosen under History, or with
+  `show_controls: false` outside full screen. With several cameras, list one switch per camera: each camera
+  shows the switch of its own device, and a camera without one has no button. A switch that belongs to none of
+  the cameras (a smart plug) goes with the first camera. The editor offers the switches of the card's cameras,
+  or every switch when they have none; YAML takes any switch.
 - `live_buttons`: entities offered on the live view bar, after the view's own buttons, e.g. the door lock beside
   a doorbell. A press asks `Press again to …`; a second press within 4 s calls the action it asked for (when the
   entity's state changed in between and now gives another action, that press asks again with the new one): a
