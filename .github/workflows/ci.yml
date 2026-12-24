@@ -8,20 +8,61 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request ends its older run; runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  checks:
+  # On main: does the merged commit have the exact files its pull request passed with? Any
+  # doubt or API error leaves same_tree unset, and the tests run.
+  tested:
+    if: github.event_name == 'push'
+    continue-on-error: true
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      same_tree: ${{ steps.compare.outputs.same_tree }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Compare with the pull request
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          head=$(gh api "$repo/commits/$GITHUB_SHA/pulls" \
+            --jq 'map(select(.merge_commit_sha == env.GITHUB_SHA)) | .[0].head.sha // empty')
+          test -n "$head" || { echo "no pull request"; exit 0; }
+          green=$(gh api "$repo/commits/$head/check-runs?check_name=checks&filter=latest" \
+            --jq '.check_runs | map(select(.app.slug == "github-actions")) |
+              length > 0 and all(.conclusion == "success")')
+          merged_tree=$(gh api "$repo/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          head_tree=$(gh api "$repo/git/commits/$head" --jq .tree.sha)
+          echo "head $head: checks green $green, tree $head_tree, merged tree $merged_tree"
+          if [ "$green" = true ] && [ -n "$merged_tree" ] && [ "$merged_tree" = "$head_tree" ]; then
+            echo "same_tree=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - &uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
           activate-environment: true
       # A library commit in .github/library-ref must be on library main and ahead of the
       # release the manifest pins.
-      - name: Check the library ref
+      - &check-ref
+        name: Check the library ref
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/library_ref.py check
@@ -29,7 +70,8 @@ jobs:
       # every other package comes from the lock (hash-checked), the library from PyPI at
       # the manifest's exact pin, or from GitHub at the library ref. installed-check also
       # covers the dependencies of the manifest's extras, which `uv pip check` skips.
-      - name: Install the locked toolchain and the library
+      - &install
+        name: Install the locked toolchain and the library
         id: install
         run: |
           uv export --frozen --all-groups --no-emit-package eufy-home-security -o "$RUNNER_TEMP/requirements.txt"
@@ -47,6 +89,40 @@ jobs:
       - name: mypy
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: mypy custom_components tests scripts
+
+  # Each job runs the share of the tests that tests/conftest.py gives its TEST_SHARD.
+  tests:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same_tree != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - *checkout
+      - *uv
+      - *check-ref
+      - *install
       - name: pytest
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          TEST_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
         run: pytest -q
+
+  # The one test result the branch rules require. always(): a skipped required check counts
+  # as passed.
+  checks:
+    needs: [tested, lint, tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          LINT: ${{ needs.lint.result }}
+          TESTS: ${{ needs.tests.result }}
+          SAME_TREE: ${{ needs.tested.outputs.same_tree }}
+        run: |
+          echo "lint: $LINT, tests: $TESTS, files already tested: ${SAME_TREE:-false}"
+          test "$LINT" = success
+          test "$TESTS" = success || test "$TESTS/$SAME_TREE" = skipped/true

@@ -28,6 +28,10 @@ ruff check && ruff format --check
 mypy custom_components tests scripts
 ```
 
+CI splits pytest over four jobs; `TEST_SHARD=0/4 pytest` runs the first one's share. The
+check `checks` passes when every job passed. After a merge the tests run again only when the
+merged files differ from those the pull request passed with.
+
 ### HomeBase card geometry tests
 
 CI does not run these. After a change to the HomeBase card's layout or pagination, run
