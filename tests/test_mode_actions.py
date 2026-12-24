@@ -527,7 +527,6 @@ async def test_a_read_back_that_does_not_show_the_write_names_the_device_by_its_
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
-    short_readback: None,
 ) -> None:
     """The library's message names the camera (``device_sns``): shown by its HA name,
     with the flag, and no serial."""

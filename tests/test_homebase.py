@@ -808,7 +808,6 @@ async def test_a_table_the_station_does_not_apply_is_not_applied_named_without_s
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
-    short_readback: None,
 ) -> None:
     """A read-back that does not show the write: ``not_applied`` with the library's
     message, the camera named by its HA name."""
@@ -860,7 +859,6 @@ async def test_a_table_two_devices_did_not_take_names_both_by_their_ha_names(
     fake_cloud: FakeCloud,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
-    short_readback: None,
 ) -> None:
     """``not_applied`` for a camera and a sensor: the library names both
     (``device_sns``), the message by their HA names, no serial."""

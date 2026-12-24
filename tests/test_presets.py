@@ -219,6 +219,7 @@ def _reread() -> float:
     return session_module.REQUEST_TIMEOUT
 
 
+@pytest.mark.real_library_waits
 def test_the_slot_read_cap_covers_the_librarys_stop_receipt_wait_and_query() -> None:
     """At the real constants: the library's wait for a pending live stop's receipt and
     one slot query, its busy resend included, fit under the cap, a few seconds below it."""
@@ -227,6 +228,7 @@ def test_the_slot_read_cap_covers_the_librarys_stop_receipt_wait_and_query() -> 
     assert 0 < PRESET_REFRESH_TIMEOUT_SECONDS - bound <= CAP_MARGIN
 
 
+@pytest.mark.real_library_waits
 def test_the_preset_capture_cap_covers_the_stop_receipt_wait_and_the_reread() -> None:
     """At the real constants: the go-to after a pending live stop, on a multi-camera open
     behind a HomeBase 3 the lens read (its timeout and the parameter settle), the preset

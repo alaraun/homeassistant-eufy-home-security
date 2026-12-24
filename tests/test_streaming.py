@@ -874,6 +874,7 @@ def _record_wait(monkeypatch: pytest.MonkeyPatch, method: str, calls: list[bool 
     monkeypatch.setattr(Station, method, recording)
 
 
+@pytest.mark.real_library_waits
 async def test_at_the_session_budget_a_live_capture_frees_the_slot_without_waiting(
     hass: HomeAssistant,
     fake_station: FakeStation,
@@ -986,6 +987,7 @@ async def test_a_preset_capture_on_a_homebase_ends_its_view_only_at_the_session_
     await _unload(hass, entry)
 
 
+@pytest.mark.real_library_waits
 async def test_at_the_session_budget_a_preset_capture_frees_the_slot_without_waiting(
     hass: HomeAssistant,
     fake_station: FakeStation,

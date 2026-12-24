@@ -228,6 +228,7 @@ def _preset_reread() -> float:
     return session_module.REQUEST_TIMEOUT
 
 
+@pytest.mark.real_library_waits
 def test_the_live_cap_covers_the_librarys_stop_receipt_and_first_frame_waits() -> None:
     """The automatic live keyframe (no preset re-read): the library's worst-case open and
     its keyframe window fit under the cap, a few seconds below it, so the library's own
@@ -237,6 +238,7 @@ def test_the_live_cap_covers_the_librarys_stop_receipt_and_first_frame_waits() -
     assert 0 < LIVE_SNAPSHOT_TIMEOUT_SECONDS - bound <= CAP_MARGIN
 
 
+@pytest.mark.real_library_waits
 @pytest.mark.parametrize(
     ("full", "hold"), [(False, FRESH_KEYFRAME_WINDOW), (True, FULL_RESOLUTION_TIMEOUT)]
 )

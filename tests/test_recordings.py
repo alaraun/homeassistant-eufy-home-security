@@ -905,6 +905,7 @@ def _hang_listings(
     return hung
 
 
+@pytest.mark.real_library_waits
 def test_the_listing_cap_covers_the_stop_receipt_and_one_page_asked_twice() -> None:
     """At the real constants: the library's wait for a pending live stop's receipt and
     one history page, asked once more after a timeout, fit under the listing cap."""
@@ -1049,7 +1050,6 @@ async def test_the_listed_mark_moves_on_with_each_finished_day_and_outlives_a_re
 ) -> None:
     """A pass that stops at a hung day leaves the mark at the last day it finished, so the
     next pass starts there, also after a reload."""
-    monkeypatch.setattr(recordings, "LIST_TIMEOUT_SECONDS", 0.05)
     downloads = _count_downloads(monkeypatch)
     calls = _record_listings(monkeypatch)
     noon = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
@@ -1060,15 +1060,8 @@ async def test_the_listed_mark_moves_on_with_each_finished_day_and_outlives_a_re
     )
     stored = _row(9, started=datetime.now().astimezone() - timedelta(minutes=10))
     fake_station.rows = [stored, third, second, cut]
-    recorded = Station.async_list_recordings
     hang = True
-
-    async def listing(self: Station, *args: Any, **kwargs: Any) -> list[HistoryRecord]:
-        if hang and kwargs["until"] == days[2]:
-            await asyncio.Event().wait()
-        return await recorded(self, *args, **kwargs)
-
-    monkeypatch.setattr(Station, "async_list_recordings", listing)
+    bounds = _hang_listings(monkeypatch, lambda kwargs: hang and kwargs["until"] == days[2])
     seed_warm_cache()
     entry = add_entry(hass, options=VIDEOS_ON)
     key = recordings.store_key(entry.entry_id)
@@ -1095,6 +1088,7 @@ async def test_the_listed_mark_moves_on_with_each_finished_day_and_outlives_a_re
 
     await _first_pass(hass, entry)
 
+    assert bounds == [recordings.LIST_TIMEOUT_SECONDS]
     assert [until for until, _days in calls] == days[:2]
     await _unload(hass, entry)
     assert hass_storage[key]["data"]["listed"] == {

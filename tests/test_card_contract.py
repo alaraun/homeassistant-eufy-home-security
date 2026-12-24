@@ -126,6 +126,7 @@ def _description_keys() -> set[str]:
     return keys
 
 
+@pytest.mark.timeout(60)
 def test_the_card_is_valid_javascript() -> None:
     """``node --check`` accepts the shipped file."""
     node = shutil.which("node")

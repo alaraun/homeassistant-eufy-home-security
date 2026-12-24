@@ -28,6 +28,10 @@ ruff check && ruff format --check
 mypy custom_components tests scripts
 ```
 
+Every test runs with the library's short test timeouts, since the fakes answer at once. A
+test about the real values (a cap that must cover them) carries
+`@pytest.mark.real_library_waits`. A test that runs longer than 30 s fails.
+
 CI splits pytest over four jobs; `TEST_SHARD=0/4 pytest` runs the first one's share. The
 check `checks` passes when every job passed. After a merge the tests are skipped when the
 pull request passed and its branch held all of `main`: the merged files are then the tested ones.
