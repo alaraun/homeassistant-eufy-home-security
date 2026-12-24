@@ -54,8 +54,8 @@ asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 # Parallel by default: worksteal evens out tests of very different length.
 # tests/conftest.py drops the workers for a run of a few tests. A test running past
-# `timeout` seconds fails: the slowest takes about 8 s, so a longer one waits out a
-# timeout meant for real hardware (shorten that wait in tests/conftest.py).
+# `timeout` seconds fails: the slowest takes about 7 s, so a longer one hangs or waits out
+# a timeout meant for real hardware (shorten that wait in tests/conftest.py).
 # respx's own pytest plugin is off: Home Assistant installs its httpx alias first.
 addopts = "-n auto --dist worksteal -p no:respx"
 timeout = 30

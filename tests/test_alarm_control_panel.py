@@ -438,7 +438,7 @@ async def test_an_arm_the_station_did_not_apply_raises_and_keeps_the_last_mode(
     """The arm carries an owner id the station does not hold.
 
     The station drops such a command without a word, so the library waits its full
-    command timeout (about 6 s) before it reads the mode back.
+    command timeout before it reads the mode back.
     """
     fake_cloud.owner_ids[fake_station.serial] = _OTHER_ACCOUNT_ID
     entry = await set_up_warm(hass, seed_warm_cache)

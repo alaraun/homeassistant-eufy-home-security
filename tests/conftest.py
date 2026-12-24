@@ -15,6 +15,7 @@ import importlib
 import os
 import re
 import shlex
+import sys
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from ipaddress import IPv4Network
@@ -107,11 +108,12 @@ async def enable_event_loop_debug(monkeypatch: pytest.MonkeyPatch) -> None:
 
     In debug mode every future, task and callback records the stack that created it,
     about half the suite's CPU time. The loop itself stays in debug mode: a call from the
-    wrong thread still raises, and a slow callback is still logged.
+    wrong thread still raises, and a slow callback is still logged. Only finalizers are told
+    so: aiohttp reports a response dropped unread only then, and ``hass`` fails on the report.
     """
     loop = asyncio.get_running_loop()
     loop.set_debug(True)
-    monkeypatch.setattr(loop, "get_debug", lambda: False)
+    monkeypatch.setattr(loop, "get_debug", lambda: sys._getframe(1).f_code.co_name == "__del__")
 
 
 # How long a storage query may stay unanswered; the library waits 30 s. Not in its
@@ -124,8 +126,10 @@ def _short_library_waits(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
     """The library's own test waits (``SHORT_TIMEOUTS``) instead of those for real stations.
 
     The fakes answer in milliseconds, so a test that meets a timeout need not wait it
-    out. A test about the real values carries ``@pytest.mark.real_library_waits``: with
-    the short ones a check that a cap covers them passes whatever the cap is.
+    out. ``@pytest.mark.real_library_waits`` keeps the real ones, for a test about their
+    values (against the short ones, "the cap covers them" always holds) and for one that
+    shows our own limit ends a wait, or that a command is not held up by one (the library's
+    short one could end it first).
     """
     if request.node.get_closest_marker("real_library_waits") is not None:
         return

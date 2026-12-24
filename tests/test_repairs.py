@@ -866,7 +866,7 @@ async def test_the_mismatch_issue_survives_a_reconnect_and_a_second_push(
     fake_station.send_close()
     # A reconnect within the loss grace shows nothing on the panel; wait on the session.
     await wait_until(lambda: not station.connected, timeout=10)
-    await wait_until(lambda: station.connected, timeout=30)
+    await wait_until(lambda: station.connected, timeout=20)
     await hass.async_block_till_done()
     assert list(_mismatch_issues(hass)) == [issue_id]
 

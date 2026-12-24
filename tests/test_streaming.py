@@ -6,8 +6,8 @@ camera is opened by a real HTTP GET and by nothing else: setup opens nothing,
 ``stream_source()`` opens nothing however often it is called, two viewers of one camera
 cost one camera open, and the last viewer leaving releases it.
 
-The library is never mocked. Streams use the library's own defaults, so a stream starts
-at the first keyframe and a test pays no settle window.
+The library is never mocked. A stream starts at the first keyframe, so a test pays no
+settle window.
 """
 
 from __future__ import annotations
@@ -728,7 +728,7 @@ async def test_a_detection_still_leaves_the_live_view_running(
         )
         await wait_until(
             lambda: entry.runtime_data.snapshots.source_for(SYNTHETIC.camera_sn) == "trigger_frame",
-            timeout=30,
+            timeout=20,
         )
 
     assert await _image(hass, entity_id) is not None
@@ -761,7 +761,7 @@ async def test_a_live_capture_beside_a_live_view_takes_an_extra_session(
         await _press_capture(hass, SYNTHETIC.camera_sn)
         await wait_until(
             lambda: entry.runtime_data.snapshots.source_for(SYNTHETIC.camera_sn) == "live",
-            timeout=30,
+            timeout=20,
         )
 
     assert station.stats().extra_live_sessions == 1
@@ -847,7 +847,7 @@ async def test_at_the_session_budget_a_live_capture_ends_only_the_view_holding_t
         await _press_capture(hass, OTHER_CAMERA_SN)
         await wait_until(
             lambda: entry.runtime_data.snapshots.source_for(OTHER_CAMERA_SN) == "live",
-            timeout=30,
+            timeout=20,
         )
 
     await r1.content.read()
@@ -901,7 +901,7 @@ async def test_at_the_session_budget_a_live_capture_frees_the_slot_without_waiti
         await _press_capture(hass, SYNTHETIC.camera_sn)
         await wait_until(
             lambda: entry.runtime_data.snapshots.source_for(SYNTHETIC.camera_sn) == "live",
-            timeout=30,
+            timeout=20,
         )
         elapsed = time.monotonic() - start
 
@@ -969,7 +969,7 @@ async def test_a_preset_capture_on_a_homebase_ends_its_view_only_at_the_session_
         entry.runtime_data.presets.async_request_preset(station, PTZ_CAMERA_SN, 1)
         await wait_until(
             lambda: entry.runtime_data.presets.image_for(PTZ_CAMERA_SN, 1) is not None,
-            timeout=30,
+            timeout=20,
         )
 
     aborted = [r.getMessage() for r in caplog.records if "aborting" in r.getMessage()]
@@ -1020,7 +1020,7 @@ async def test_at_the_session_budget_a_preset_capture_frees_the_slot_without_wai
         entry.runtime_data.presets.async_request_preset(station, PTZ_CAMERA_SN, 1)
         await wait_until(
             lambda: entry.runtime_data.presets.image_for(PTZ_CAMERA_SN, 1) is not None,
-            timeout=30,
+            timeout=20,
         )
         elapsed = time.monotonic() - start
 
@@ -1102,7 +1102,7 @@ async def test_a_detection_still_ends_no_live_view_when_none_holds_the_media_slo
         )
         await wait_until(
             lambda: entry.runtime_data.snapshots.image_for(OTHER_CAMERA_SN) is not None,
-            timeout=30,
+            timeout=20,
         )
 
     assert (await _read_ts(r2))[0] == TS_SYNC

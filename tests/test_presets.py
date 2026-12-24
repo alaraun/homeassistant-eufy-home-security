@@ -935,7 +935,7 @@ async def test_a_preset_capture_makes_the_live_stream_yield_the_media_slot(
     caplog.set_level(logging.DEBUG, logger="custom_components.eufy_home_security")
 
     await hass.services.async_call("button", "press", {"entity_id": button_1}, blocking=True)
-    await wait_until(lambda: state_of(hass, image_1) != "unknown", timeout=45)
+    await wait_until(lambda: state_of(hass, image_1) != "unknown", timeout=20)
     await hass.async_block_till_done()
 
     assert entry.runtime_data.presets.image_for(SN, 1) is not None
@@ -990,7 +990,7 @@ async def test_a_live_capture_of_a_standalone_camera_ends_its_own_live_view(
         {"entity_id": entity_id_for(hass, "button", SN, "capture_live_image")},
         blocking=True,
     )
-    await wait_until(lambda: entry.runtime_data.snapshots.source_for(SN) == "live", timeout=30)
+    await wait_until(lambda: entry.runtime_data.snapshots.source_for(SN) == "live", timeout=20)
 
     assert [r.getMessage() for r in caplog.records if "aborting" in r.getMessage()] == [
         f"Live stream of {redact_serial(SN)}: {YIELD_REASON}"
@@ -2576,8 +2576,8 @@ async def test_refresh_presets_recaptures_every_set_slot_and_its_small_copy(
     entry = await set_up_warm(hass, seed_warm_cache)
     await _read_slots(hass)
     images = [entity_id_for(hass, "image", SN, f"preset_{i}_image") for i in range(3)]
-    await wait_until(lambda: all(state_of(hass, i) != "unknown" for i in images), timeout=30)
-    await wait_until(lambda: entry.runtime_data.presets.capturing_index(SN) is None, timeout=30)
+    await wait_until(lambda: all(state_of(hass, i) != "unknown" for i in images), timeout=20)
+    await wait_until(lambda: entry.runtime_data.presets.capturing_index(SN) is None, timeout=20)
     await hass.async_block_till_done()
     assert fake_station.preset_gotos[:3] == [0, 1, 2]
     directory = still_cache.cache_dir(hass, entry.entry_id)
@@ -2592,7 +2592,7 @@ async def test_refresh_presets_recaptures_every_set_slot_and_its_small_copy(
     )
 
     await _read_slots(hass)
-    await wait_until(lambda: len(real_jpegs) == 6, timeout=30)
+    await wait_until(lambda: len(real_jpegs) == 6, timeout=20)
     await wait_until(
         lambda: all(path.read_bytes() != old for path, old in zip(small, first, strict=True))
     )
@@ -2632,7 +2632,7 @@ async def test_a_capture_press_during_a_refresh_joins_its_slot_and_refuses_anoth
             {"entity_id": entity_id_for(hass, "button", SN, f"preset_{other}_capture")},
             blocking=True,
         )
-    await wait_until(lambda: len(real_jpegs) == 3, timeout=30)
+    await wait_until(lambda: len(real_jpegs) == 3, timeout=20)
     await wait_until(lambda: manager.capturing_index(SN) is None, timeout=15)
     assert fake_station.preset_gotos.count(running) == 1
     assert await hass.config_entries.async_unload(entry.entry_id)

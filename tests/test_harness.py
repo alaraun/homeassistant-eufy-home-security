@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from aiohttp import ClientSession, web
+from aiohttp.test_utils import TestServer
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.testing.timeouts import SHORT_TIMEOUTS
 
@@ -40,6 +42,32 @@ async def test_futures_record_no_creation_stack() -> None:
     assert not getattr(future, "_source_traceback", None)
 
 
+async def test_a_response_dropped_unread_is_still_reported() -> None:
+    """aiohttp reports it only while the loop says it is in debug mode; the ``hass``
+    fixture turns the report into a failure."""
+
+    async def unfinished(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        await response.prepare(request)
+        await release.wait()
+        return response
+
+    release = asyncio.Event()
+    reported: list[str] = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _loop, context: reported.append(context["message"])
+    )
+    app = web.Application()
+    app.router.add_get("/", unfinished)
+    async with TestServer(app) as server, ClientSession() as session:
+        response = await session.get(server.make_url("/"))
+        with pytest.warns(ResourceWarning, match="Unclosed response"):
+            response.__del__()  # as the garbage collector calls it
+        response.close()
+        release.set()
+    assert reported == ["Unclosed response"]
+
+
 def test_the_library_runs_with_its_short_test_waits() -> None:
     assert _waits() == {name: short for name, (_module, short) in SHORT_TIMEOUTS.items()}
     assert session_module.STORAGE_TIMEOUT < _REAL_STORAGE_TIMEOUT
@@ -60,20 +88,24 @@ def _unmarked_wait_readers(source: str) -> list[str]:
         for node in ast.walk(ast.parse(source))
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
     }
-
-    def reads(name: str, seen: frozenset[str] = frozenset()) -> bool:
-        if name not in functions or name in seen:
-            return False
-        nodes = [n for statement in functions[name].body for n in ast.walk(statement)]
-        return any(isinstance(n, ast.Attribute) and n.attr in waits for n in nodes) or any(
-            isinstance(n, ast.Name) and reads(n.id, seen | {name}) for n in nodes
-        )
+    uses: dict[str, set[str]] = {}
+    readers: set[str] = set()
+    for name, node in functions.items():
+        nodes = [n for statement in node.body for n in ast.walk(statement)]
+        attributes = [n for n in nodes if isinstance(n, ast.Attribute)]
+        uses[name] = {n.id for n in nodes if isinstance(n, ast.Name)} | {
+            n.attr for n in attributes if ast.unparse(n.value) == "self"
+        }
+        if any(n.attr in waits for n in attributes):
+            readers.add(name)
+    while more := {name for name in functions if uses[name] & readers} - readers:
+        readers |= more
 
     return [
         name
         for name, node in functions.items()
         if name.startswith("test_")
-        and reads(name)
+        and name in readers
         and not any("real_library_waits" in ast.unparse(d) for d in node.decorator_list)
     ]
 
@@ -92,6 +124,13 @@ def test_a_test_that_reads_a_library_wait_runs_with_the_real_one() -> None:
         "def test_direct():\n    assert session_module.STORAGE_TIMEOUT\n"
         "def test_through_a_helper():\n    assert _bound()\n"
         "@pytest.mark.real_library_waits\ndef test_marked():\n    assert _bound()\n"
+        "class TestX:\n"
+        "    def _own(self):\n        return _bound()\n"
+        "    def test_through_a_method(self):\n        assert self._own()\n"
         "def test_other():\n    assert session_module.PARAM_SETTLE\n"
     )
-    assert _unmarked_wait_readers(source) == ["test_direct", "test_through_a_helper"]
+    assert _unmarked_wait_readers(source) == [
+        "test_direct",
+        "test_through_a_helper",
+        "test_through_a_method",
+    ]

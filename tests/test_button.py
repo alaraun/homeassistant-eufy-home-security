@@ -934,6 +934,7 @@ async def test_a_detection_accepted_during_a_refresh_replaces_the_refreshed_imag
     await _unload(hass, entry)
 
 
+@pytest.mark.real_library_waits
 async def test_an_arm_while_an_hd_refresh_is_in_flight_is_not_delayed(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
