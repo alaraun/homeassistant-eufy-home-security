@@ -52,12 +52,16 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # Puts the repo root on sys.path, so `custom_components.eufy_home_security` imports.
 pythonpath = ["."]
-# Parallel by default: worksteal evens out the few tests that wait out a hardware
-# timeout. tests/conftest.py drops the workers for a run of a few tests. A test
-# running past `timeout` seconds fails instead of hanging the run.
+# Parallel by default: worksteal evens out tests of very different length.
+# tests/conftest.py drops the workers for a run of a few tests. A test running past
+# `timeout` seconds fails: the slowest takes about 7 s, so a longer one hangs or waits out
+# a timeout meant for real hardware (shorten that wait in tests/conftest.py).
 # respx's own pytest plugin is off: Home Assistant installs its httpx alias first.
 addopts = "-n auto --dist worksteal -p no:respx"
-timeout = 60
+timeout = 30
+markers = [
+    "real_library_waits: run with the library's real timeouts, not the short test ones",
+]
 
 [tool.ruff]
 target-version = "py314"

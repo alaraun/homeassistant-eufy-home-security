@@ -1032,7 +1032,7 @@ async def test_a_live_capture_that_fails_while_the_session_is_replaced_names_the
         blocking=True,
     )
 
-    await wait_until(lambda: "Live capture" in caplog.text and "failed" in caplog.text, timeout=30)
+    await wait_until(lambda: "Live capture" in caplog.text and "failed" in caplog.text, timeout=20)
     await hass.async_block_till_done()
 
     failed_record = next(
@@ -1267,7 +1267,7 @@ async def test_the_t8170_streaming_quality_write_restarts_its_live_view(
     assert url is not None
     client = await hass_client_no_auth()
     response = await client.get(urlparse(url)._replace(scheme="", netloc="").geturl())
-    await wait_until(lambda: fake_station.streaming, timeout=30)
+    await wait_until(lambda: fake_station.streaming, timeout=20)
 
     select_id = entity_id_for(hass, "select", SN, "live_streaming_resolution")
     current = state_of(hass, select_id)
@@ -1785,7 +1785,7 @@ async def test_a_later_detection_during_the_live_capture_earns_its_own(
 
     fetches = _count_fetches(monkeypatch, later_push)
     _deliver(entry, _person_push(first, "a" * 32))
-    await wait_until(lambda: fetches == ["live", "live"] and not manager.busy, timeout=30)
+    await wait_until(lambda: fetches == ["live", "live"] and not manager.busy, timeout=20)
 
     assert manager.source_for(SN).value == "detection_live"
     assert manager.event_time_for(SN) == later

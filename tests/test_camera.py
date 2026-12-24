@@ -555,6 +555,7 @@ async def test_a_thumbnail_not_yet_written_still_reaches_the_trigger_frame(
     await _unload(hass, entry)
 
 
+@pytest.mark.real_library_waits
 async def test_a_thumbnail_past_its_safety_bound_still_reaches_the_trigger_frame(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
@@ -590,6 +591,7 @@ async def test_a_thumbnail_past_its_safety_bound_still_reaches_the_trigger_frame
     await _unload(hass, entry)
 
 
+@pytest.mark.real_library_waits
 def test_the_thumbnail_cap_covers_the_librarys_stop_receipt_query_and_fetch() -> None:
     """At the real constants: the library's wait for a pending live stop's receipt, its
     history query and its still fetch fit under the cap, so its own failures come first."""
@@ -601,6 +603,7 @@ def test_the_thumbnail_cap_covers_the_librarys_stop_receipt_query_and_fetch() ->
     )
 
 
+@pytest.mark.real_library_waits
 @pytest.mark.parametrize(
     ("cap", "fetch"),
     [
@@ -1263,6 +1266,7 @@ async def test_with_the_option_on_a_camera_without_an_image_shows_a_live_keyfram
     await _unload(hass, entry)
 
 
+@pytest.mark.real_library_waits
 async def test_an_arm_while_a_trigger_frame_is_in_flight_is_not_delayed(
     hass: HomeAssistant,
     fake_station: FakeStation,
@@ -1299,6 +1303,7 @@ async def test_an_arm_while_a_trigger_frame_is_in_flight_is_not_delayed(
     await _unload(hass, entry)
 
 
+@pytest.mark.real_library_waits
 async def test_an_arm_while_a_live_keyframe_is_in_flight_is_not_delayed(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,

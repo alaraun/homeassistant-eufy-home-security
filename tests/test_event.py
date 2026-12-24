@@ -1218,7 +1218,7 @@ async def test_dedupe_the_same_push_after_a_reconnect_fires_no_second_event(
     fake_station.send_close()
     # A reconnect within the loss grace shows nothing on the panel; wait on the session.
     await wait_until(lambda: not station.connected, timeout=10)
-    await wait_until(lambda: station.connected, timeout=30)
+    await wait_until(lambda: station.connected, timeout=20)
     await hass.async_block_till_done()
 
     fake_station.push_camera_event(DetectionType.PERSON)

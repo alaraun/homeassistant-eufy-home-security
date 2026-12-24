@@ -156,7 +156,7 @@ async def test_a_closed_session_that_reconnects_at_once_keeps_the_panel_availabl
     fake_station.send_close()
 
     await wait_until(lambda: not station.connected, timeout=10)
-    await wait_until(lambda: station.connected and fake_station.param_queries > dumps, timeout=30)
+    await wait_until(lambda: station.connected and fake_station.param_queries > dumps, timeout=20)
     await hass.async_block_till_done()
     assert "unavailable" not in states
     assert state_of(hass, entity_id) == "armed_away"

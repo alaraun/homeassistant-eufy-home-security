@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib
 import os
 import re
 import shlex
+import sys
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from ipaddress import IPv4Network
@@ -36,7 +38,6 @@ from eufy_home_security import (
     StationClaims,
     entity_unique_id,
 )
-from eufy_home_security import station as station_module
 from eufy_home_security.devices import Scope, model_for_serial
 from eufy_home_security.devices.model_settings import mode_table_settings, settings_of
 from eufy_home_security.p2p import session as session_module
@@ -48,6 +49,7 @@ from eufy_home_security.testing import (
     camera_device,
     warm_store,
 )
+from eufy_home_security.testing.timeouts import SHORT_TIMEOUTS
 from fake_ffmpeg import FAKE_FFMPEG_PREFIX
 from homeassistant.components.alarm_control_panel import DOMAIN as ALARM_DOMAIN
 from homeassistant.config_entries import ConfigFlowResult
@@ -98,6 +100,42 @@ __all__ = [
     "station_event",
     "wait_until",
 ]
+
+
+@pytest.fixture(autouse=True)
+async def enable_event_loop_debug(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asyncio debug mode without its stack traces; replaces the harness's fixture.
+
+    In debug mode every future, task and callback records the stack that created it,
+    about half the suite's CPU time. The loop itself stays in debug mode: a call from the
+    wrong thread still raises, and a slow callback is still logged. Only finalizers are told
+    so: aiohttp reports a response dropped unread only then, and ``hass`` fails on the report.
+    """
+    loop = asyncio.get_running_loop()
+    loop.set_debug(True)
+    monkeypatch.setattr(loop, "get_debug", lambda: sys._getframe(1).f_code.co_name == "__del__")
+
+
+# How long a storage query may stay unanswered; the library waits 30 s. Not in its
+# SHORT_TIMEOUTS.
+_STORAGE_TIMEOUT: Final = 1.0
+
+
+@pytest.fixture(autouse=True)
+def _short_library_waits(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The library's own test waits (``SHORT_TIMEOUTS``) instead of those for real stations.
+
+    The fakes answer in milliseconds, so a test that meets a timeout need not wait it
+    out. ``@pytest.mark.real_library_waits`` keeps the real ones, for a test about their
+    values (against the short ones, "the cap covers them" always holds) and for one that
+    shows our own limit ends a wait, or that a command is not held up by one (the library's
+    short one could end it first).
+    """
+    if request.node.get_closest_marker("real_library_waits") is not None:
+        return
+    for name, (module, value) in SHORT_TIMEOUTS.items():
+        monkeypatch.setattr(importlib.import_module(f"eufy_home_security.{module}"), name, value)
+    monkeypatch.setattr(session_module, "STORAGE_TIMEOUT", _STORAGE_TIMEOUT)
 
 
 @pytest.fixture(autouse=True)
@@ -447,7 +485,7 @@ def seed_warm_cache(hass_storage: dict[str, Any], fake_cloud: FakeCloud) -> Call
 def short_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     """One short LAN search, so an unreachable station fails in a third of a second.
 
-    The library's defaults are three searches of six seconds each.
+    The suite's own wait (``_short_library_waits``) is 2.5 s.
     """
     monkeypatch.setattr(session_module, "DISCOVERY_ATTEMPTS", 1)
     monkeypatch.setattr(session_module, "DISCOVERY_TIMEOUT", 0.3)
@@ -457,7 +495,7 @@ def short_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
 def short_handshake(monkeypatch: pytest.MonkeyPatch) -> None:
     """A half-second handshake, so a station that never answers CONN_INIT fails fast.
 
-    The library waits 6 s for a real station.
+    The suite's own wait (``_short_library_waits``) is 2.5 s.
     """
     monkeypatch.setattr(session_module, "HANDSHAKE_TIMEOUT", 0.5)
 
@@ -469,12 +507,6 @@ def short_media_idle(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(session_module, "MEDIA_IDLE_TIMEOUT", 0.5)
     monkeypatch.setattr(session_module, "MEDIA_LIVE_WAIT", 0.25)
     monkeypatch.setattr(session_module, "MEDIA_LIVE_IDLE_TIMEOUT", 0.5)
-
-
-@pytest.fixture
-def short_readback(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Setting read-back retries 50 ms apart; the library waits 0.8 s between dumps."""
-    monkeypatch.setattr(station_module, "READBACK_DELAY", 0.05)
 
 
 def add_entry(

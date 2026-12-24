@@ -764,6 +764,7 @@ async def test_the_librarys_bound_ends_an_unanswered_command_as_a_timeout(
 CAP_MARGIN: Final = 5.0
 
 
+@pytest.mark.real_library_waits
 def test_the_command_cap_covers_the_librarys_waits_on_both_paths() -> None:
     """At the real constants, over a station: the wait for a pending live stop's receipt,
     the command's channel-0 result, the lock's answer and its state fit under the cap, a
