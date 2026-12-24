@@ -44,7 +44,6 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.util import dt as dt_util
 
 from eufy_home_security import (
     CommunicationError,
@@ -60,6 +59,7 @@ from eufy_home_security.station import RECORDING_QUIET
 
 from . import errors
 from .const import DOMAIN, MATCHED_FRAME_WAIT_SECONDS
+from .recordings import async_station_zone
 
 if TYPE_CHECKING:
     from .recordings import RecordingManager
@@ -188,9 +188,9 @@ class RecordingMatcher:
                     # Let a detection already being matched finish first.
                     if not self._cameras.get(device_sn, 0):
                         try:
-                            # Today and the day before in Home Assistant's zone.
+                            # The station's today and the day before.
                             rows = await station.async_list_recordings(
-                                device_sn, days=2, limit=1, zone=dt_util.get_default_time_zone()
+                                device_sn, days=2, limit=1, zone=await async_station_zone(station)
                             )
                         except CommunicationError as err:
                             _LOGGER.debug(

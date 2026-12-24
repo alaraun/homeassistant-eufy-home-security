@@ -20,13 +20,19 @@ finished and stored by ``history.EventHistory.async_save_clip``:
   lists before it. A setup with the option off drops the mark, so switching it on
   again marks a new moment. Older recordings are fetched one by one on request
   (``station_recordings.py``).
-- **What.** A pass lists the station's recordings since the newest one stored (with a
-  margin, so one left unsettled or failed is listed again), keeps the settled rows not
-  stored yet, and downloads them oldest first, one at a time. It lists one day of Home
-  Assistant's time zone per request, oldest first, the whole day (rows before the pass's
-  start dropped here), and stores a day's rows before asking the next, so each request
-  stays within ``LIST_TIMEOUT_SECONDS`` on a slow station and a pass that stops resumes
-  at the last day it finished or the day it stopped on.
+- **What.** A pass lists the station's recordings from where the last one left off (the
+  station's ``listed`` mark in the Store), keeps the settled rows not stored yet, and
+  downloads them oldest first, one at a time. It lists one day per request, oldest
+  first, the whole day (rows before the pass's start dropped here), and stores a day's
+  rows before asking the next, so each request stays within ``LIST_TIMEOUT_SECONDS`` on
+  a slow station and a pass that stops resumes at the last day it finished or the day it
+  stopped on. The mark is taken from the pass's own start (less a margin), never past a
+  recording still running (without an end: for a day after its start) or owed a retry,
+  and never from what is stored: a recording fetched on request or matched to a
+  detection says nothing of those before it.
+- **Whose days.** The station lists by the days of its own time zone
+  (:func:`async_station_zone`), so the pass counts in it. The mark notes the zone; one
+  noted in another zone, or none, lists every kept day again once.
 - **Names.** A recording whose detection's still was written takes that still's stamp
   and kind (the history notes them per camera and ``record_id``), so a browser pairs
   the two by name; any other is named by the recording's start, kind ``event``. A
@@ -41,8 +47,8 @@ finished and stored by ``history.EventHistory.async_save_clip``:
   comes back incomplete keeps nothing and is tried again on a later pass, up to three
   attempts; one the library cuts at a video-codec change (``ended_early``) is cut there
   on every try, so it is given up at once. The Store's migration to minor 3 drops such
-  give-ups of a minor-2 Store, and the sync lists once from the earliest of them
-  (``relist``, moved on as a pass finishes each day), so they are copied in sections. A
+  give-ups of a minor-2 Store, which has no ``listed`` mark either, so they are listed
+  again and copied in sections. A
   recording under the owner's cloud cipher that the library could not open
   (``EndToEndEncryptedError``: a key fetch still running, no usable key) or whose key
   fetch failed (``CommunicationError``) is tried again like any failure.
@@ -64,9 +70,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import time as day_time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -117,8 +124,11 @@ _STORE_VERSION: Final = 1
 _STORE_MINOR_VERSION: Final = 3
 # The kind of a recording whose detection's still is unknown.
 _EVENT_KIND: Final = "event"
-# Rows that started up to this long before the newest stored one are listed again.
+# Rows that started up to this long before a pass are listed again by the next one.
 _SINCE_MARGIN: Final = timedelta(minutes=30)
+# A row still without an end this long after its start is not waited for: it would hold the
+# sync at its day.
+_ENDLESS_AFTER: Final = timedelta(days=1)
 # The soonest a follow-up pass for a running recording is scheduled.
 _MIN_FOLLOW_UP_SECONDS: Final = 5.0
 # The camera setting that holds its recording length in seconds.
@@ -155,9 +165,8 @@ class _RecordStore(Store[dict[str, Any]]):
     ) -> dict[str, Any]:
         """Key each record by its noted station; a record that names none is dropped.
         From minor 2 and before, drop each give-up cut at a video-codec change (``cut``
-        True, no ``file``) and note per station the earliest start dropped (``relist``):
-        the library goes on past the change in sections, so the sync lists from there
-        once and copies them within the retention. Other give-ups stay.
+        True, no ``file``): the library goes on past the change in sections, so the sync
+        copies them within the retention. Other give-ups stay.
 
         A key that is already its station's :func:`record_key` stays: a release on
         minor 1 saves a minor-2 document back as it read it.
@@ -178,21 +187,15 @@ class _RecordStore(Store[dict[str, Any]]):
                 and (record_id := _record_id(str(key), station)) is not None
             }
         if old_minor_version < 3 and isinstance(records, Mapping):
-            cut = {
+            data["records"] = {
                 key: record
                 for key, record in records.items()
-                if isinstance(record, Mapping)
-                and record.get("cut") is True
-                and record.get("file") is None
+                if not (
+                    isinstance(record, Mapping)
+                    and record.get("cut") is True
+                    and record.get("file") is None
+                )
             }
-            data["records"] = {key: record for key, record in records.items() if key not in cut}
-            relist: dict[str, datetime] = {}
-            for record in cut.values():
-                station, started = record.get("station"), _parse(record.get("started"))
-                if isinstance(station, str) and station and started is not None:
-                    relist[station] = min(started, relist.get(station, started))
-            if relist:
-                data["relist"] = {station: at.isoformat() for station, at in relist.items()}
         return data
 
 
@@ -230,6 +233,15 @@ class StoredFile:
     sections: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class ListedMark:
+    """Every recording of a station that started before ``to`` has been listed, by the days
+    of the time zone ``zone`` (its name)."""
+
+    to: datetime
+    zone: str
+
+
 class StoredRecordings:
     """One entry's record of the recordings stored in the history, and the one way in.
 
@@ -238,9 +250,7 @@ class StoredRecordings:
     later MP4s' names); a give-up for a cut at a video-codec change also notes ``cut``
     True (read by the Store's migration), one for the PIN-protected key
     ``pin_protected`` True and the camera. ``since`` is the event-videos mark: the sync
-    lists nothing before it. ``relist`` (per station) is where the sync lists from once
-    after the migration dropped give-ups cut at a video-codec change, moved on as a pass
-    finishes each day.
+    lists nothing before it. ``listed`` holds each station's :class:`ListedMark`.
     """
 
     def __init__(self, hass: HomeAssistant, entry: EufyConfigEntry, events: EventHistory) -> None:
@@ -251,7 +261,7 @@ class StoredRecordings:
         self._store: Store[dict[str, Any]] = _RecordStore(hass, entry.entry_id)
         self.records: dict[str, dict[str, Any]] = {}
         self._since: datetime | None = None
-        self._relist: dict[str, datetime] = {}
+        self._listed: dict[str, ListedMark] = {}
         self._running: dict[str, asyncio.Task[SavedClip]] = {}
 
     @property
@@ -276,12 +286,12 @@ class StoredRecordings:
                     if isinstance(value, Mapping)
                 }
             self._since = _parse(stored.get("since"))
-            relist = stored.get("relist")
-            if isinstance(relist, Mapping):
-                self._relist = {
-                    str(station): at
-                    for station, value in relist.items()
-                    if (at := _parse(value)) is not None
+            listed = stored.get("listed")
+            if isinstance(listed, Mapping):
+                self._listed = {
+                    str(station): ListedMark(to, str(value.get("zone")))
+                    for station, value in listed.items()
+                    if isinstance(value, Mapping) and (to := _parse(value.get("to"))) is not None
                 }
         self._entry.async_on_unload(self._async_flush)
 
@@ -297,20 +307,17 @@ class StoredRecordings:
             self._since = None
             self.save()
 
-    def relist_from(self, station_sn: str) -> datetime | None:
-        """Where the station's sync lists from once (``relist``); None when it need not."""
-        return self._relist.get(station_sn)
+    def listed_to(self, station_sn: str, zone: tzinfo) -> datetime | None:
+        """Where the station's next pass by the days of ``zone`` lists from; None when no
+        pass has listed by them."""
+        mark = self._listed.get(station_sn)
+        return mark.to if mark is not None and mark.zone == str(zone) else None
 
-    def relisted(self, station_sn: str) -> None:
-        """Drop the station's ``relist``: a pass listed every day since it."""
-        if self._relist.pop(station_sn, None) is not None:
-            self.save()
-
-    def relist_reached(self, station_sn: str, moment: datetime) -> None:
-        """Move the station's ``relist`` on to ``moment``: a pass listed every day up to
-        it. A ``relist`` already later stays."""
-        if (relist := self._relist.get(station_sn)) is not None and relist < moment:
-            self._relist[station_sn] = moment
+    def mark_listed(self, station_sn: str, to: datetime, zone: tzinfo) -> None:
+        """Note that the station's recordings before ``to`` are listed, by ``zone``'s days."""
+        mark = ListedMark(to, str(zone))
+        if self._listed.get(station_sn) != mark:
+            self._listed[station_sn] = mark
             self.save()
 
     def noted(
@@ -397,10 +404,8 @@ class StoredRecordings:
         self.records[record_key(station_sn, record_id)] = record
         self.save()
 
-    def prune(self, stations: Collection[str]) -> None:
-        """Forget stored recordings whose day the retention no longer keeps, and the
-        ``relist`` of each station not among ``stations`` (the ones synced); move an
-        older ``relist`` on to the oldest kept day."""
+    def prune(self) -> None:
+        """Forget stored recordings whose day the retention no longer keeps."""
         if not self._history.enabled:
             return
         floor = dt_util.start_of_local_day(self._history.oldest_kept())
@@ -410,11 +415,7 @@ class StoredRecordings:
             for key, record in self.records.items()
             if (started := _parse(record.get("started"))) is not None and started >= floor
         }
-        relist = {
-            station: max(at, floor) for station, at in self._relist.items() if station in stations
-        }
-        if len(self.records) != before or relist != self._relist:
-            self._relist = relist
+        if len(self.records) != before:
             self.save()
 
     async def async_store(self, station: Station, row: HistoryRecord) -> SavedClip:
@@ -481,8 +482,11 @@ class StoredRecordings:
         data: dict[str, Any] = {"records": dict(self.records)}
         if self._since is not None:
             data["since"] = self._since.isoformat()
-        if self._relist:
-            data["relist"] = {station: at.isoformat() for station, at in self._relist.items()}
+        if self._listed:
+            data["listed"] = {
+                station: {"to": mark.to.isoformat(), "zone": mark.zone}
+                for station, mark in self._listed.items()
+            }
         return data
 
     async def _async_flush(self) -> None:
@@ -517,8 +521,6 @@ class RecordingSync:
     soon_at: float | None = None
     # Per record id, failed attempts and the recording's start, until stored or given up.
     attempts: dict[int, tuple[int, datetime]] = field(default_factory=dict)
-    # Where the last good listing leaves the next one to start; None before one.
-    watermark: datetime | None = None
     # Per record id, settled rows a detection was matched to, copied after a running pass.
     matched: dict[int, HistoryRecord] = field(default_factory=dict)
 
@@ -600,7 +602,7 @@ class RecordingManager:
         The Store is loaded already (:meth:`StoredRecordings.async_load`).
         """
         self._stored.mark_since(dt_util.utcnow())
-        self._stored.prune(self._syncs)
+        self._stored.prune()
         self._entry.async_on_unload(self._async_stop)
         if not self._syncs:
             return
@@ -648,7 +650,7 @@ class RecordingManager:
 
     @callback
     def _async_tick(self, _now: datetime) -> None:
-        self._stored.prune(self._syncs)
+        self._stored.prune()
         for serial in self._syncs:
             self._async_run(serial)
 
@@ -717,17 +719,19 @@ class RecordingManager:
             return
         sync.stats.passes += 1
         sync.stats.last_pass = dt_util.utcnow().isoformat(timespec="seconds")
-        since = self._since(sync)
+        # Listed rows started before this, less the margin: later ones are the next pass's,
+        # however long the copies between two listings take.
+        begun = dt_util.utcnow() - _SINCE_MARGIN
+        zone = await async_station_zone(station)
+        since = self._since(sync, zone)
         running: list[HistoryRecord] = []
-        zone = dt_util.get_default_time_zone()
-        days = _local_days(since)
-        for day in days:
-            back = (days[-1] - day).days + 1
+        for day in _days(since, zone):
+            # The library counts back from its today at each call: a pass can run past
+            # midnight.
+            back = (dt_util.now(zone).date() - day).days + 1
             try:
-                # One whole day (the station's own day, which starts before Home
-                # Assistant's midnight where its zone is behind the station's), counted in
-                # Home Assistant's zone, bounded as a request's listing is; a hung day
-                # ends the pass, the next pass starts at it again.
+                # One whole day, bounded as a request's listing is; a hung day ends the
+                # pass, the next pass starts at it again.
                 async with asyncio.timeout(LIST_TIMEOUT_SECONDS):
                     rows = await station.async_list_recordings(days=back, until=day, zone=zone)
             except (EufySecurityError, TimeoutError) as err:
@@ -754,7 +758,7 @@ class RecordingManager:
                     continue
                 if Station.recording_settled(row, now=now):
                     wanted.append(row)
-                else:
+                elif row.ended_at is not None or now - row.started_at < _ENDLESS_AFTER:
                     held.append(row)
             wanted.sort(key=lambda row: row.started_at or now)
             _LOGGER.debug(
@@ -770,48 +774,33 @@ class RecordingManager:
                     return
                 await self._async_store(sync, row)
             running.extend(held)
-            # A stop after this day lists it again, not the days before it, unless a
-            # recording listed so far still runs.
-            if not running:
-                reached = min(dt_util.start_of_local_day(day), now - _SINCE_MARGIN)
-                sync.watermark = max(sync.watermark or since, reached)
-                self._stored.relist_reached(station.serial, reached)
-        sync.watermark = min(
-            [
-                dt_util.utcnow() - _SINCE_MARGIN,
-                *(row.started_at for row in running if row.started_at),
-            ]
-        )
-        self._stored.relisted(station.serial)
+            # A stop after this day lists it again, not the days before it.
+            midnight = datetime.combine(day, day_time.min, zone).astimezone(UTC)
+            self._mark_listed(sync, midnight, zone, running)
+        self._mark_listed(sync, begun, zone, running)
         if running:
             self._async_follow_up(station.serial, running)
 
-    def _since(self, sync: RecordingSync) -> datetime:
-        """Where a pass lists from, never before the oldest kept day or the option's mark.
+    def _mark_listed(
+        self, sync: RecordingSync, to: datetime, zone: tzinfo, running: list[HistoryRecord]
+    ) -> None:
+        """Move the station's ``listed`` mark to ``to``, or to the earliest recording still
+        ``running`` or owed a retry (its attempts are not in the Store)."""
+        owed = [row.started_at for row in running if row.started_at is not None]
+        owed.extend(started for _count, started in sync.attempts.values())
+        self._stored.mark_listed(sync.station.serial, min([to, *owed]), zone)
 
-        The later of the newest stored start (less a margin) and where the last good
-        listing left off, moved back to any recording still owed a retry and to the
-        station's ``relist``; the floor when neither is known.
-        """
+    def _since(self, sync: RecordingSync, zone: tzinfo) -> datetime:
+        """Where a pass by the days of ``zone`` lists from: the station's ``listed`` mark,
+        moved back to any recording still owed a retry, never before the oldest kept day or
+        the option's mark, which it is without a ``listed`` mark in that zone."""
         floor = dt_util.start_of_local_day(self._history.oldest_kept())
         if (mark := self._stored.since) is not None:
             floor = max(floor, mark)
-        marks = [
-            started - _SINCE_MARGIN
-            for record in self._stored.records.values()
-            if record.get("station") == sync.station.serial
-            and (started := _parse(record.get("started"))) is not None
-        ]
-        if sync.watermark is not None:
-            marks.append(sync.watermark)
-        if not marks:
+        since = self._stored.listed_to(sync.station.serial, zone)
+        if since is None:
             return floor
-        since = max(marks)
-        for _count, started in sync.attempts.values():
-            since = min(since, started)
-        if (relist := self._stored.relist_from(sync.station.serial)) is not None:
-            since = min(since, relist)
-        return max(since, floor)
+        return max(floor, min([since, *(at for _count, at in sync.attempts.values())]))
 
     async def _async_store(self, sync: RecordingSync, row: HistoryRecord) -> None:
         """Download one recording into the history; count a failure toward giving up."""
@@ -933,10 +922,15 @@ def _clip_seconds(station: Station, device_sn: str | None) -> float:
     return RECORDING_DEFAULT_CLIP_SECONDS
 
 
-def _local_days(since: datetime) -> list[date]:
-    """Home Assistant's days from ``since``'s through today, oldest first: the days a pass
-    lists by."""
-    first, today = dt_util.as_local(since).date(), dt_util.now().date()
+async def async_station_zone(station: Station) -> tzinfo:
+    """The time zone whose days ``station`` lists its recordings by; Home Assistant's when
+    the station names none."""
+    return await station.async_device_zone() or dt_util.get_default_time_zone()
+
+
+def _days(since: datetime, zone: tzinfo) -> list[date]:
+    """The days of ``zone`` from ``since``'s through today, oldest first."""
+    first, today = since.astimezone(zone).date(), dt_util.now(zone).date()
     return [first + timedelta(days=n) for n in range((today - first).days + 1)]
 
 
