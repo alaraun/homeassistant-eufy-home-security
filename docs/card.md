@@ -46,6 +46,7 @@ double_tap_fullscreen: true      # optional: a double tap on the picture enters 
 digital_zoom: false              # optional: false turns off pinch / Ctrl + wheel zoom of the picture (default on)
 live_buttons:                    # optional: buttons on the live view bar (lock, cover, button, input_button, script, scene, switch, light)
   - lock.front_door
+camera_switch: switch.front_door_camera  # optional: a camera on/off button on the still (one switch, or a list with one per camera)
 live_seconds: 120                # optional: length of a started live view (default 120 s)
 auto_live: timed                 # optional: start live view when the dashboard opens: timed | continuous (true = timed)
 live_on_detection: true         # optional: timed live view on a detection or a doorbell ring (default off)
@@ -65,9 +66,10 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
   so it costs battery. Stop holds until the next showing.
 - `live_on_detection` starts a timed live view (`live_seconds`) when one of the shown camera's detection sensors (person, vehicle, pet, motion) turns on or the doorbell rings while the card is shown: its view open, the browser tab or app in front, the card not hidden. A doorbell without detection sensors starts on a ring alone. A detection or ring that came while the card was not shown does not start it, and a ring starts it only within a minute of the press (while the card reads `Ringing`): a ring the dashboard receives later, after the browser or app reconnects, does not. Stop holds until every detection sensor is off; a Stop during a ring-started view also holds against a detection that turns on within a minute of that ring, and the next ring starts it again. Every start wakes the camera, so it costs battery. A card scrolled out of sight on the open view counts as shown.
 - `show_controls: false` leaves every button off the picture in the card: play and ∞, the live view bar (Stop, ∞,
-  Record, sound, presets and the `live_buttons`), the preset row, the pan/tilt pad, the zoom pill and the full-screen
-  button. The chips (status, `● LIVE`, name, battery, `● REC`) and messages stay; the header menu (when shown) still
-  offers live view, record and, during live view, full screen. Full screen (a double tap with
+  Record, sound, presets and the `live_buttons`), the camera's switch (`camera_switch`), the preset row, the pan/tilt
+  pad, the zoom pill and the full-screen button. The chips (status, `● LIVE`, name, battery, `● REC`) and messages
+  stay; the header menu (when shown) still offers live view, record and, during live view, full
+  screen. Full screen (a double tap with
   `double_tap_fullscreen`, or the header menu) shows the controls again, pan/tilt, zoom and presets included, as
   with `show_controls: true`; leaving full screen hides them again. Together with `show_header`, `show_history` and
   `show_settings` off the card is a bare picture for a wall tablet.
@@ -105,9 +107,10 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
   their own devices. Every other option applies to every camera of the card: `picture`, `show_header` /
   `show_history` / `show_settings` / `show_event` / `show_controls`, `tap_to_live`, `double_tap_fullscreen`,
   `layout`, `live_seconds`, `auto_live`, `live_on_detection`, `live_buttons` (the same buttons on each camera's live view
-  bar) and `settings_include` / `settings_exclude` / `settings_groups` (an entity id
-  there only matters on the camera whose device it belongs to). The card starts at the first camera when the
-  page loads. In full screen the list is a name chip on the picture, after the `● LIVE` chip, and a running
+  bar), `camera_switch` (each camera shows the switch of its own device) and `settings_include` /
+  `settings_exclude` / `settings_groups` (an entity id there only matters on the camera whose device it belongs to).
+  The card starts at the first camera when the page loads. In full screen the list is a name chip on
+  the picture, after the `● LIVE` chip, and a running
   live view goes on with the chosen camera; the controls stay up while the list is open.
 - `show_header`, `show_history`, `show_settings`: with all three off the card is the picture alone, with the
   play button, the live controls and the chips over it (for a popup or a wall display). Without the header its
@@ -122,6 +125,17 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
   and below). `auto` (default) is portrait for a camera whose picture is taller
   than wide (a doorbell), else landscape; the card reads the shape from the still and the live video and keeps it
   in the browser, so the next visit starts in the right shape.
+- `camera_switch`: the switch that turns the camera on or off, as a button at the lower right of the still; none
+  by default. It can be the camera's own [**Camera** switch](usage.md#device-settings), a smart plug or any
+  other switch. The first press asks `Press again to turn off …`, a second one within 4 s calls
+  `switch.turn_off` or `switch.turn_on`; when the switch changed in between, that press asks again. The icon
+  shows the switch's state; while the switch is unavailable, unknown or missing the button is disabled and
+  carries a warning mark. It stays usable while the camera itself is unavailable, as long as the switch is
+  available (a smart plug, for one). It is not shown during live view, on an item chosen under History, or with
+  `show_controls: false` outside full screen. With several cameras, list one switch per camera: each camera
+  shows the switch of its own device, and a camera without one has no button. A switch that belongs to none of
+  the cameras (a smart plug) goes with the first camera. The editor offers the switches of the card's cameras,
+  or every switch when they have none; YAML takes any switch.
 - `live_buttons`: entities offered on the live view bar, after the view's own buttons, e.g. the door lock beside
   a doorbell. A press asks `Press again to …`; a second press within 4 s calls the action it asked for (when the
   entity's state changed in between and now gives another action, that press asks again with the new one): a
@@ -153,7 +167,8 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
 - **Picture:** a 16:9 frame, or the camera's portrait shape (see `picture`). Top left says what the still is
   (`Event · 2 h ago`, `Snapshot`, `No still yet`; see `show_event`) or `● LIVE 1:42` while live, in the card and in
   full screen; next to it the camera's name chip when the header is hidden or in full screen, then the battery chip
-  (charging and solar charging shown on its icon). Top right: the full-screen button.
+  (charging and solar charging shown on its icon). Top right: the full-screen button. Bottom right of a still: the
+  camera's on/off button, with `camera_switch`.
   - Idle: a play button (timed live view) and ∞ (continuous). A camera without live video shows
     `No live view for this model` instead, and its menu has no live view, `Record a clip` or `New still`
     (unless the card sets `capture_entity`).
@@ -323,7 +338,7 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
   the websocket command `eufy_home_security/preset_image`), the Station Play (websocket subscription
   `eufy_home_security/recordings/play`) and Save (`eufy_home_security/recordings/fetch`). Pan/tilt steps run one at a time; up to 3 presses wait
   their turn.
-- **Live view buttons** (`live_buttons`): immediate on the second press.
+- **Live view buttons** (`live_buttons`) and the camera's switch (`camera_switch`): immediate on the second press.
 - **Staged:** settings, `New still` and `Refresh event image`. ✕ / Set appear in the header; Set sends one write
   at a time. A row reads `sending` until the entity reports the value, `Not applied` after 30 s or on a refused
   write (the integration's message shows on the picture), and `may still apply` when the device did not confirm
