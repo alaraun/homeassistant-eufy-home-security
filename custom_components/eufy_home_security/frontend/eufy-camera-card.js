@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.24-1';
+const CARD_VERSION = '2026.12.24-2';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -530,7 +530,7 @@ class EufyCameraCard extends HTMLElement {
     this._rec = null;
     this._recStop = false;
     this._sfetch = new Map();
-    this._lact = null;
+    this._lactDrop();
     this._tapCancel();
     clearTimeout(this._ringT);
     this._stg = {};
@@ -1735,6 +1735,7 @@ class EufyCameraCard extends HTMLElement {
     if (!h || !st || st.state === 'unavailable' || !this._canLive(st)) return;
     if (this._live) { this._live.continuous = continuous; this._live.until = continuous ? null : Date.now() + this._liveSeconds() * 1000; this.render(); return; }
     this._view = null;
+    this._lactDrop();
     this._live = { continuous, until: continuous ? null : Date.now() + this._liveSeconds() * 1000, started: Date.now(), video: false, muted: true, hlsTries: 0 };
     const L = this._live;
     this._tickT = setInterval(() => this._tick(), 1000);
@@ -2243,6 +2244,13 @@ class EufyCameraCard extends HTMLElement {
     if (this.content) this.render();
   }
 
+  // Drops a first press waiting for its second one, and the message that asks for it
+  _lactDrop() {
+    if (!this._lact) return;
+    this._lact = null;
+    this._toastText = '';
+  }
+
   // A live view button (`live_buttons`) or the camera's switch (`camera_switch`): the first press asks (toast), a
   // second one within LACT_ARM_MS calls the entity's action (liveAction) when the state still gives the action asked
   // for; else that press asks again with the new one
@@ -2263,8 +2271,11 @@ class EufyCameraCard extends HTMLElement {
     this._lact = null;
     this._toastText = '';
     this.render();
+    // The live view buttons are the same on every camera; the answer of a camera's own switch shows on that camera only
+    const cam = this._camRef(), shared = [].concat(this._config.live_buttons || []).includes(id);
+    const say = (text, good) => { if (shared || cam.shown()) this._toast(text, good); };
     Promise.resolve(h.callService(a.domain, a.service, { entity_id: id }))
-      .then(() => this._toast(`${a.verb}: ${nm}`, true), e => this._toast((e && e.message) || 'Not applied'));
+      .then(() => say(`${a.verb}: ${nm}`, true), e => say((e && e.message) || 'Not applied'));
   }
 
   // ================== VIEW CONTROLS (immediate) ==================
@@ -4923,8 +4934,9 @@ const editorSchema = (hass, entity, secs, cfg) => {
   const ids = Object.values(reg).filter(e => devs.has(e.device_id) && ROW_DOMAINS.includes(e.entity_id.split('.')[0]))
     .map(e => e.entity_id).sort();
   const tabs = secs ? [tabsField(secs, cfg)] : [];
-  // The cameras' own switches, and any other already in the config
-  const sw = [...new Set([...ids.filter(id => id.startsWith('switch.')), ...switchList(cfg && cfg.camera_switch)])];
+  // The cameras' own switches, and any other already in the config; every switch where the cameras have none
+  const own = ids.filter(id => id.startsWith('switch.'));
+  const sw = own.length ? [...new Set([...own, ...switchList(cfg && cfg.camera_switch)])] : [];
   const tk = `|${sw.join()}${secs ? `|${tabs[0].selector.select.options.map(o => o.value).join()}` : ''}`;
   const base = EDITOR_SCHEMA.map(f => (f.name === 'camera_switch' && sw.length ? { name: f.name, selector: { entity: { multiple: true, include_entities: sw } } } : f));
   if (!ids.length) return { key: tk, schema: [...base, ...tabs] };
