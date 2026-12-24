@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.22-4';
+const CARD_VERSION = '2026.12.24-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -110,7 +110,8 @@ const ratioOf = (id) => {
 };
 // The doorbell's Ring event (translation_key doorbell) shows as Ringing this long after a press
 const RING_MS = 60000;
-// Live view buttons (`live_buttons`): the second press within LACT_ARM_MS sends; the first only asks
+// Live view buttons (`live_buttons`) and the camera's switch on the still (`camera_switch`): the second press within
+// LACT_ARM_MS sends; the first only asks
 const LACT_ARM_MS = 4000;
 const LACT_DOMAINS = ['lock', 'cover', 'button', 'input_button', 'script', 'scene', 'switch', 'light'];
 // lock.open when the lock can open its latch (LockEntityFeature.OPEN)
@@ -405,6 +406,7 @@ const liveAction = (st) => {
     : { domain: 'light', service: 'turn_on', verb: 'Turn on', icon: 'mdi:lightbulb-outline' };
   return null;
 };
+const switchList = v => [].concat(v || []).filter(id => typeof id === 'string' && id.startsWith('switch.'));
 const ok = (st) => !!st && !INVALID.includes(String(st.state).toLowerCase());
 const num = (st) => (ok(st) ? parseFloat(st.state) : NaN);
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -486,6 +488,17 @@ class EufyCameraCard extends HTMLElement {
   _show(k) { return !this._raw || this._raw[`show_${k}`] !== false; }
   // The buttons on the picture: show_controls, and always in full screen (the tile's own view stays clean)
   _ctls() { return this._show('controls') || this._isFull(); }
+
+  // The switch of `camera_switch` (one id or a list) for the shown camera: the one on its device; one that belongs to
+  // no camera of the card (a smart plug) goes with the first camera
+  _camSwitch() {
+    const reg = (this._hass && this._hass.entities) || {}, dev = id => reg[id] && reg[id].device_id;
+    const ids = switchList(this._config.camera_switch), me = this._config.entity;
+    const own = ids.find(id => dev(id) && dev(id) === dev(me));
+    if (own || me !== this._cams[0]) return own || null;
+    const devs = this._cams.map(dev).filter(Boolean);
+    return ids.find(id => !devs.includes(dev(id))) || null;
+  }
 
   // The shown camera and a test that it is still shown: an async action's answer updates the card only then
   _camRef() {
@@ -869,6 +882,7 @@ class EufyCameraCard extends HTMLElement {
     const E = this._entities();
     const ids = [E.camera, E.battery, E.charging, E.solarCharging, E.detected, E.recorded, E.ring, ...POWER_STATS.map(x => E[x[0]])];
     [].concat(this._config.live_buttons || []).forEach(id => ids.push(id));
+    ids.push(this._camSwitch());
     // the camera list shows every camera's name and availability
     if (this._dd === CAM_DD) this._cams.forEach(id => ids.push(id));
     Object.keys(ROLES).forEach(k => ids.push(E[ROLES[k]]));
@@ -2229,9 +2243,9 @@ class EufyCameraCard extends HTMLElement {
     if (this.content) this.render();
   }
 
-  // A live view button (`live_buttons`): the first press asks (toast), a second one within LACT_ARM_MS calls the
-  // entity's action (liveAction) when the state still gives the action asked for; else that press asks again with
-  // the new one
+  // A live view button (`live_buttons`) or the camera's switch (`camera_switch`): the first press asks (toast), a
+  // second one within LACT_ARM_MS calls the entity's action (liveAction) when the state still gives the action asked
+  // for; else that press asks again with the new one
   _liveButton(id) {
     const h = this._hass, st = this._st(id);
     const a = st && st.state !== 'unavailable' ? liveAction(st) : null;
@@ -3509,6 +3523,14 @@ class EufyCameraCard extends HTMLElement {
     // never fades (the live bar goes with the live view, and a tablet or phone has no Esc).
     const full = this._isFull();
     const fullBtn = (vItem || !ctls) && !full ? '' : `<button type="button" class="wfx" data-live="full" data-focus="live-full" aria-label="${full ? 'Exit full screen' : 'Full screen'}"><ha-icon icon="${full ? 'mdi:fullscreen-exit' : 'mdi:fullscreen'}"></ha-icon></button>`;
+    // The camera's switch on the still, also while the camera is unavailable (switched off, for one)
+    const pwId = ctls && !L && !vItem ? this._camSwitch() : null;
+    const pwSt = this._st(pwId), pwOk = !!pwSt && ['on', 'off'].includes(pwSt.state);
+    const pwNm = pwId ? (pwSt && pwSt.attributes.friendly_name) || pwId : '';
+    const pwVerb = pwOk && pwSt.state === 'on' ? 'Turn off' : 'Turn on';
+    const pwArm = pwOk && !!this._lact && this._lact.id === pwId && this._lact.service === liveAction(pwSt).service && Date.now() < this._lact.until;
+    const pwLbl = !pwOk ? `${pwNm}: unavailable` : (pwArm ? `Press again to ${pwVerb.toLowerCase()} ${pwNm}` : `${pwVerb} ${pwNm}`);
+    const pwBtn = !pwId ? '' : `<button type="button" class="wfx pwb${pwArm ? ' arm' : ''}" data-lact="${escapeHtml(pwId)}" data-focus="lact-${escapeHtml(pwId)}" aria-label="${escapeHtml(pwLbl)}"${pwOk ? '' : ' disabled'}><ha-icon icon="${pwOk && pwSt.state === 'on' ? 'mdi:cctv' : 'mdi:cctv-off'}"></ha-icon>${pwOk ? '' : '<ha-icon class="warn" icon="mdi:alert-circle"></ha-icon>'}</button>`;
     // Recording a clip: its own chip with the seconds so far; it stays while the live controls are faded
     const recChip = recording && !vItem ? chip('', 'rec recc', `<i class="dot"></i><span class="rw">REC</span><span class="tv" data-rect>${this._recSeconds()} s</span>`, 'Recording a clip') : '';
     // A station play: starting, playing (HA's player in the slot under the overlay), ended with Play again
@@ -3634,7 +3656,7 @@ class EufyCameraCard extends HTMLElement {
         <div class="ovl${L ? ' live' : ''}${aimOK ? ' aim' : ''}${vItem && vItem.video ? ' hvo' : ''}">
           ${toast ? '' : (vItem ? tl : `<div class="crow">${tl}${camChip}${recChip}${tr}</div>`)}${fullBtn}${centre}${vItem ? '' : bar + lpre}
           ${ctls && !vItem && aimOK && (pad || zpill) ? `<div class="ptzw">${zpill}${pad}</div>` : ''}
-          ${toast}
+          ${pwBtn}${toast}
         </div>`;
 
     // ---- section tabs and sections ----
@@ -4316,6 +4338,10 @@ const CSS_TEXT = `
   .wfx ha-icon { display: flex; line-height: 0; }
   .wfx:hover { background: var(--cc-glass-hi); }
   .wfx:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .wfx.pwb { top: auto; bottom: 10px; }
+  .wfx.pwb:disabled { cursor: default; background: var(--cc-glass); }
+  .wfx.pwb:disabled ha-icon:not(.warn) { opacity: 0.6; }
+  .wfx.pwb .warn { position: absolute; right: -3px; top: -3px; border-radius: 50%; color: #ffb74d; background: #222; --mdc-icon-size: 14px; }
   /* Status and battery side by side at the top left: the cameras burn their clock into the top right */
   .crow { position: absolute; left: 10px; top: 10px; right: 52px; display: flex; gap: 6px; min-width: 0; pointer-events: none; }
   .crow > .chip { position: static; flex: none; max-width: 100%; pointer-events: auto; }
@@ -4376,7 +4402,7 @@ const CSS_TEXT = `
   .lb.rec.on ha-icon { color: #fff; }
   /* Live view buttons after a divider; a pressed one waiting for its second press carries an accent ring */
   .lsep { flex: none; width: 1px; margin: 6px 3px; background: rgba(255, 255, 255, 0.3); }
-  .lb.lact.arm { background: color-mix(in srgb, var(--cc-accent) 55%, transparent); box-shadow: inset 0 0 0 2px #fff; }
+  .lb.lact.arm, .wfx.pwb.arm { background: color-mix(in srgb, var(--cc-accent) 55%, transparent); box-shadow: inset 0 0 0 2px #fff; }
   .lb.lact:disabled { cursor: default; opacity: 0.5; }
   /* With live view buttons the bar wraps upward inside the picture, clear of the pan/tilt and zoom controls */
   .lbar:has(.lact) { flex-wrap: wrap-reverse; max-width: calc(100% - 26px); }
@@ -4848,6 +4874,7 @@ const EDITOR_SCHEMA = [
     { value: 'off', label: 'Off: start by hand' }, { value: 'timed', label: 'Timed live view' }, { value: 'continuous', label: 'Continuous live view' }] } } },
   { name: 'live_on_detection', selector: { boolean: {} } },
   { name: 'live_seconds', selector: { number: { min: 30, max: 900, step: 10, mode: 'box', unit_of_measurement: 's' } } },
+  { name: 'camera_switch', selector: { entity: { multiple: true, filter: [{ domain: 'switch' }] } } },
   { name: 'live_buttons', selector: { entity: { multiple: true, filter: [{ domain: LACT_DOMAINS }] } } },
   { name: 'history_folder', selector: { text: {} } },
   { name: 'layout', selector: { select: { mode: 'dropdown', options: [
@@ -4857,7 +4884,7 @@ const EDITOR_LABELS = { entity: 'Camera', entities: 'More cameras', picture: 'Pi
   show_history: 'History', show_settings: 'Settings', show_event: 'Still chip on the picture',
   show_controls: 'Controls on the picture',
   tap_to_live: 'Tap the picture: live view on or off', double_tap_fullscreen: 'Double tap the picture: full screen',
-  digital_zoom: 'Zoom the picture', live_buttons: 'Live view buttons', name: 'Name', history_folder: 'History folder', auto_live: 'Start live view when the dashboard opens', live_on_detection: 'Start live view on detection or ring', live_seconds: 'Live view length', layout: 'Layout',
+  digital_zoom: 'Zoom the picture', live_buttons: 'Live view buttons', camera_switch: 'Camera on/off button on the still', name: 'Name', history_folder: 'History folder', auto_live: 'Start live view when the dashboard opens', live_on_detection: 'Start live view on detection or ring', live_seconds: 'Live view length', layout: 'Layout',
   settings_include: 'Settings to add', settings_exclude: 'Hidden settings', settings_groups: 'Settings tabs' };
 // Settings tabs as HA's reorderable multi-select: a chip per shown tab (drag to reorder, ✕ to hide), the rest to add.
 // Options: the camera's layout sections, More, and any listed id the layout lacks (kept, never dropped from the list).
@@ -4878,6 +4905,7 @@ const EDITOR_HELPERS = {
   double_tap_fullscreen: 'A double tap on the picture enters or leaves full screen; a single tap then acts a quarter second later',
   digital_zoom: 'Pinch with two fingers, or Ctrl + mouse wheel, to enlarge the picture up to 4x and drag to look around; back to 1x when live view starts or stops and on leaving full screen. The camera itself does not move',
   live_buttons: 'Buttons on the live view bar, e.g. a door lock (Open or Unlock) for a doorbell, a gate, a light, a script; each needs a second press within 4 s',
+  camera_switch: 'The switch that turns the camera on or off, one per camera: a button on the still, not during live view; needs a second press within 4 s. The list shows the switches of the card\'s cameras; YAML takes any switch',
   history_folder: 'The camera\'s folder under Media › eufy_home_security; only when the camera was renamed after its stills were saved',
   auto_live: 'Wakes the camera on every opening: costs battery',
   live_on_detection: 'Starts timed live view when the camera detects motion, a person, a vehicle or a pet, or the doorbell rings, while the card is shown. Wakes the camera on every detection and ring: costs battery',
@@ -4895,10 +4923,13 @@ const editorSchema = (hass, entity, secs, cfg) => {
   const ids = Object.values(reg).filter(e => devs.has(e.device_id) && ROW_DOMAINS.includes(e.entity_id.split('.')[0]))
     .map(e => e.entity_id).sort();
   const tabs = secs ? [tabsField(secs, cfg)] : [];
-  const tk = secs ? `|${tabs[0].selector.select.options.map(o => o.value).join()}` : '';
-  if (!ids.length) return { key: tk, schema: [...EDITOR_SCHEMA, ...tabs] };
+  // The cameras' own switches, and any other already in the config
+  const sw = [...new Set([...ids.filter(id => id.startsWith('switch.')), ...switchList(cfg && cfg.camera_switch)])];
+  const tk = `|${sw.join()}${secs ? `|${tabs[0].selector.select.options.map(o => o.value).join()}` : ''}`;
+  const base = EDITOR_SCHEMA.map(f => (f.name === 'camera_switch' && sw.length ? { name: f.name, selector: { entity: { multiple: true, include_entities: sw } } } : f));
+  if (!ids.length) return { key: tk, schema: [...base, ...tabs] };
   const pick = name => ({ name, selector: { entity: { multiple: true, include_entities: ids } } });
-  return { key: ids.join(',') + tk, schema: [...EDITOR_SCHEMA, pick('settings_include'), pick('settings_exclude'), ...tabs] };
+  return { key: ids.join(',') + tk, schema: [...base, pick('settings_include'), pick('settings_exclude'), ...tabs] };
 };
 
 class EufyCameraCardEditor extends HTMLElement {
@@ -4932,6 +4963,7 @@ class EufyCameraCardEditor extends HTMLElement {
     ['live_on_detection', 'tap_to_live', 'double_tap_fullscreen'].forEach((k) => { if (d[k]) d[k] = true; });
     ['header', 'history', 'settings', 'event', 'controls'].forEach((k) => { if (d[`show_${k}`] === undefined) d[`show_${k}`] = true; });
     if (d.digital_zoom === undefined) d.digital_zoom = true;
+    if (typeof d.camera_switch === 'string') d.camera_switch = [d.camera_switch];
     if (!PICTURE_MODES.includes(d.picture)) d.picture = 'auto';
     const secs = this._lay && this._lay.secs;
     const v = d.settings_groups;
@@ -4960,6 +4992,8 @@ class EufyCameraCardEditor extends HTMLElement {
             if (!list.length || list.join() === shownTabs(null, secs).join()) delete next[k]; else next[k] = list;
             return;
           }
+          // One switch stays the plain id
+          if (k === 'camera_switch' && Array.isArray(v) && v.length === 1) { next[k] = v[0]; return; }
           if (v === '' || v === undefined || v === null || (Array.isArray(v) && !v.length) || (k === 'layout' && v === 'auto') || (k === 'picture' && v === 'auto') || ((/^show_/.test(k) || k === 'digital_zoom') && v === true) || (k === 'auto_live' && v === 'off') || (k === 'live_seconds' && v === LIVE_S) || (['live_on_detection', 'tap_to_live', 'double_tap_fullscreen'].includes(k) && !v)) delete next[k]; else next[k] = v;
         });
         this._config = next;
