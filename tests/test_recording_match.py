@@ -12,9 +12,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 import pytest
 from conftest import (
@@ -1778,8 +1779,8 @@ async def test_activity_lists_today_and_the_day_before_in_home_assistants_zone(
     ha_hour: int,
     host: tuple[int, int],
 ) -> None:
-    """A recording count's lookup asks the station for Home Assistant's today and the
-    day before, whatever the host's zone."""
+    """A recording count's lookup asks a station that names no zone for Home Assistant's
+    today and the day before, whatever the host's zone."""
     ha_day, _host_day, _offset = await place_zones(hass, ha_hour, host)
     entry = await _set_up(hass, seed_warm_cache, {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value})
     try:
@@ -2047,14 +2048,22 @@ async def test_activity_survives_later_older_detection(
         await _unload(hass, entry)
 
 
-async def test_activity_passes_home_assistants_zone(
+@pytest.mark.parametrize("named", [ZoneInfo("Asia/Tokyo"), None], ids=str)
+async def test_activity_passes_the_stations_zone(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
+    named: tzinfo | None,
 ) -> None:
-    """A recording count's lookup hands the library Home Assistant's zone object."""
+    """A recording count's lookup asks in the zone the station names, else in Home
+    Assistant's."""
+
+    async def device_zone(self: Station) -> tzinfo | None:
+        return named
+
+    monkeypatch.setattr(Station, "async_device_zone", device_zone)
     zones: list[Any] = []
     real = Station.async_list_recordings
 
@@ -2068,6 +2077,6 @@ async def test_activity_passes_home_assistants_zone(
     try:
         _recorded_activity(entry)
         await wait_until(lambda: len(zones) >= 1)
-        assert zones[0] == dt_util.get_default_time_zone()
+        assert zones[0] == (named or dt_util.get_default_time_zone())
     finally:
         await _unload(hass, entry)

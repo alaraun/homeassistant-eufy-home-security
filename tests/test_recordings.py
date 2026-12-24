@@ -16,9 +16,10 @@ import logging
 import time
 import types
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 import pytest
 from conftest import (
@@ -429,9 +430,8 @@ async def test_a_store_from_before_sections_drops_its_cut_give_ups_once_and_the_
     minor_version: int,
 ) -> None:
     """Minor 2: each give-up cut at a codec change is dropped, and the next pass lists
-    from the earliest of them although a later recording is stored, so they are copied;
-    a give-up for missing frames and one for the PIN-protected key stay, and the
-    one-time listing point is gone after the pass. Minor 3 keeps them all."""
+    them although a later recording is stored, so they are copied; a give-up for missing
+    frames and one for the PIN-protected key stay. Minor 3 keeps them all."""
     downloads = _count_downloads(monkeypatch)
     now = datetime.now().astimezone()
     cut, cut_later, failed, pinned, stored = (
@@ -470,7 +470,6 @@ async def test_a_store_from_before_sections_drops_its_cut_give_ups_once_and_the_
     await _unload(hass, entry)
     document = hass_storage[recordings.store_key(entry.entry_id)]
     assert document["minor_version"] == recordings._STORE_MINOR_VERSION
-    assert "relist" not in document["data"]
     records = document["data"]["records"]
     for row in (failed, pinned, stored):
         key = recordings.record_key(SYNTHETIC.station_sn, row["record_id"])
@@ -797,72 +796,6 @@ async def test_a_recording_cut_at_a_codec_change_is_given_up_at_once(
     assert record.get("cut") is (True if changes.get("ended_early") else None)
 
 
-async def test_the_listing_point_of_dropped_cut_give_ups_outlives_a_restart_before_the_pass(
-    hass: HomeAssistant,
-    fake_station: FakeStation,
-    built_clients: list[EufySecurity],
-    seed_warm_cache: Callable[..., None],
-    hass_storage: dict[str, Any],
-) -> None:
-    """The migration's ``relist`` (the earliest dropped start per station) is saved with
-    the Store until a pass has listed from it."""
-    now = datetime.now().astimezone().replace(microsecond=0)
-    earlier, later = now - timedelta(minutes=50), now - timedelta(minutes=20)
-    seeded = {
-        recordings.record_key(SYNTHETIC.station_sn, n): {
-            "file": None,
-            "station": SYNTHETIC.station_sn,
-            "started": at.isoformat(),
-            "cut": True,
-        }
-        for n, at in ((1, later), (2, earlier))
-    }
-    seed_warm_cache()
-    entry = add_entry(hass, options=VIDEOS_ON)
-    _seed_records(hass_storage, entry, seeded, minor_version=2)
-    assert await setup_entry(hass, entry)
-
-    await _unload(hass, entry)
-
-    data = hass_storage[recordings.store_key(entry.entry_id)]["data"]
-    assert data["records"] == {}
-    assert data["relist"] == {SYNTHETIC.station_sn: earlier.isoformat()}
-
-
-async def test_pruning_drops_the_listing_point_of_a_station_not_synced_and_moves_an_old_one(
-    hass: HomeAssistant,
-    fake_station: FakeStation,
-    built_clients: list[EufySecurity],
-    seed_warm_cache: Callable[..., None],
-    hass_storage: dict[str, Any],
-) -> None:
-    """The ``relist`` of a station the entry does not sync is dropped; one before the
-    oldest kept day moves on to that day."""
-    seed_warm_cache()
-    entry = add_entry(hass, options=VIDEOS_ON)
-    key = recordings.store_key(entry.entry_id)
-    hour_ago = dt_util.utcnow() - timedelta(hours=1)
-    hass_storage[key] = {
-        "version": 1,
-        "minor_version": recordings._STORE_MINOR_VERSION,
-        "key": key,
-        "data": {
-            "records": {},
-            "since": hour_ago.isoformat(),
-            "relist": {
-                SYNTHETIC.station_sn: (dt_util.utcnow() - timedelta(days=400)).isoformat(),
-                _OTHER_STATION: hour_ago.isoformat(),
-            },
-        },
-    }
-    assert await setup_entry(hass, entry)
-    floor = dt_util.start_of_local_day(entry.runtime_data.history.oldest_kept())
-
-    await _unload(hass, entry)
-
-    assert hass_storage[key]["data"]["relist"] == {SYNTHETIC.station_sn: floor.isoformat()}
-
-
 @pytest.mark.parametrize(
     ("ended_early", "frame_num", "code", "videos"),
     [(True, 6, None, 2), (False, 40, "failed", 0)],
@@ -1106,7 +1039,7 @@ async def test_a_day_that_never_answers_ends_the_pass_and_the_next_pass_starts_a
     await _unload(hass, entry)
 
 
-async def test_the_listing_point_of_dropped_cut_give_ups_moves_on_with_each_finished_day(
+async def test_the_listed_mark_moves_on_with_each_finished_day_and_outlives_a_restart(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
@@ -1114,9 +1047,8 @@ async def test_the_listing_point_of_dropped_cut_give_ups_moves_on_with_each_fini
     hass_storage: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A pass from the ``relist`` that stops at a hung day leaves it at the last day it
-    finished, so the next pass starts there, not at the earliest dropped give-up; the
-    whole pass then drops it."""
+    """A pass that stops at a hung day leaves the mark at the last day it finished, so the
+    next pass starts there, also after a reload."""
     monkeypatch.setattr(recordings, "LIST_TIMEOUT_SECONDS", 0.05)
     downloads = _count_downloads(monkeypatch)
     calls = _record_listings(monkeypatch)
@@ -1164,18 +1096,22 @@ async def test_the_listing_point_of_dropped_cut_give_ups_moves_on_with_each_fini
     await _first_pass(hass, entry)
 
     assert [until for until, _days in calls] == days[:2]
-    stored_recordings = _manager(entry)._stored
-    relist = dt_util.start_of_local_day(days[1])
-    assert stored_recordings.relist_from(SYNTHETIC.station_sn) == relist
+    await _unload(hass, entry)
+    assert hass_storage[key]["data"]["listed"] == {
+        SYNTHETIC.station_sn: {
+            "to": dt_util.start_of_local_day(days[1]).astimezone(UTC).isoformat(),
+            "zone": str(dt_util.get_default_time_zone()),
+        }
+    }
 
     hang = False
     calls.clear()
-    await _pass(hass, entry, RECORDING_SYNC_INTERVAL_SECONDS + 1)
+    assert await setup_entry(hass, entry)
+    await _first_pass(hass, entry)
 
     assert [until for until, _days in calls] == days[1:]
     assert downloads == [cut["record_id"], second["record_id"], third["record_id"]]
     await _unload(hass, entry)
-    assert "relist" not in hass_storage[key]["data"]
 
 
 async def test_a_recording_still_running_on_an_earlier_day_keeps_the_next_pass_there(
@@ -1295,8 +1231,8 @@ async def test_a_pass_lists_home_assistants_days_whatever_the_hosts_zone(
     ha_hour: int,
     host: tuple[int, int],
 ) -> None:
-    """A pass lists Home Assistant's days from its start through Home Assistant's today,
-    each in Home Assistant's zone, and copies a recording of that today."""
+    """For a station that names no zone, a pass lists Home Assistant's days from its start
+    through Home Assistant's today, and copies a recording of that today."""
     ha_day, _host_day, offset = await place_zones(hass, ha_hour, host)
     downloads = _count_downloads(monkeypatch)
     calls = _record_listings(monkeypatch)
@@ -1339,8 +1275,8 @@ async def test_a_pass_that_stops_resumes_at_the_start_of_home_assistants_day(
     await _first_pass(hass, entry)
 
     assert bounds == [recordings.LIST_TIMEOUT_SECONDS]
-    sync = _manager(entry)._syncs[SYNTHETIC.station_sn]
-    assert sync.watermark == dt_util.start_of_local_day(day_before)
+    mark = _manager(entry)._stored.listed_to(SYNTHETIC.station_sn, dt_util.get_default_time_zone())
+    assert mark == dt_util.start_of_local_day(day_before)
     await _unload(hass, entry)
 
 
@@ -1923,15 +1859,23 @@ async def test_another_cameras_newer_recording_leaves_the_pin_repair(
     await _unload(hass, entry)
 
 
-async def test_every_sync_listing_passes_home_assistants_zone(
+@pytest.mark.parametrize("named", [ZoneInfo("Asia/Tokyo"), None], ids=str)
+async def test_every_sync_listing_passes_the_stations_zone(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     hass_storage: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
+    named: tzinfo | None,
 ) -> None:
-    """Each day a pass lists hands the library Home Assistant's zone object."""
+    """Each day a pass lists is asked in the zone the station names, else in Home
+    Assistant's."""
+
+    async def device_zone(self: Station) -> tzinfo | None:
+        return named
+
+    monkeypatch.setattr(Station, "async_device_zone", device_zone)
     await hass.config.async_set_time_zone("Etc/GMT-5")
     zones: list[Any] = []
     real = Station.async_list_recordings
@@ -1946,5 +1890,6 @@ async def test_every_sync_listing_passes_home_assistants_zone(
 
     await _first_pass(hass, entry)
 
-    assert zones == [dt_util.get_default_time_zone()] * 2
+    assert set(zones) == {named or dt_util.get_default_time_zone()}
+    assert len(zones) >= 2
     await _unload(hass, entry)

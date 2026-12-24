@@ -284,10 +284,9 @@ does not reload it automatically.
     still shows available for about a minute after a restart or a reload, and one that
     goes silent can stay available for about an hour, until the next hourly read.
   - A lock, unlock or jammed push, a message of the lock over eufy's broker or a
-    connection to the lock makes it available at once. Otherwise the list is read every
-    15 minutes for the first 6 hours, then hourly.
-  - A ring or detection push alone does not make it available: a ring while eufy still
-    lists the lock as offline shows only once the lock is available again.
+    connection to the lock makes it available at once, and so does its own ring or
+    detection push, which then shows too. Otherwise the list is read every 15 minutes for
+    the first 6 hours, then hourly.
   - Home Assistant skips an action on an unavailable lock without an error: an
     automation's `lock.lock` does nothing then. Check the lock's state in an automation
     that must not miss it.
@@ -814,8 +813,13 @@ from then on is copied into the event history as an MP4:
   you ignored it, with the next reload or restart, and comes back only for a new such
   recording.
 - The HomeBase is asked for one day of recordings at a time, oldest first, the days
-  counted in Home Assistant's time zone. A day it does not list within a minute is asked
-  again on the next pass; the days before it stay copied.
+  counted in the time zone eufy has for the HomeBase (Home Assistant's when it names
+  none). A day it does not list within a minute is asked again on the next pass; the days
+  before it stay copied.
+- After Home Assistant was off or the HomeBase out of reach, the next pass goes on where
+  the last one left off, within the kept days and since the option was switched on. When
+  the HomeBase's time zone changes, and once after the update to this version, every kept
+  day is listed again and a recording missed before is copied.
 - The video is the camera's own (HEVC, or H.264 where the camera sends it) and AAC in an
   MP4, never re-encoded. It plays in
   browsers that play the live view (see [network.md](network.md#browsers)).
