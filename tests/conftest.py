@@ -116,11 +116,6 @@ async def enable_event_loop_debug(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(loop, "get_debug", lambda: sys._getframe(1).f_code.co_name == "__del__")
 
 
-# How long a storage query may stay unanswered; the library waits 30 s. Not in its
-# SHORT_TIMEOUTS.
-_STORAGE_TIMEOUT: Final = 1.0
-
-
 @pytest.fixture(autouse=True)
 def _short_library_waits(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The library's own test waits (``SHORT_TIMEOUTS``) instead of those for real stations.
@@ -135,7 +130,6 @@ def _short_library_waits(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
         return
     for name, (module, value) in SHORT_TIMEOUTS.items():
         monkeypatch.setattr(importlib.import_module(f"eufy_home_security.{module}"), name, value)
-    monkeypatch.setattr(session_module, "STORAGE_TIMEOUT", _STORAGE_TIMEOUT)
 
 
 @pytest.fixture(autouse=True)

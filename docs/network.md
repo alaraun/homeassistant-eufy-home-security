@@ -23,12 +23,14 @@
 - A station, or a camera, doorbell or lock on its own, that the eufy app reaches only
   over WebRTC (the experimental [WebRTC stations](usage.md#webrtc-stations) option) is
   reached through eufy's WebRTC signaling server, as the eufy app does, and then over a
-  direct or relayed connection the two sides agree on. It needs a working eufy session
-  and the internet. The same holds for the live view and live image of a camera the eufy
-  app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, with that option on. Not
-  tested on hardware. Such a live view is not authenticated and only partly encrypted, as
-  in the eufy app: someone on the network path can watch parts of it, disturb it or
-  replace its picture ([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).
+  direct or relayed connection the two sides agree on, also when it is on Home
+  Assistant's own network. It needs a working eufy session and the internet. Such a
+  station is not tested on hardware. The same kind of connection carries the live view
+  and live image of a camera the eufy app streams over WebRTC behind a HomeBase 3 or
+  HomeBase Mini, with that option on (users got a picture from two doorbell models).
+  Such a live view is not authenticated and only partly encrypted, as in the eufy app:
+  someone on the network path, eufy's relay included, can watch parts of it, disturb it
+  or replace its picture ([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).
 - **Home Assistant Container**: use `network_mode: host`. A bridge network does not
   see the LAN broadcast: its stations then connect through eufy's servers, slower and
   only while the internet is up.
