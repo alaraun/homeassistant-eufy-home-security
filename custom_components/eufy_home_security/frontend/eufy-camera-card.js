@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.24-2';
+const CARD_VERSION = '2026.12.25-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -486,7 +486,8 @@ class EufyCameraCard extends HTMLElement {
   }
 
   _show(k) { return !this._raw || this._raw[`show_${k}`] !== false; }
-  // The buttons on the picture: show_controls, and always in full screen (the tile's own view stays clean)
+  // The buttons on the picture (the switch of `camera_switch` apart): show_controls, and always in full screen (the
+  // tile's own view stays clean)
   _ctls() { return this._show('controls') || this._isFull(); }
 
   // The switch of `camera_switch` (one id or a list) for the shown camera: the one on its device; one that belongs to
@@ -3228,7 +3229,7 @@ class EufyCameraCard extends HTMLElement {
     const multi = this._cams.length > 1;
     const showHdr = this._show('header');
     // show_controls: false leaves the picture in the card without buttons (live, record, full screen, pan/tilt, zoom,
-    // presets, live view buttons); the chips and messages stay, and full screen shows the buttons
+    // presets, live view buttons); the camera's switch, the chips and messages stay, and full screen shows the buttons
     const ctls = this._ctls();
     const recording = avail && this._recording();
     if (!recording) this._recStop = false;
@@ -3534,8 +3535,9 @@ class EufyCameraCard extends HTMLElement {
     // never fades (the live bar goes with the live view, and a tablet or phone has no Esc).
     const full = this._isFull();
     const fullBtn = (vItem || !ctls) && !full ? '' : `<button type="button" class="wfx" data-live="full" data-focus="live-full" aria-label="${full ? 'Exit full screen' : 'Full screen'}"><ha-icon icon="${full ? 'mdi:fullscreen-exit' : 'mdi:fullscreen'}"></ha-icon></button>`;
-    // The camera's switch on the still, also while the camera is unavailable (switched off, for one)
-    const pwId = ctls && !L && !vItem ? this._camSwitch() : null;
+    // The camera's switch on the still, also while the camera is unavailable (switched off, for one) and with
+    // show_controls: false (camera_switch asks for it)
+    const pwId = !L && !vItem ? this._camSwitch() : null;
     const pwSt = this._st(pwId), pwOk = !!pwSt && ['on', 'off'].includes(pwSt.state);
     const pwNm = pwId ? (pwSt && pwSt.attributes.friendly_name) || pwId : '';
     const pwVerb = pwOk && pwSt.state === 'on' ? 'Turn off' : 'Turn on';
@@ -3923,12 +3925,14 @@ class EufyCameraCard extends HTMLElement {
     // A double tap is the card's: the browser's double-tap zoom stays off the picture
     this._pic.classList.toggle('dtap', !!this._config.double_tap_fullscreen);
     // tap_to_live without controls on the picture: the picture is the live view button (Enter or Space, see its
-    // keydown); disabled where a tap does nothing (a History item, no live view)
-    if (this._config.tap_to_live && !ctls) {
+    // keydown); disabled where a tap does nothing (a History item, no live view), and no button there while the
+    // camera's switch is on it: a disabled picture would disable the switch for screen readers too
+    const tapOff = !!vItem || (!L && !(avail && canLive));
+    if (this._config.tap_to_live && !ctls && !(tapOff && pwId)) {
       this._pic.tabIndex = 0;
       this._pic.setAttribute('role', 'button');
       this._pic.setAttribute('aria-label', L ? 'Stop live view' : 'Start live view');
-      if (vItem || (!L && !(avail && canLive))) this._pic.setAttribute('aria-disabled', 'true');
+      if (tapOff) this._pic.setAttribute('aria-disabled', 'true');
       else this._pic.removeAttribute('aria-disabled');
     } else ['tabindex', 'role', 'aria-label', 'aria-disabled'].forEach(a => this._pic.removeAttribute(a));
     // The digital zoom belongs to what the picture shows: the camera's live view or its still (a new one by
@@ -4911,7 +4915,7 @@ const EDITOR_HELPERS = {
   picture: 'Auto takes the shape of the camera\'s picture (a portrait doorbell shows upright); portrait shows the whole picture, at most 80 % of the screen high',
   show_header: 'Name, status and the camera menu; off with History and Settings off leaves the picture alone. Several cameras: the name moves onto the picture',
   show_event: 'Off: no chip saying what the still is (Event · 5 min ago, Snapshot), for room on a narrow tile; the name, live, recording and battery chips stay',
-  show_controls: 'Off: no buttons on the picture (play, live view bar, full screen, pan/tilt, zoom, presets) for a clean tile; full screen still shows them, the chips and messages stay. Combine with the tap options below',
+  show_controls: 'Off: no buttons on the picture (play, live view bar, full screen, pan/tilt, zoom, presets) for a clean tile; full screen still shows them; the camera on/off button, the chips and messages stay. Combine with the tap options below',
   tap_to_live: 'A tap on the picture starts a timed live view or stops the running one',
   double_tap_fullscreen: 'A double tap on the picture enters or leaves full screen; a single tap then acts a quarter second later',
   digital_zoom: 'Pinch with two fingers, or Ctrl + mouse wheel, to enlarge the picture up to 4x and drag to look around; back to 1x when live view starts or stops and on leaving full screen. The camera itself does not move',
