@@ -23,6 +23,7 @@ from conftest import (
     detection_event,
     entity_id_for,
     now_ms,
+    panel_entity_id,
     set_up_warm,
     setting_param,
     wait_until,
@@ -168,6 +169,36 @@ async def test_the_diagnostics_download_has_the_cache_summary_and_session_health
     assert models["T8030"]["state"] == "bundled"
     assert models["T8160"]["state"] == "bundled"
     assert models["T8030"]["newer_vendor_data"] is False
+
+    await _unload(hass, entry)
+
+
+async def test_the_download_lists_connects_and_commands_without_what_was_set(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The lists show that the panel was armed and when, not whether Home or Away;
+    ``detection_delivery`` names the mode in force. The docs tell users both."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    panel = {"entity_id": panel_entity_id(hass)}
+    for service in ("alarm_arm_home", "alarm_arm_away"):
+        await hass.services.async_call("alarm_control_panel", service, panel, blocking=True)
+
+    data = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    session = _station_block(data)["session"]
+    assert [connect["result"] for connect in session["last_connects"]] == ["connected"]
+    home, away = (
+        {key: value for key, value in command.items() if not key.endswith(("_s", "ms"))}
+        for command in session["last_commands"]
+    )
+    assert home["result"] == "applied"
+    assert home == away
+    delivery = _station_block(data)["detection_delivery"]
+    assert {figure["mode"] for figure in delivery.values()} == {"away"}
 
     await _unload(hass, entry)
 

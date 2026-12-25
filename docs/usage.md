@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, no video; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, without sound, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)). Not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, no video; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, without sound, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. The stations are not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -1096,7 +1096,9 @@ hardware.
 
 ## WebRTC stations
 
-Experimental: declared from the eufy app, not tested on hardware.
+Experimental: declared from the eufy app. The stations are not tested on hardware; the
+[live view behind a HomeBase](#live-view-over-webrtc-behind-a-homebase) is confirmed by
+users of two doorbell models.
 
 - The eufy app reaches some stations only over WebRTC: the HomeBase Professional S1
   (T9000), the Network Video Recorder S4 (T8N00) and E5 (T7000) and the MindBase
@@ -1134,8 +1136,14 @@ Experimental: declared from the eufy app, not tested on hardware.
 - Detections of its cameras need [Cloud push](#cloud-push): the library has no proof
   the station sends them locally, and the repair **eufy detections need cloud push**
   says so.
-- The link goes through eufy's WebRTC signaling server, as the eufy app does; see
-  [network.md](network.md#lan).
+- The link is set up through eufy's WebRTC signaling server, as the eufy app does, and
+  then runs directly between Home Assistant and the station where it can, else over
+  eufy's relay, also at home; see [network.md](network.md#lan). The relay sees
+  addresses, times and amounts of data, and whatever the link does not encrypt.
+- A held link is kept open by small messages, about 36 MB a day. After three connects in
+  a row without an answer Home Assistant calls the station less often, with pauses of up
+  to about a minute, so it can notice that late that the station is back; a command
+  given meanwhile can fail.
 - Storage entities as for any station. A MindBase (T8040) reports no wear, health or
   formatting state, so it gets its disk's and eMMC's size, used and free space and its
   disk's temperature only.
@@ -1156,12 +1164,13 @@ Experimental: declared from the eufy app, not tested on hardware.
   T8224 also gets the station's data call, which carries some of its live commands, as
   in the eufy app. The HomeBase itself stays on its local connection.
 - Such a view fails after 20 s without a first picture and ends after 10 s without one.
-- Such a view has no sound: the library drops the call's audio. Its video is expected to
-  play, but is not tested on hardware.
+- Such a view has no sound: the library drops the call's audio. Users got a picture from
+  a Video Doorbell S4 (T8215) and C31 (T8223), each behind a HomeBase 3; other models
+  are not tested on hardware.
 - Such a view is not authenticated and only partly encrypted, as in the eufy app:
-  someone on the network path can watch parts of it, and someone on the path or a host
-  that forges the station's address can disturb it, end it or replace its picture. Do not
-  base a security decision on it.
+  someone on the network path, eufy's relay included, can watch parts of it, and someone
+  on the path or a host that forges the station's address can disturb it, end it or
+  replace its picture. Do not base a security decision on it.
 - **Capture live image** and the live still (the live snapshot option) take the picture
   from the live call: the next keyframe of a live view open on that camera, else a call
   placed for the picture and ended after it, which wakes a battery camera. Such a

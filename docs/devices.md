@@ -90,7 +90,7 @@ are offered, but none is tested:
 | T84A1 | Wall Light Cam S100, standalone | **Light** light turns the lamp on and off and sets its brightness (the **Lighting** switch is a separate setting); **Microphone** switch, write-only (assumed state), also behind a HomeBase, where its lamp is no light but a read-only diagnostic binary sensor, off by default |
 | T90S0 | eufy Smoke Sensor E10, on a HomeBase | **Smoke** (on in an alarm), **Problem**, **End of life**, **Low battery**, **Alarm muted** and **Testing** binary sensors, from its status; the eufy app's card shows all but **Testing**, the library's reading of the test flags. The HomeBase reports a change at once; also an **Alarm test** siren ([usage.md](usage.md#sirens)) |
 | T8931 | Smoke Alarm Listener, on a HomeBase | the T90S0's binary sensors; no **Alarm test** siren |
-| T9000 | HomeBase Professional S1 | only with the experimental option [WebRTC stations](usage.md#webrtc-stations): guard mode, settings, storage and events of it and its devices; no video. Not verified on hardware: one report of a link that did not come up; the library fails over between eufy's signaling servers as the eufy app does, and the diagnostics download shows how far each connect got ([troubleshooting.md](troubleshooting.md#diagnostics)) |
+| T9000 | HomeBase Professional S1 | only with the experimental option [WebRTC stations](usage.md#webrtc-stations): guard mode, settings, storage and events of it and its devices; no video. Not verified on hardware: owners report links that do not come up or commands the station does not take, and the library's changes for that are not tested on one. The diagnostics download shows how far each connect got and how its link ended ([troubleshooting.md](troubleshooting.md#diagnostics)) |
 | T8N00 | Network Video Recorder S4 | as the T9000 |
 | T7000 | Network Video Recorder E5 | as the T9000 |
 | T8040 | MindBase | as the T9000 |
@@ -149,7 +149,8 @@ option where the library opens it on the WebRTC live call (for example a Video D
 S4, T8215, T8217, T8223 or T8224), with **Capture live image** from that call, without
 sound, not authenticated and only partly encrypted
 ([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).
-Declared from the eufy app, not tested on hardware.
+Users got a picture from a T8215 and a T8223 behind a HomeBase 3; the rest is declared
+from the eufy app, not tested on hardware.
 A camera with several lenses opens its live view as the eufy app does: with its lenses
 stacked in one picture where the app does so, 8:9 (taller than wide). The card's default
 `picture: auto` shows that picture whole; `picture: landscape` crops it to 16:9. Verified with
@@ -306,8 +307,9 @@ Report a model whose `models` row is not `bundled`, has `newer_vendor_data`, or
 whose settings misbehave. Open an issue with:
 
 1. **Diagnostics**: **Settings → Devices & services → Anker eufy Home Security → ⋮ →
-   Download diagnostics**. Serials are shortened, names removed. The `models` block
-   gives the product code and how the library knows it.
+   Download diagnostics**, before a restart or reload
+   ([why](troubleshooting.md#diagnostics)). Serials are shortened, names removed. The
+   `models` block gives the product code and how the library knows it.
 2. **Model and firmware** from the device page.
 3. **What works and what does not**, per entity.
 4. **A parameter dump**, from the library's command line on a host on the same LAN:

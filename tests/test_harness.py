@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
-from eufy_home_security.p2p import session as session_module
 from eufy_home_security.testing.timeouts import SHORT_TIMEOUTS
 
 # Read at import, before any fixture shortens them.
@@ -19,7 +18,6 @@ _REAL_WAITS = {
     name: getattr(importlib.import_module(f"eufy_home_security.{module}"), name)
     for name, (module, _short) in SHORT_TIMEOUTS.items()
 }
-_REAL_STORAGE_TIMEOUT = session_module.STORAGE_TIMEOUT
 
 
 def _waits() -> dict[str, Any]:
@@ -70,19 +68,17 @@ async def test_a_response_dropped_unread_is_still_reported() -> None:
 
 def test_the_library_runs_with_its_short_test_waits() -> None:
     assert _waits() == {name: short for name, (_module, short) in SHORT_TIMEOUTS.items()}
-    assert session_module.STORAGE_TIMEOUT < _REAL_STORAGE_TIMEOUT
 
 
 @pytest.mark.real_library_waits
 def test_the_marker_keeps_the_librarys_real_waits() -> None:
     assert _waits() == _REAL_WAITS
-    assert session_module.STORAGE_TIMEOUT == _REAL_STORAGE_TIMEOUT
 
 
 def _unmarked_wait_readers(source: str) -> list[str]:
     """Tests that read a shortened wait off its module, themselves or through a helper of
     the file, without ``real_library_waits``."""
-    waits = {*SHORT_TIMEOUTS, "STORAGE_TIMEOUT"}
+    waits = set(SHORT_TIMEOUTS)
     functions = {
         node.name: node
         for node in ast.walk(ast.parse(source))

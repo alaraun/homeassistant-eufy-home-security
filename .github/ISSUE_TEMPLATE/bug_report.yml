@@ -47,8 +47,11 @@ body:
       label: Diagnostics
       description: |
         Settings → Devices & services → Anker eufy Home Security → ⋮ → Download diagnostics,
-        then drag the file here. Serials are shortened and names removed; read it before
-        attaching.
+        then drag the file here. Download it before you restart Home Assistant or reload the
+        integration: both empty its lists of the last connects and commands. Serials are
+        shortened and names removed, but the file shows that an arming command, a lock command
+        or a live view happened and how long before, and the security mode in force; read it
+        before attaching.
     validations:
       required: true
   - type: textarea

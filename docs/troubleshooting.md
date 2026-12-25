@@ -34,18 +34,25 @@ never the picture itself; attach it to an issue.
 
 ## Diagnostics
 
+Download the file right after the problem, **before** you restart Home Assistant or
+reload the integration: both empty its lists of the last connects and commands.
+
 **⋮ → Download diagnostics** on the integration entry: session health (in each station's
 `session`, `connect_path` and `connects_by_path` say whether its links come up on the
 LAN, `lan`, or through eufy's servers, `rendezvous`, and `lan_reply_blocked` whether a
 station on Home Assistant's network needed eufy's servers because its LAN reply did not
-arrive; `conn_init_reply` the shape of the station's last handshake reply; after a
+arrive; `conn_init_reply` the shape of the station's last handshake reply;
+`last_connects` and `last_commands` its last 20 connects and its last 20 commands, live
+views and failed reads: what a connect was for, how each ended and how long ago; after a
 rejected key, `key_probe` which other key Home Assistant holds opens the station's
 reply, by key number; `key_override` the key numbers of a key chosen in the repair,
 which `cache` and the account report (`override_cipher_id`) show too, never the key; for
 a station reached over WebRTC, `rtc` how far its connects got: steps, answer codes and
-candidate types, no addresses; how the newest answered call carried its key and IV, as
-labels only, never the key (kept when a later call is refused or goes unanswered,
-cleared by a reload: download it before reloading or restarting); and
+candidate types, no addresses (no `relay` among the client's own is normal: it is
+offered only when no direct path is up in time); in `last_attempts` the last 10
+connects, each with its answers, its `end` and, where the link came up, how long it was
+up and what ended it (`link`); how the newest answered call carried its key and IV, as
+labels only, never the key (kept when a later call is refused or goes unanswered); and
 `commands_returned_unopened`, commands the station handed back unopened; for a camera
 behind it streamed on a WebRTC live call, `rtc_live_call` what the newest call received:
 media packets, heartbeats, frames, FEC and audio packets, NAL types, the frame trailers
@@ -75,6 +82,12 @@ serves it, such as another eufy product). Serials are shortened and device names
 removed; no key leaves Home Assistant. The account report asks the eufy cloud a few
 questions on the existing session (never a sign-in), so the download takes a few
 seconds. It works for an account where no device was found too.
+
+Whoever reads the file can tell that an arming command, a lock command or a live view
+happened and how long before the download. The two lists do not say which mode was set
+or whether a lock was locked or unlocked, but `detection_delivery` names the mode in
+force at the download. Live views over WebRTC (`rtc_live_call` has the newest one's
+counts, without a time) and lock commands over eufy's MQTT broker are not listed.
 
 ## Repair issues
 
