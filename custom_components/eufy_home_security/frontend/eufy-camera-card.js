@@ -3925,12 +3925,14 @@ class EufyCameraCard extends HTMLElement {
     // A double tap is the card's: the browser's double-tap zoom stays off the picture
     this._pic.classList.toggle('dtap', !!this._config.double_tap_fullscreen);
     // tap_to_live without controls on the picture: the picture is the live view button (Enter or Space, see its
-    // keydown); disabled where a tap does nothing (a History item, no live view)
-    if (this._config.tap_to_live && !ctls) {
+    // keydown); disabled where a tap does nothing (a History item, no live view), and no button there while the
+    // camera's switch is on it: a disabled picture would disable the switch for screen readers too
+    const tapOff = !!vItem || (!L && !(avail && canLive));
+    if (this._config.tap_to_live && !ctls && !(tapOff && pwId)) {
       this._pic.tabIndex = 0;
       this._pic.setAttribute('role', 'button');
       this._pic.setAttribute('aria-label', L ? 'Stop live view' : 'Start live view');
-      if (vItem || (!L && !(avail && canLive))) this._pic.setAttribute('aria-disabled', 'true');
+      if (tapOff) this._pic.setAttribute('aria-disabled', 'true');
       else this._pic.removeAttribute('aria-disabled');
     } else ['tabindex', 'role', 'aria-label', 'aria-disabled'].forEach(a => this._pic.removeAttribute(a));
     // The digital zoom belongs to what the picture shows: the camera's live view or its still (a new one by
