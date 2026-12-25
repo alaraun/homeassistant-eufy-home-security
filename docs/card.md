@@ -66,13 +66,13 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
   so it costs battery. Stop holds until the next showing.
 - `live_on_detection` starts a timed live view (`live_seconds`) when one of the shown camera's detection sensors (person, vehicle, pet, motion) turns on or the doorbell rings while the card is shown: its view open, the browser tab or app in front, the card not hidden. A doorbell without detection sensors starts on a ring alone. A detection or ring that came while the card was not shown does not start it, and a ring starts it only within a minute of the press (while the card reads `Ringing`): a ring the dashboard receives later, after the browser or app reconnects, does not. Stop holds until every detection sensor is off; a Stop during a ring-started view also holds against a detection that turns on within a minute of that ring, and the next ring starts it again. Every start wakes the camera, so it costs battery. A card scrolled out of sight on the open view counts as shown.
 - `show_controls: false` leaves every button off the picture in the card: play and ∞, the live view bar (Stop, ∞,
-  Record, sound, presets and the `live_buttons`), the camera's switch (`camera_switch`), the preset row, the pan/tilt
-  pad, the zoom pill and the full-screen button. The chips (status, `● LIVE`, name, battery, `● REC`) and messages
-  stay; the header menu (when shown) still offers live view, record and, during live view, full
-  screen. Full screen (a double tap with
-  `double_tap_fullscreen`, or the header menu) shows the controls again, pan/tilt, zoom and presets included, as
-  with `show_controls: true`; leaving full screen hides them again. Together with `show_header`, `show_history` and
-  `show_settings` off the card is a bare picture for a wall tablet.
+  Record, sound, presets and the `live_buttons`), the preset row, the pan/tilt pad, the zoom pill and the
+  full-screen button. The camera's on/off button stays on the still when `camera_switch` is set, as do the chips
+  (status, `● LIVE`, name, battery, `● REC`) and messages; the header menu (when shown) still offers live view,
+  record and, during live view, full screen. Full screen (a double tap with `double_tap_fullscreen`, or the header
+  menu) shows the controls again, pan/tilt, zoom and presets included, as with `show_controls: true`; leaving full
+  screen hides them again. Together with `show_header`, `show_history` and `show_settings` off the card is a bare
+  picture for a wall tablet.
 - `show_event: false` hides the chip that says what the still is, at the top left of the picture:
   `Event · 5 min ago`, or `Snapshot` after a live view. It gives a narrow tile room for the camera's name chip
   (shown when the header is off), which then takes the freed width. The other chips stay: `● LIVE`, `● REC`, the
@@ -131,8 +131,8 @@ settings_groups:                 # optional: Settings tabs to show, in this orde
   `switch.turn_off` or `switch.turn_on`; when the switch changed in between, that press asks again. The icon
   shows the switch's state; while the switch is unavailable, unknown or missing the button is disabled and
   carries a warning mark. It stays usable while the camera itself is unavailable, as long as the switch is
-  available (a smart plug, for one). It is not shown during live view, on an item chosen under History, or with
-  `show_controls: false` outside full screen. With several cameras, list one switch per camera: each camera
+  available (a smart plug, for one). It is shown with `show_controls: false` too, but not during live view or on
+  an item chosen under History. With several cameras, list one switch per camera: each camera
   shows the switch of its own device, and a camera without one has no button. A switch that belongs to none of
   the cameras (a smart plug) goes with the first camera. The editor offers the switches of the card's cameras,
   or every switch when they have none; YAML takes any switch.
