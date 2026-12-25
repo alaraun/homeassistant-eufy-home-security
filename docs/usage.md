@@ -1140,10 +1140,17 @@ users of two doorbell models.
   then runs directly between Home Assistant and the station where it can, else over
   eufy's relay, also at home; see [network.md](network.md#lan). The relay sees
   addresses, times and amounts of data, and whatever the link does not encrypt.
-- A held link is kept open by small messages, about 36 MB a day. After three connects in
-  a row without an answer Home Assistant calls the station less often, with pauses of up
-  to about a minute, so it can notice that late that the station is back; a command
-  given meanwhile can fail.
+- A held link is kept open by small messages, about 46 MB a day. A link on which nothing
+  arrives for 11 s (8 s for the station's first message) is replaced by a new one. After
+  three connects in a row on which the station sent nothing Home Assistant calls it less
+  often, with pauses of up to about a minute, so it can notice that late that the station
+  is back; a command given meanwhile can fail.
+- Over this link a station's positive answer code counts as success, as in the eufy app,
+  also where the local connection reports an error. A setting then shows the written
+  value until the next read. The same holds for the mode of a Video Doorbell S4, C45, C31
+  or C30, a Smart Lock E38 or an S4 Max on its own: the alarm panel can show the asked
+  mode although the device did not take it, until the next read. No device is known to
+  answer so.
 - Storage entities as for any station. A MindBase (T8040) reports no wear, health or
   formatting state, so it gets its disk's and eMMC's size, used and free space and its
   disk's temperature only.
@@ -1163,7 +1170,9 @@ users of two doorbell models.
   call: through the station's eufy signaling server, as the eufy app does. A T8223 or
   T8224 also gets the station's data call, which carries some of its live commands, as
   in the eufy app. The HomeBase itself stays on its local connection.
-- Such a view fails after 20 s without a first picture and ends after 10 s without one.
+- Such a view fails when the camera does not take the request within 20 s, or sends no
+  first picture within 20 s after it did; signing in and placing the call come before
+  that. A running view ends after 10 s without a picture.
 - Such a view has no sound: the library drops the call's audio. Users got a picture from
   a Video Doorbell S4 (T8215) and C31 (T8223), each behind a HomeBase 3; other models
   are not tested on hardware.
@@ -1180,9 +1189,10 @@ users of two doorbell models.
   image), which do not wait for them. Event images come from the HomeBase as for its
   other cameras.
 - A live view opened while a call placed for such a picture runs waits for that call to
-  end, up to 180 s; the call of a T8223 or T8224 can take longer, and the view then
-  fails (open it again). A call refused with 480 ends the HomeBase's other live views
-  over WebRTC, as the library logs in to the WebRTC server again.
+  end, usually a few seconds and at most about 5 minutes; past that the view fails (open
+  it again). The camera card gives up after 60 s without a picture. A call refused with
+  480 ends the HomeBase's other live views over WebRTC, as the library logs in to the
+  WebRTC server again.
 - The diagnostics download names each camera's live grade and its reason under
   `live_support`.
 

@@ -94,6 +94,8 @@ def fake_cloud(fake_station: FakeStation, fake_rtc: FakeRtcStation) -> FakeCloud
             "p2p_license": LICENSE,
             "signaling_servers": ["127.0.0.1"],
             "webrtc_sdk_version": "1.0",
+            # A T9000 firmware that takes sealed commands, as the fake does.
+            "main_sw_version": "4.1.0.0",
         },
         camera_device(RTC_CAMERA_SN, station_sn=RTC_STATION_SN, name="Behind pro"),
     ]
@@ -108,7 +110,6 @@ def client_options(fake_rtc: FakeRtcStation) -> dict[str, Any]:
         "_rtc_options": {
             "ice_factory": fake_rtc.ice_factory,
             "signaling_port": fake_rtc.port,
-            "tcp_ports": (fake_rtc.tcp_port,),
         }
     }
 

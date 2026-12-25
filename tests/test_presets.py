@@ -3583,7 +3583,6 @@ def _rtc_options(server: FakeRtcStation) -> dict[str, Any]:
         "_rtc_options": {
             "ice_factory": server.ice_factory,
             "signaling_port": server.port,
-            "tcp_ports": (server.tcp_port,),
         }
     }
 

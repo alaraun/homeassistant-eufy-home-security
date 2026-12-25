@@ -686,10 +686,10 @@ LIVE_SNAPSHOT_TIMEOUT_SECONDS: Final = 59
 LIVE_IMAGE_TIMEOUT_SECONDS: Final = 89
 # A live image of a camera the library streams on a WebRTC live call (Station.async_camera_image,
 # LIVE; no full resolution there), above the library's bound for one such image: the job runs
-# until its deadline (RTC_LIVE_IMAGE_TIMEOUT less STOP_TIMEOUT, 535 s), then the own call's
-# live stop (5 s, STOP_TIMEOUT): 540 s, station.RTC_LIVE_IMAGE_TIMEOUT. Only closing a TURN
+# until its deadline (RTC_LIVE_IMAGE_TIMEOUT less STOP_TIMEOUT, 575 s), then the own call's
+# live stop (5 s, STOP_TIMEOUT): 580 s, station.RTC_LIVE_IMAGE_TIMEOUT. Only closing a TURN
 # allocation on an unreachable TURN server is outside it, so cut by this cap.
-RTC_LIVE_IMAGE_TIMEOUT_SECONDS: Final = 545
+RTC_LIVE_IMAGE_TIMEOUT_SECONDS: Final = 585
 # The thumbnail tier (Station.async_event_thumbnail): the library's own bounds are the
 # wait for a pending live stop's receipt (20 s), a 15 s history query
 # (StationSession.async_history_record) and a 12 s still fetch (the method's timeout
