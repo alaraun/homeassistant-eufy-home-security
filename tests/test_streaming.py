@@ -17,7 +17,7 @@ import contextlib
 import logging
 import ssl
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -324,6 +324,31 @@ def _server_tls(tmp_path: Path) -> ssl.SSLContext:
     return context
 
 
+@contextlib.contextmanager
+def _refusal_alerts_ignored() -> Iterator[None]:
+    """Keep a client's TLS refusal alert from failing the test at teardown.
+
+    A client that refuses the certificate may say so in a TLS alert (FFmpeg on macOS's
+    Secure Transport does). asyncio hands the server's failed handshake to the loop's
+    exception handler, and Home Assistant's test fixture raises whatever arrives there.
+    Any other error still reaches that handler.
+    """
+    loop = asyncio.get_running_loop()
+    handler = loop.get_exception_handler() or type(loop).default_exception_handler
+
+    def handle(loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+        error = context.get("exception")
+        if isinstance(error, ssl.SSLError) and "ALERT" in (error.reason or ""):
+            return
+        handler(loop, context)
+
+    loop.set_exception_handler(handle)
+    try:
+        yield
+    finally:
+        loop.set_exception_handler(handler)
+
+
 def _first_packet_size(url: str, options: dict[str, str]) -> int:
     """Open ``url`` with PyAV as HA's stream worker does; the first packet's size.
 
@@ -363,17 +388,24 @@ async def test_the_stream_worker_reads_the_view_over_tls_with_a_certificate_for_
     stream = await get_camera_from_entity_id(hass, _camera_id(hass)).async_create_stream()
     assert stream is not None
 
-    try:
-        with pytest.raises(av.error.FFmpegError, match="verification"):
-            await hass.async_add_executor_job(
-                _first_packet_size, stream.source, {**stream.pyav_options, "tls_verify": "1"}
+    # The server may learn of the refusal after the client's open has failed, so the
+    # alerts are ignored until the server is down.
+    with _refusal_alerts_ignored():
+        try:
+            # FFmpeg's TLS layer words the refusal: "verification" from OpenSSL and
+            # GnuTLS, -9807 (errSSLXCertChainInvalid) from macOS's Secure Transport.
+            with pytest.raises(av.error.FFmpegError, match=r"verification|-9807"):
+                await hass.async_add_executor_job(
+                    _first_packet_size,
+                    stream.source,
+                    {**stream.pyav_options, "tls_verify": "1"},
+                )
+            assert fake_station.live_opens == []
+            size = await hass.async_add_executor_job(
+                _first_packet_size, stream.source, stream.pyav_options
             )
-        assert fake_station.live_opens == []
-        size = await hass.async_add_executor_job(
-            _first_packet_size, stream.source, stream.pyav_options
-        )
-    finally:
-        await runner.cleanup()
+        finally:
+            await runner.cleanup()
 
     assert size > 0
     assert len(fake_station.live_opens) == 1
