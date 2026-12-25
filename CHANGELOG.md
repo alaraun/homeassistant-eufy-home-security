@@ -13,6 +13,10 @@ entries from the conventional commits.
 * stations over WebRTC (experimental): state a station sends on a second stream is read, messages follow the eufy app's rules, and a link that falls silent is replaced after 11 s; not tested on a HomeBase Professional S1 (with eufy-home-security 0.4.31) ([issue 266](https://github.com/alaraun/homeassistant-eufy-home-security/issues/266)) ([#351](https://github.com/alaraun/homeassistant-eufy-home-security/issues/351)) ([358ad21](https://github.com/alaraun/homeassistant-eufy-home-security/commit/358ad21f2e94a4930452b7e0a11674c6fcf2ed22))
 * the live view over WebRTC (experimental) asks for a new keyframe after a loss and repeats a request the camera does not answer, except to a T8223 or T8224 behind a HomeBase Mini (with eufy-home-security 0.4.31) ([issue 268](https://github.com/alaraun/homeassistant-eufy-home-security/issues/268)) ([#351](https://github.com/alaraun/homeassistant-eufy-home-security/issues/351)) ([358ad21](https://github.com/alaraun/homeassistant-eufy-home-security/commit/358ad21f2e94a4930452b7e0a11674c6fcf2ed22))
 
+### New contributors
+
+* [@TanelVari](https://github.com/TanelVari) made their first contribution in [PR 350](https://github.com/alaraun/homeassistant-eufy-home-security/pull/350)
+
 ## [0.4.34](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.33...v0.4.34) (2026-12-25)
 
 
