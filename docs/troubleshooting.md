@@ -51,12 +51,13 @@ a station reached over WebRTC, `rtc` how far its connects got: steps, answer cod
 candidate types, no addresses (no `relay` among the client's own is normal: it is
 offered only when no direct path is up in time); in `last_attempts` the last 10
 connects, each with its answers, its `end` and, where the link came up, how long it was
-up and what ended it (`link`); how the newest answered call carried its key and IV, as
-labels only, never the key (kept when a later call is refused or goes unanswered); and
-`commands_returned_unopened`, commands the station handed back unopened; for a camera
-behind it streamed on a WebRTC live call, `rtc_live_call` what the newest call received:
-media packets, heartbeats, frames, FEC and audio packets, NAL types, the frame trailers
-the station adds and how they checked out, and drops by reason, counts only), LAN
+up, how many messages of each type the station sent and what ended it (`link`); how the
+newest answered call carried its key and IV, as labels only, never the key (kept when a
+later call is refused or goes unanswered); and `commands_returned_unopened`, commands
+the station handed back unopened; for a camera behind it streamed on a WebRTC live call,
+`rtc_live_call` what the newest call received: media packets, heartbeats, frames, FEC
+and audio packets, NAL types, the frame trailers the station adds and how they checked
+out, drops by reason, and the reports and keyframe requests sent, counts only), LAN
 warnings, storage figures, event-video copy counters (`recording_sync`; each camera's
 recordings given up for Local Advanced Encryption in `pin_protected_by_camera`;
 `codec_changes` counts the MP4s the sync stored after a recording's first because its
