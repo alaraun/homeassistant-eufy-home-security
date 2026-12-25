@@ -5,6 +5,20 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.34](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.33...v0.4.34) (2026-12-25)
+
+
+### Features
+
+* the diagnostics download lists each station's last connects and commands and how each WebRTC link ended; download it before a restart, which empties the lists (with eufy-home-security 0.4.30) ([#348](https://github.com/alaraun/homeassistant-eufy-home-security/issues/348)) ([67ae7ea](https://github.com/alaraun/homeassistant-eufy-home-security/commit/67ae7ea96e5439a07427729fdb1092ef50723479))
+
+
+### Bug Fixes
+
+* camera card: the camera on/off button (`camera_switch`) also shows with `show_controls: false` ([issue 305](https://github.com/alaraun/homeassistant-eufy-home-security/issues/305)) by [@fast2doc](https://github.com/fast2doc) ([#347](https://github.com/alaraun/homeassistant-eufy-home-security/issues/347)) ([a625c6b](https://github.com/alaraun/homeassistant-eufy-home-security/commit/a625c6b27e7f8bfee64092403951bfb04899a8be))
+* connections to stations over WebRTC (experimental) no longer cause refusals with code 480 by a shortened sign-in, repeat an unanswered call and stay open while idle; not yet tested on a HomeBase Professional S1 (with eufy-home-security 0.4.30) ([issue 266](https://github.com/alaraun/homeassistant-eufy-home-security/issues/266)) ([#348](https://github.com/alaraun/homeassistant-eufy-home-security/issues/348)) ([67ae7ea](https://github.com/alaraun/homeassistant-eufy-home-security/commit/67ae7ea96e5439a07427729fdb1092ef50723479))
+* WebRTC connections offer eufy's relay only when no direct path is up in time (with eufy-home-security 0.4.30) ([#348](https://github.com/alaraun/homeassistant-eufy-home-security/issues/348)) ([67ae7ea](https://github.com/alaraun/homeassistant-eufy-home-security/commit/67ae7ea96e5439a07427729fdb1092ef50723479))
+
 ## [0.4.33](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.32...v0.4.33) (2026-12-24)
 
 
