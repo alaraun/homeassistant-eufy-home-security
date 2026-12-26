@@ -32,9 +32,11 @@ from eufy_home_security import (
     CommunicationError,
     ConnectionChanged,
     DetectionType,
+    DeviceBusyError,
     DisconnectCause,
     GuardMode,
     ImageSource,
+    LiveCallBusyError,
     Reach,
     RecordedEventsCounted,
     SecurityEvent,
@@ -1657,6 +1659,41 @@ async def test_in_hd_mode_a_failed_live_capture_leaves_the_delayed_thumbnail(
     assert state.attributes["triggered_at"] == _iso(t)
     await wait_until(lambda: len(_history_stills(hass)) == 1)
     assert _history_stills(hass)[0].endswith("_person.jpg")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (DeviceBusyError("busy"), "camera busy with a preset capture"),
+        (LiveCallBusyError("busy"), "a live view of its station is open or still closing"),
+    ],
+    ids=["preset", "live-call"],
+)
+async def test_a_detections_live_capture_names_what_the_camera_is_busy_with(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    fake_cloud,
+    caplog: pytest.LogCaptureFixture,
+    error: DeviceBusyError,
+    said: str,
+):
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_CAMERA_IMAGE: "hd_only"})
+    manager = entry.runtime_data.snapshots
+
+    async def busy(self, subject, source, *args, **kw):
+        raise error
+
+    monkeypatch.setattr(Station, "async_event_image", busy)
+    with caplog.at_level(logging.DEBUG, logger="custom_components.eufy_home_security"):
+        _deliver(entry, _person_push(now_ms(), "a" * 32))
+        await wait_until(lambda: said in caplog.text and not manager.busy)
+
+    assert manager.image_for(SN) is None
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 

@@ -66,6 +66,8 @@ _STANDALONE_TYPE: Final = 30
 # The parameters of a device's Home and Away actions.
 _HOME_PARAM: Final = 1225
 _AWAY_PARAM: Final = 1239
+# The parameter of the guard mode in force.
+_MODE_PARAM: Final = 1224
 # A T8214 doorbell on its own.
 STANDALONE_DOORBELL_SN: Final = "T8214P0000000001"
 # The device id of a target on a second station (``_other_station``).
@@ -674,6 +676,82 @@ class TestStandaloneCamera:
         assert err.value.translation_key == "mode_actions_unsupported"
         assert fake_station.mode_tables_received == []
         _no_serial(json.dumps(err.value.translation_placeholders), STANDALONE_SN)
+
+    @pytest.fixture
+    def cloud_only(self, fake_station: FakeStation, fake_cloud: FakeCloud) -> None:
+        """The camera reports its mode but no per-mode action; eufy's device list has them."""
+        fake_station.params[_STANDALONE_TYPE][_MODE_PARAM] = "1"
+        fake_station.cloud_only_params = {_HOME_PARAM, _AWAY_PARAM}
+        fake_cloud.upload_params(fake_station)
+
+    @pytest.mark.usefixtures("cloud_only")
+    async def test_a_camera_whose_actions_only_the_cloud_has_is_shown_and_written(
+        self,
+        hass: HomeAssistant,
+        hass_ws_client: WebSocketGenerator,
+        fake_station: FakeStation,
+        built_clients: list[EufySecurity],
+        seed_warm_cache: Callable[..., None],
+    ) -> None:
+        """The card's payload lists the camera with the cloud's values, and a write from the
+        card and one by the action reach the camera; each answers the written value."""
+        await set_up_warm(hass, seed_warm_cache)
+        client = await hass_ws_client(hass)
+        camera_id = _device_id(hass, STANDALONE_SN)
+
+        async def shown() -> dict[str, Any]:
+            await client.send_json_auto_id({"type": homebase.WS_HOMEBASE, "device_id": camera_id})
+            result: dict[str, Any] = (await client.receive_json())["result"]
+            return result
+
+        before = await shown()
+        (device,) = before["devices"]
+        assert (device["device_id"], device["flags"]) == (camera_id, ["record", "notification"])
+        away = before["mode_tables"]["away"]["devices"][camera_id]
+        assert away["flags"] == {"record": True, "notification": True}
+
+        await client.send_json_auto_id(
+            {
+                "type": homebase.WS_MODE_TABLE_SET,
+                "device_id": camera_id,
+                "mode": "away",
+                "actions": {camera_id: {"notification": False}},
+                "expect_revision": before["revision"],
+            }
+        )
+        reply = await client.receive_json()
+        assert reply["success"], reply
+        away = reply["result"]["mode_tables"]["away"]["devices"][camera_id]
+        assert away["flags"] == {"record": True, "notification": False}
+        assert fake_station.params[_STANDALONE_TYPE][_AWAY_PARAM] == "1"
+
+        await _call(hass, {ATTR_DEVICE_ID: camera_id}, mode="home", record=False)
+        assert fake_station.params[_STANDALONE_TYPE][_HOME_PARAM] == "8"
+        home = (await shown())["mode_tables"]["home"]["devices"][camera_id]
+        assert home["flags"] == {"record": False, "notification": True}
+
+    @pytest.mark.usefixtures("cloud_only")
+    async def test_nothing_is_sent_when_the_clouds_actions_cannot_be_fetched(
+        self,
+        hass: HomeAssistant,
+        fake_station: FakeStation,
+        fake_cloud: FakeCloud,
+        built_clients: list[EufySecurity],
+        seed_warm_cache: Callable[..., None],
+    ) -> None:
+        await set_up_warm(hass, seed_warm_cache)
+        fake_cloud.call_errors = [FakeCloud.refusal(429)]
+
+        with pytest.raises(HomeAssistantError) as err:
+            await _call(
+                hass,
+                {ATTR_DEVICE_ID: _device_id(hass, STANDALONE_SN)},
+                mode="away",
+                notification=False,
+            )
+
+        assert err.value.translation_key == "cloud_unavailable"
+        assert fake_station.mode_tables_received == []
 
     async def test_the_librarys_refusal_names_the_camera_and_its_reason(
         self,

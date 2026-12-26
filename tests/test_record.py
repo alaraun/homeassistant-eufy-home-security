@@ -33,6 +33,7 @@ from eufy_home_security import (
     DeviceTimeoutError,
     EufySecurity,
     EufySecurityError,
+    LiveCallBusyError,
     LiveStreamLimitError,
     MediaClip,
     StreamBroadcast,
@@ -284,12 +285,13 @@ async def test_record_needs_the_event_history(
     ("error", "key"),
     [
         (LiveStreamLimitError("budget", limit=2), "live_stream_limit"),
+        (LiveCallBusyError("one live view at a time"), "live_call_busy"),
         (CameraWakeError(1003, -204), "camera_unavailable"),
         (DeviceTimeoutError("no keyframe"), "camera_unavailable"),
         # -104: the station does not accept the account the open was sent under.
         (AccountRejectedError(1003, -104), "account_rejected"),
     ],
-    ids=["limit", "wake", "timeout", "account"],
+    ids=["limit", "live-call", "wake", "timeout", "account"],
 )
 async def test_a_capture_the_camera_did_not_deliver_raises_a_translated_error(
     hass: HomeAssistant,

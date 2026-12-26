@@ -62,6 +62,7 @@ from eufy_home_security import (
     CameraWakeError,
     EufySecurityError,
     FrameStream,
+    LiveCallBusyError,
     LiveStreamLimitError,
     Station,
     StreamBroadcast,
@@ -212,10 +213,11 @@ class EufyStreamView(HomeAssistantView):
         gets the header chunk first, so it can decode at once.
 
         The status is sent with the first chunk. A HomeBase camera the station could not
-        wake (``CameraWakeError``, also raised at once during the library's wake backoff)
-        and an open past the session budget (``LiveStreamLimitError``, once its wait for
-        a session runs out) are a 503; any other end without data is an empty 200. Home
-        Assistant's stream worker waits 30 s for the first data.
+        wake (``CameraWakeError``, also raised at once during the library's wake backoff),
+        an open past the session budget (``LiveStreamLimitError``, once its wait for a
+        session runs out) and one while the station's one live call is taken
+        (``LiveCallBusyError``, at once) are a 503; any other end without data is an empty
+        200. Home Assistant's stream worker waits 30 s for the first data.
         """
         serial = redact_serial(device_sn)
         if (refusal := self._refusal(request)) is not None:
@@ -256,6 +258,13 @@ class EufyStreamView(HomeAssistantView):
                         "%d live stream(s) and none closed in time; 503",
                         serial,
                         error.limit,
+                    )
+                    return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
+                if first is None and isinstance(error, LiveCallBusyError):
+                    _LOGGER.info(
+                        "Live stream of %s: refused, a live view of its station is open or still "
+                        "closing and the station carries one at a time; 503",
+                        serial,
                     )
                     return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
                 await response.prepare(request)

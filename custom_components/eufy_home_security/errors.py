@@ -72,6 +72,7 @@ from eufy_home_security import (
     GuestAccessError,
     HandshakeError,
     KeyRejectedError,
+    LiveCallBusyError,
     LiveStreamLimitError,
     LockNotMovedError,
     LoginChallengeError,
@@ -131,6 +132,7 @@ from .const import (
     EXC_GUARD_MODE_NOT_SUPPORTED,
     EXC_GUARD_MODE_REJECTED,
     EXC_LIGHT_CONTROL_OFF,
+    EXC_LIVE_CALL_BUSY,
     EXC_LIVE_STREAM_LIMIT,
     EXC_LOCK_CLOUD_UNAVAILABLE,
     EXC_LOCK_COMMAND_CANCELLED,
@@ -1394,7 +1396,9 @@ def recording_failed_to_capture(
     """A live capture the camera did not deliver, as a translated error.
 
     Past the sessions per HomeBase (``LiveStreamLimitError``) names the live-stream
-    limit; a station that refused this account (``AccountRejectedError``, -104) gives
+    limit; another camera's live view on a station that carries one at a time
+    (``LiveCallBusyError``) says so; a station that refused this account
+    (``AccountRejectedError``, -104) gives
     ``account_rejected`` naming ``target`` (as :func:`station_named_target` names it)
     and ``station_name``; any other library error
     (``CameraWakeError``, ``DeviceTimeoutError``, ...) is the camera being unavailable.
@@ -1412,6 +1416,8 @@ def recording_failed_to_capture(
             translation_key=EXC_LIVE_STREAM_LIMIT,
             translation_placeholders={"limit": str(err.limit)},
         )
+    if isinstance(err, LiveCallBusyError):
+        return HomeAssistantError(translation_domain=DOMAIN, translation_key=EXC_LIVE_CALL_BUSY)
     return HomeAssistantError(translation_domain=DOMAIN, translation_key=EXC_CAMERA_UNAVAILABLE)
 
 

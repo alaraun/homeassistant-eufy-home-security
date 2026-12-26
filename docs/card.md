@@ -351,6 +351,9 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
 - Pan/tilt, zoom and go-to-preset are on the picture only during live view.
 - Cameras behind one HomeBase stream side by side only up to the integration's "Sessions per HomeBase" budget;
   past it the view ends with `No picture from the camera` after about 25 s.
+- Behind a HomeBase Professional S1, NVR or MindBase one camera is live at a time: while another camera's view is
+  open, the view ends with `No picture from the camera` after 60 s; close the other view first.
+  A view that played over HLS can keep the station busy for up to about 30 s after it is closed.
 - Live view uses HA's WebRTC player where the browser receives the camera's codec over WebRTC: H.264 cameras in
   every browser, HEVC cameras in Chrome, Edge and Safari. Otherwise (an HEVC camera in Firefox) it uses HA's HLS
   player, and the first picture takes longer. A camera whose `video_codec` is not known yet (no picture since Home

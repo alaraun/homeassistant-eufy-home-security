@@ -24,10 +24,12 @@
   over WebRTC (the experimental [WebRTC stations](usage.md#webrtc-stations) option) is
   reached through eufy's WebRTC signaling server, as the eufy app does, and then over a
   direct or relayed connection the two sides agree on, also when it is on Home
-  Assistant's own network. It needs a working eufy session and the internet. Such a
-  station is not tested on hardware. The same kind of connection carries the live view
-  and live image of a camera the eufy app streams over WebRTC behind a HomeBase 3 or
-  HomeBase Mini, with that option on (users got a picture from two doorbell models).
+  Assistant's own network. It needs a working eufy session and the internet. Users report
+  a HomeBase Professional S1 working this way; the others are not tested on hardware. The
+  same kind of connection carries the live view and live image of the cameras behind an
+  S1, NVR or MindBase (not tested), and of a camera the eufy app streams over WebRTC
+  behind a HomeBase 3 or HomeBase Mini, with that option on (users got a picture from two
+  doorbell models).
   Such a live view is not authenticated and only partly encrypted, as in the eufy app:
   someone on the network path, eufy's relay included, can watch parts of it, disturb it
   or replace its picture ([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).
@@ -45,7 +47,7 @@
 | station → Home Assistant | UDP from a random high port, new every session | replies on the same session |
 | Home Assistant → internet | HTTPS to `*.eufy.com`, `security-app.eufylife.com` and `security-app-eu.eufylife.com` | sign-in, device list, device keys, session check |
 | Home Assistant → internet | UDP 32100-32102 to eufy's rendezvous servers | connecting a station LAN discovery does not reach, and waking a battery camera |
-| Home Assistant → internet | UDP 5062 to the station's eufy signaling server; then UDP to the station or the relay eufy names | [WebRTC stations](usage.md#webrtc-stations) only (also a live view over WebRTC behind a HomeBase) |
+| Home Assistant → internet | UDP 5062 to the station's eufy signaling server; then UDP to the station or the relay eufy names | [WebRTC stations](usage.md#webrtc-stations) only (also a live view over WebRTC) |
 | Home Assistant → internet | HTTPS to `*.google.com`, `*.googleapis.com` and `app-push-*.eufy.com`; TCP 5228 to `mtalk.google.com` | [Cloud push](usage.md#cloud-push) only |
 
 A host firewall that filters inbound UDP must allow **all UDP from each station's

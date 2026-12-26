@@ -407,6 +407,8 @@ EXC_RECORDING_NEEDS_HISTORY: Final = "recording_needs_history"
 EXC_RECORDING_UNSUPPORTED: Final = "recording_unsupported"
 # A live open past the sessions per HomeBase option (LiveStreamLimitError).
 EXC_LIVE_STREAM_LIMIT: Final = "live_stream_limit"
+# A live open while another camera has the station's one live call (LiveCallBusyError).
+EXC_LIVE_CALL_BUSY: Final = "live_call_busy"
 # A capture the camera did not deliver: not woken, or no keyframe in time.
 EXC_CAMERA_UNAVAILABLE: Final = "camera_unavailable"
 # A clip the camera delivered but that could not be stored (ffmpeg or the media folder).

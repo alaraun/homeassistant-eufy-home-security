@@ -222,12 +222,12 @@
           },
           "experimental": {
             "name": "WebRTC stations (experimental)",
-            "description": "Users confirmed the live view of two doorbell models behind a HomeBase 3; the stations are not tested on hardware.",
+            "description": "Users confirmed the live view of two doorbell models behind a HomeBase 3, and that a HomeBase Professional S1 works (its live view is not tested); the rest is not tested on hardware.",
             "data": {
               "webrtc_stations": "Stations and live view over WebRTC"
             },
             "data_description": {
-              "webrtc_stations": "Off by default. Two things the eufy app does over WebRTC. Stations: adds a HomeBase Professional S1, an NVR, another station, or a camera, doorbell or lock on its own (such as a eufyCam S4, eufyCam E52, SoloCam E50 or Video Doorbell S4) that the eufy app reaches only over WebRTC, with its devices; you get guard mode, settings, storage and events where the device has them, but no video from them (no live view, recordings or HD event images). A Smart Lock E38 (T8532) or S4 Max (T85M1) on its own locks and unlocks over eufy's MQTT broker without this option, as in the eufy app; the option adds its camera, settings and events. Live view: opens the live view of most cameras the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini (such as some Video Doorbell S4, T8217, T8223 or T8224), with Capture live image from a live call, as the live view. Such a live view has no sound and, as in the eufy app, is not authenticated and only partly encrypted: someone on the network path can watch parts of it, disturb it or replace its picture, so do not rely on it for security. Stations and live view are both connected through eufy's servers: directly where that works, else over eufy's relay, also at home. Users got a picture from a T8215 and a T8223 behind a HomeBase 3; the stations and other cameras are not tested on hardware. Turn the option off if a station or the live view misbehaves."
+              "webrtc_stations": "Off by default. Two things the eufy app does over WebRTC. Stations: adds a HomeBase Professional S1, an NVR, another station, or a camera, doorbell or lock on its own (such as a eufyCam S4, eufyCam E52, SoloCam E50 or Video Doorbell S4) that the eufy app reaches only over WebRTC, with its devices; you get guard mode, settings, storage and events where the device has them. Most cameras behind a HomeBase Professional S1, NVR or MindBase also get live view and Capture live image, one camera per station at a time; a device on its own gets no live view. There are no recordings or HD event images. A Smart Lock E38 (T8532) or S4 Max (T85M1) on its own locks and unlocks over eufy's MQTT broker without this option, as in the eufy app; the option adds its camera, settings and events. Live view: opens the live view of most cameras the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini (such as some Video Doorbell S4, T8217, T8223 or T8224), with Capture live image from a live call, as the live view. Such a live view has no sound and, as in the eufy app, is not authenticated and only partly encrypted: someone on the network path can watch parts of it, disturb it or replace its picture, so do not rely on it for security. Stations and live view are both connected through eufy's servers: directly where that works, else over eufy's relay, also at home. Users got a picture from a T8215 and a T8223 behind a HomeBase 3, and users report a HomeBase Professional S1 working; the live view behind it and the other stations and cameras are not tested on hardware. Turn the option off if a station or the live view misbehaves."
             }
           }
         }
@@ -515,7 +515,7 @@
     },
     "station_webrtc_option": {
       "title": "eufy device needs an experimental option for {account}",
-      "description": "The eufy account {account_markdown} lists a camera, doorbell, lock or station the eufy app reaches only over WebRTC: {devices} (with any devices paired to it). Home Assistant leaves them out, except a Wi-Fi lock paired to a station, which it serves over eufy's MQTT broker, and the lock and unlock of a Smart Lock E38 (T8532) or S4 Max (T85M1) on its own, which keep working over that broker; such a lock needs the option only for its camera, settings and events. To add them, turn on the option Stations and live view over WebRTC (the integration → Configure). They then get guard mode, settings and events where the device has them, but no video. The option is experimental, and such devices are not tested on hardware."
+      "description": "The eufy account {account_markdown} lists a camera, doorbell, lock or station the eufy app reaches only over WebRTC: {devices} (with any devices paired to it). Home Assistant leaves them out, except a Wi-Fi lock paired to a station, which it serves over eufy's MQTT broker, and the lock and unlock of a Smart Lock E38 (T8532) or S4 Max (T85M1) on its own, which keep working over that broker; such a lock needs the option only for its camera, settings and events. To add them, turn on the option Stations and live view over WebRTC (the integration → Configure). They then get guard mode, settings and events where the device has them, and most cameras behind a HomeBase Professional S1, NVR or MindBase live view, but no recordings. The option is experimental: users report a HomeBase Professional S1 working, its live view not tested; the other devices are not tested on hardware."
     },
     "station_webrtc_unavailable": {
       "title": "eufy WebRTC device still missing for {account}",
@@ -674,6 +674,9 @@
     },
     "live_stream_limit": {
       "message": "The HomeBase has no session free for another live stream: the sessions per HomeBase option allows {limit} at once and none ended in time. Close another live view of this HomeBase, or raise the option, then try again."
+    },
+    "live_call_busy": {
+      "message": "A live view of this station is open or still closing, and the station carries one camera's live view at a time. Close it, or wait a moment, then try again."
     },
     "camera_unavailable": {
       "message": "The camera sent no picture, so no clip was saved. A battery camera sleeps between uses and takes a few seconds to wake; check that it is charged and within Wi-Fi range, then try again."

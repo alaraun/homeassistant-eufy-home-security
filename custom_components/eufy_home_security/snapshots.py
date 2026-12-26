@@ -104,7 +104,7 @@ only decides what Home Assistant shows, and when it asks:
   the image of the camera's newest recorded event: the thumbnail in thumbnail mode, else
   the recording's trigger frame where the station offers one
   (``Station.image_sources``), never a thumbnail fallback behind a HomeBase reached over
-  P2P; behind a WebRTC station, which offers the thumbnail only, the thumbnail. A
+  P2P; behind a WebRTC station, which offers no trigger frame, the thumbnail. A
   standalone battery camera (no HomeBase) lists no recordings and offers only its newest
   event still, the thumbnail, so that is what hd and hd_only refresh there. It never
   wakes a camera paired to a HomeBase, which holds the history; reading a standalone
@@ -112,7 +112,8 @@ only decides what Home Assistant shows, and when it asks:
   image stays. The camera then reports the recording's own start as its time. A live
   capture that meets a running preset capture (``presets.py``) is refused by the library
   (``DeviceBusyError``) before anything is sent; the button pre-checks it, and a race is
-  a DEBUG line here.
+  a DEBUG line here. So is one that meets another camera's live view on a station with
+  one live call at a time (``LiveCallBusyError``); the camera keeps what it shows.
 - **Video Encryption.** An event picture the eufy app's Video Encryption protects (a V8
   still, ``VideoEncryptedPictureError``, a trigger frame refused with
   ``PinProtectedKeyError``) keeps the shown image and raises the camera's repair issue
@@ -156,6 +157,7 @@ from eufy_home_security import (
     EufySecurityError,
     HistoryRecord,
     ImageSource,
+    LiveCallBusyError,
     LiveRoute,
     LiveStreamLimitError,
     PinProtectedKeyError,
@@ -322,6 +324,14 @@ def capture_timeout(full_resolution: bool, *, rtc: bool = False) -> float:
     if full_resolution:
         return LIVE_IMAGE_TIMEOUT_SECONDS + FULL_RESOLUTION_TIMEOUT
     return LIVE_IMAGE_TIMEOUT_SECONDS
+
+
+def _busy_reason(err: DeviceBusyError) -> str:
+    """What a refused live image met, for the log: another camera's live view on a station
+    that carries one live call at a time (``LiveCallBusyError``), else a preset capture."""
+    if isinstance(err, LiveCallBusyError):
+        return "a live view of its station is open or still closing"
+    return "camera busy with a preset capture"
 
 
 def over_webrtc(station: Station, device_sn: str) -> bool:
@@ -1235,12 +1245,12 @@ class SnapshotManager:
                         self._standalone_live_done(worker.station, camera, device_sn, when)
             except asyncio.CancelledError:
                 raise
-            except DeviceBusyError:
-                # A race the button's pre-check missed: the library refused before
-                # sending, so the camera keeps what it shows.
+            except DeviceBusyError as err:
+                # The library refused before sending: the camera keeps what it shows.
                 _LOGGER.debug(
-                    "A camera still of %s: camera busy with a preset capture, nothing sent",
+                    "A camera still of %s: %s, nothing sent",
                     redact_serial(device_sn),
+                    _busy_reason(err),
                 )
             except (EufySecurityError, TimeoutError) as err:
                 # Keep what the camera shows; the next detection tries again.
@@ -1722,10 +1732,11 @@ class SnapshotManager:
 
         try:
             image = await async_open_media(station, self._yield_media, fetch)
-        except DeviceBusyError:
+        except DeviceBusyError as err:
             _LOGGER.debug(
-                "Live capture of %s: camera busy with a preset capture, nothing sent, in %.1f s",
+                "Live capture of %s: %s, nothing sent, in %.1f s",
                 serial,
+                _busy_reason(err),
                 _elapsed(start),
             )
             return
@@ -2128,10 +2139,11 @@ class SnapshotManager:
 
         try:
             image = await async_open_media(station, self._yield_media, fetch)
-        except DeviceBusyError:
+        except DeviceBusyError as err:
             _LOGGER.debug(
-                "Detection HD image of %s: camera busy with a preset capture, in %.1f s",
+                "Detection HD image of %s: %s, in %.1f s",
                 serial,
+                _busy_reason(err),
                 _elapsed(start),
             )
             return
