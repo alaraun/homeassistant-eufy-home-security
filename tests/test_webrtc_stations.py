@@ -2,34 +2,46 @@
 
 End to end on the library's loopback ``FakeRtcStation`` (signaling server, ICE pipe and
 the station's data channel) beside the usual P2P ``FakeStation``. The library serves
-such a station for commands, settings, guard mode and events, and refuses its media.
+such a station for commands, settings, guard mode and events, and carries one live call at
+a time for the cameras behind it; it refuses their recordings.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Final
+from urllib.parse import urlparse
 
 import pytest
 from conftest import entity_id_for, set_guard_mode, set_up_warm, state_of, wait_until
 from eufy_home_security import (
+    DeviceBusyError,
     EufySecurity,
     GuardMode,
     ImageSource,
+    LiveCallBusyError,
     Station,
     UnsupportedError,
+    VideoCodec,
     entity_unique_id,
     redact_serial,
 )
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from eufy_home_security.testing.cloud import camera_device, station_device
 from eufy_home_security.testing.rtc import LICENSE, FakeRtcStation
+from eufy_home_security.testing.rtc_media import FakeLiveDevice
 from homeassistant.components.alarm_control_panel import DOMAIN as ALARM_DOMAIN
 from homeassistant.components.alarm_control_panel import SERVICE_ALARM_ARM_AWAY
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
+from homeassistant.components.button import SERVICE_PRESS
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
-from homeassistant.components.camera import CameraEntityFeature, async_get_image
+from homeassistant.components.camera import (
+    CameraEntityFeature,
+    async_get_image,
+    async_get_stream_source,
+)
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -49,18 +61,22 @@ from custom_components.eufy_home_security import errors, runtime
 from custom_components.eufy_home_security.const import (
     CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
+    CONF_LIVE_SNAPSHOT,
     CONF_WEBRTC_STATIONS,
     DOMAIN,
     GUARD_MODE_KEY,
     ISSUE_STATION_WEBRTC_ONLY,
     ISSUE_STATION_WEBRTC_OPTION,
     ISSUE_STATION_WEBRTC_UNAVAILABLE,
+    SERVICE_RECORD,
 )
 
-# A HomeBase Professional S1 (the eufy app reaches it only over WebRTC) and a camera
+# A HomeBase Professional S1 (the eufy app reaches it only over WebRTC) and two cameras
 # paired to it: synthetic serials.
 RTC_STATION_SN: Final = "T9000P4000000001"
 RTC_CAMERA_SN: Final = "T8160P4000000002"
+OTHER_RTC_CAMERA_SN: Final = "T8160P4000000003"
+_LOGGER: Final = "custom_components.eufy_home_security"
 # The station methods that open live video or a recording.
 _MEDIA_METHODS: Final = (
     "async_open_live",
@@ -76,17 +92,19 @@ _MEDIA_METHODS: Final = (
 @pytest.fixture
 async def fake_rtc() -> AsyncIterator[FakeRtcStation]:
     """The started loopback WebRTC station; it refused no packet of the client."""
-    server = FakeRtcStation(serial=RTC_STATION_SN)
+    device = FakeLiveDevice(VideoCodec.H264)
+    server = FakeRtcStation(serial=RTC_STATION_SN, live_device=device)
     set_guard_mode(server.station, int(GuardMode.HOME))
     await server.start()
     yield server
     await server.close()
     assert server.refused == []
+    assert device.refused == []
 
 
 @pytest.fixture
 def fake_cloud(fake_station: FakeStation, fake_rtc: FakeRtcStation) -> FakeCloud:
-    """The P2P fake station, and the WebRTC station with its WebRTC inputs and a camera."""
+    """The P2P fake station, and the WebRTC station with its WebRTC inputs and cameras."""
     cloud = FakeCloud.for_stations(fake_station)
     cloud.devices += [
         station_device(RTC_STATION_SN, name="Pro")
@@ -98,6 +116,7 @@ def fake_cloud(fake_station: FakeStation, fake_rtc: FakeRtcStation) -> FakeCloud
             "main_sw_version": "4.1.0.0",
         },
         camera_device(RTC_CAMERA_SN, station_sn=RTC_STATION_SN, name="Behind pro"),
+        camera_device(OTHER_RTC_CAMERA_SN, station_sn=RTC_STATION_SN, channel=1, name="Beside it"),
     ]
     cloud.owner_ids[RTC_STATION_SN] = SYNTHETIC.account_id
     return cloud
@@ -135,7 +154,7 @@ def _skip_issue(hass: HomeAssistant, entry_id: str, key: str) -> ir.IssueEntry |
     return errors.case_issue(hass, errors.skipped_devices_issue_base(entry_id, key))
 
 
-async def test_with_the_option_on_the_station_gets_its_panel_and_cameras_without_video(
+async def test_with_the_option_on_the_station_gets_its_panel_and_streaming_cameras(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     fake_rtc: FakeRtcStation,
@@ -145,7 +164,8 @@ async def test_with_the_option_on_the_station_gets_its_panel_and_cameras_without
     media_calls: list[tuple[str, str]],
 ) -> None:
     """The station is built over WebRTC with its guard-mode panel, which arms it; its
-    camera offers no stream, its image view opens nothing, and no repair names it."""
+    camera offers a stream and a Capture live image button, its image view opens nothing,
+    and no repair names it."""
     entry = await set_up_warm(hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True})
 
     assert client_rtc == [True]
@@ -181,35 +201,33 @@ async def test_with_the_option_on_the_station_gets_its_panel_and_cameras_without
     camera = entity_id_for(hass, CAMERA_DOMAIN, RTC_CAMERA_SN, CAMERA_KEY)
     state = hass.states.get(camera)
     assert state is not None
-    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & CameraEntityFeature.STREAM
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] & CameraEntityFeature.STREAM
     with pytest.raises(HomeAssistantError):
         await async_get_image(hass, camera)
     await hass.async_block_till_done()
     assert [call for call in media_calls if call[1] == RTC_STATION_SN] == []
-    # No Capture live image button and no stream broadcast for it, unlike the P2P camera.
     registry = er.async_get(hass)
-    for serial, expected in ((RTC_CAMERA_SN, False), (SYNTHETIC.camera_sn, True)):
+    stream_manager = runtime.streaming(entry)
+    assert stream_manager is not None
+    for serial in (RTC_CAMERA_SN, SYNTHETIC.camera_sn):
         capture = registry.async_get_entity_id(
             BUTTON_DOMAIN, DOMAIN, entity_unique_id(serial, CAPTURE_LIVE_IMAGE_KEY)
         )
-        assert (capture is not None) is expected, serial
-    stream_manager = runtime.streaming(entry)
-    assert stream_manager is not None
-    assert not stream_manager.has_camera(RTC_CAMERA_SN)
-    assert stream_manager.has_camera(SYNTHETIC.camera_sn)
+        assert capture is not None, serial
+        assert stream_manager.has_camera(serial), serial
     p2p_camera = entity_id_for(hass, CAMERA_DOMAIN, SYNTHETIC.camera_sn, CAMERA_KEY)
     p2p_state = hass.states.get(p2p_camera)
     assert p2p_state is not None
     assert p2p_state.attributes[ATTR_SUPPORTED_FEATURES] & CameraEntityFeature.STREAM
-    # The spy sees a media call, and the library refuses it on this station.
     station = entry.runtime_data.coordinators[RTC_STATION_SN].station
-    assert station.image_sources(RTC_CAMERA_SN) == (ImageSource.THUMBNAIL,)
+    assert set(station.image_sources(RTC_CAMERA_SN)) == {ImageSource.THUMBNAIL, ImageSource.LIVE}
     storage = entry.runtime_data.storage[RTC_STATION_SN]
     await wait_until(lambda: storage.data is not None)
     assert storage.last_update_success
+    # The spy sees a media call, and the library refuses a recording on this station.
     with pytest.raises(UnsupportedError):
-        await station.async_open_live(RTC_CAMERA_SN)
-    assert media_calls == [("async_open_live", RTC_STATION_SN)]
+        await station.async_snapshot(RTC_CAMERA_SN, recording="/zx/clip.zxvideo")
+    assert media_calls == [("async_snapshot", RTC_STATION_SN)]
 
     data = await get_diagnostics_for_config_entry(hass, hass_client, entry)
     assert isinstance(data, dict)
@@ -300,5 +318,143 @@ async def test_the_diagnostics_carry_the_webrtc_connect_record_without_an_addres
     ):
         assert private not in text, private
 
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+# ── one live call per station ─────────────────────────────────────────────────
+
+
+async def _stream_path(hass: HomeAssistant, serial: str) -> str:
+    """The camera's stream URL without its base (path and secret query)."""
+    camera = entity_id_for(hass, CAMERA_DOMAIN, serial, CAMERA_KEY)
+    url = await async_get_stream_source(hass, camera)
+    assert url is not None
+    parts = urlparse(url)
+    return f"{parts.path}?{parts.query}"
+
+
+def _lines(caplog: pytest.LogCaptureFixture, text: str) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name.startswith(_LOGGER) and text in r.getMessage()]
+
+
+async def test_one_camera_of_the_station_is_live_at_a_time(
+    hass: HomeAssistant,
+    fake_rtc: FakeRtcStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    media_calls: list[tuple[str, str]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """While one camera's view is open, a second viewer of it shares the call; the other
+    camera's view answers 503 with a log line, its record action says why, and its Capture
+    live image keeps what it shows. Once the view closes, the other camera streams."""
+    entry = await set_up_warm(
+        hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True, CONF_LIVE_SNAPSHOT: False}
+    )
+    manager = entry.runtime_data.snapshots
+    client = await hass_client_no_auth()
+    path, other_path = [
+        await _stream_path(hass, serial) for serial in (RTC_CAMERA_SN, OTHER_RTC_CAMERA_SN)
+    ]
+    opens = media_calls.count
+
+    with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+        view = await client.get(path)
+        assert (await view.content.readexactly(188))[0] == 0x47
+        shared = await client.get(path)
+        assert (await shared.content.readexactly(188))[0] == 0x47
+        assert opens(("async_open_live", RTC_STATION_SN)) == 1
+
+        refused = await client.get(other_path)
+        assert refused.status == 503
+        assert await refused.read() == b""
+        (line,) = _lines(caplog, "a live view of its station is open or still closing")
+        assert line.levelno == logging.INFO
+        assert redact_serial(OTHER_RTC_CAMERA_SN) in line.getMessage()
+
+        with pytest.raises(HomeAssistantError) as raised:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_RECORD,
+                {
+                    ATTR_ENTITY_ID: entity_id_for(
+                        hass, CAMERA_DOMAIN, OTHER_RTC_CAMERA_SN, CAMERA_KEY
+                    )
+                },
+                blocking=True,
+                return_response=True,
+            )
+        assert raised.value.translation_key == "live_call_busy"
+
+        button = entity_id_for(hass, BUTTON_DOMAIN, OTHER_RTC_CAMERA_SN, CAPTURE_LIVE_IMAGE_KEY)
+        await hass.services.async_call(
+            BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: button}, blocking=True
+        )
+        await wait_until(lambda: not manager.busy)
+        assert manager.source_for(OTHER_RTC_CAMERA_SN) is None
+        assert "a live view of its station" in _lines(caplog, "Live capture of")[-1].getMessage()
+        assert _lines(caplog, "preset capture") == []
+        # The refusals left the open view alone.
+        assert (await view.content.readexactly(188))[0] == 0x47
+
+        view.close()
+        shared.close()
+        broadcast = _broadcast(entry, RTC_CAMERA_SN)
+        await wait_until(lambda: not broadcast.running)
+        taken = await client.get(other_path)
+        assert taken.status == 200
+        assert (await taken.content.readexactly(188))[0] == 0x47
+        taken.close()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _broadcast(entry: Any, serial: str) -> Any:
+    streams = runtime.streaming(entry)
+    assert streams is not None
+    broadcast = streams.broadcast(serial)
+    assert broadcast is not None
+    return broadcast
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (LiveCallBusyError("busy"), "a live view of its station is open or still closing"),
+        (DeviceBusyError("busy"), "camera busy with a preset capture"),
+    ],
+    ids=["live-call", "preset"],
+)
+async def test_a_background_still_names_what_the_camera_is_busy_with(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+    error: DeviceBusyError,
+    said: str,
+) -> None:
+    """The automatic live still refused as busy keeps the camera without an image and logs
+    the reason of that refusal."""
+    entry = await set_up_warm(
+        hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True, CONF_LIVE_SNAPSHOT: True}
+    )
+    manager = entry.runtime_data.snapshots
+
+    async def refuse(_self: Station, *_args: Any, **_kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(Station, "async_camera_image", refuse)
+    station = entry.runtime_data.coordinators[RTC_STATION_SN].station
+    with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+        manager.async_request_live(station, RTC_CAMERA_SN)
+        await wait_until(lambda: not manager.busy)
+
+    (line,) = _lines(caplog, "A camera still of")
+    assert said in line.getMessage()
+    assert manager.source_for(RTC_CAMERA_SN) is None
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

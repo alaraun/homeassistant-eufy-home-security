@@ -63,7 +63,7 @@ _REQUIRED_MANIFEST_KEYS = (
 # The `mqtt` extra brings the MQTT client the locks served over eufy's broker need, the
 # `rtc` extra the WebRTC link of the experimental WebRTC stations option (aioice).
 # Extras sorted, as `packaging` writes them.
-_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt,rtc]==0.4.31"
+_LIBRARY_REQUIREMENT = "eufy-home-security[mqtt,rtc]==0.4.32"
 # aioice again, on its own: Home Assistant's is_installed ignores extras, so an install
 # that already has the pinned library never gets the `rtc` extra's packages. Its own entry
 # is checked by name and installed at the next start where it is missing. The library's
@@ -955,7 +955,9 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
             "HomeBase Professional S1",
             "NVR",
             "WebRTC",
-            "no video",
+            "one camera per station at a time",
+            "a device on its own gets no live view",
+            "no recordings or HD event images",
             "not tested",
             "live view of most cameras",
             "T8217, T8223 or T8224",
@@ -986,7 +988,7 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
                 f"{path.name}: the WebRTC option's label {webrtc_label!r} does not name {part!r}"
             )
         option_repair = document["issues"]["station_webrtc_option"]["description"]
-        for needed in (webrtc_label, "Configure", "no video", "not tested"):
+        for needed in (webrtc_label, "Configure", "no recordings", "not tested"):
             assert needed.lower() in option_repair.lower(), (
                 f"{path.name}: the station_webrtc_option repair does not say {needed!r}"
             )

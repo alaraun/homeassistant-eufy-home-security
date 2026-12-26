@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, no video; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, without sound, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. The stations are not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, and live view of the cameras behind a HomeBase Professional S1, NVR or MindBase, one per station at a time; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, without sound, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. Users report a HomeBase Professional S1 working; live view behind it and the other stations are not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -587,9 +587,12 @@ actions:
 - A camera or doorbell without a HomeBase is its own station. The action works on the
   models whose own mode settings the library knows from the eufy app (such as the T8400,
   T8410, T8203 and T8214) and is refused the same way on the others (such as the T8174
-  and T8210, and most T8170 from firmware 3.4.0.0). It is also refused when the camera
-  does not report the mode's actions over its local connection, or when the mode sounds
-  a siren accessory.
+  and T8210, and most T8170 from firmware 3.4.0.0). It is also refused when the mode
+  sounds a siren accessory.
+- Some of these cameras report no per-mode actions over their local connection; only
+  eufy's cloud lists them. Home Assistant then shows the cloud's values and fetches them
+  again right before a change. The change is refused, and nothing is sent, when that
+  fetch fails or when the list lacks a delay or siren trigger the mode had on.
 - The library's table write is verified on a HomeBase 3 and declared from the eufy app
   on the other stations and on a camera without a HomeBase; this action is not tested on
   hardware.
@@ -914,9 +917,10 @@ the event history:
   recorded so far is saved as a complete clip (`complete: true`) and the record action
   returns. Stopped before the camera sent its first picture, nothing is saved and the record
   action raises an error. With no clip running it is refused.
-- Refused with **Event history** at 0 days, past **Sessions per HomeBase**, and when
-  the camera does not wake or sends no picture. Home Assistant's own `camera.record`
-  is unchanged.
+- Refused with **Event history** at 0 days, past **Sessions per HomeBase**, while another
+  camera's live view is open behind a station that carries one at a time ([WebRTC
+  stations](#webrtc-stations)), and when the camera does not wake or sends no picture.
+  Home Assistant's own `camera.record` is unchanged.
 
 ## Live video
 
@@ -1096,9 +1100,11 @@ hardware.
 
 ## WebRTC stations
 
-Experimental: declared from the eufy app. The stations are not tested on hardware; the
-[live view behind a HomeBase](#live-view-over-webrtc-behind-a-homebase) is confirmed by
-users of two doorbell models.
+Experimental: declared from the eufy app. Users report a HomeBase Professional S1 working
+(camera state, detections and settings); the live view behind it and the other stations
+and devices are not tested on hardware. The [live view behind a HomeBase 3 or
+Mini](#live-view-over-webrtc-behind-a-homebase) is confirmed by users of two doorbell
+models.
 
 - The eufy app reaches some stations only over WebRTC: the HomeBase Professional S1
   (T9000), the Network Video Recorder S4 (T8N00) and E5 (T7000) and the MindBase
@@ -1129,10 +1135,21 @@ users of two doorbell models.
   T8174, T8180, T8532 or T85M1, 300 s on a T8172, T8172E, T8217 or T8L60, and within 5 s
   on a T8170, T8215, T8223 or T8224. The Window Camera E10 keeps its link. None of these
   cameras gets pan/tilt, preset or zoom entities.
-- No video: no live view, no recordings or event videos, no HD event images (those come
-  from the recording). Its cameras offer no stream and get no **Capture live image**
-  button. **Refresh event image** shows the newest event's thumbnail whatever **Event
-  image** is set to; with **Event image** on "HD only" a detection shows no image.
+- Live view: most camera models behind a HomeBase Professional S1, NVR or MindBase get
+  live view and **Capture live image**, over a WebRTC live call as [behind a
+  HomeBase](#live-view-over-webrtc-behind-a-homebase): no sound, not authenticated, only
+  partly encrypted, with the same waits. A call refused with 480 also ends the station's
+  own link, which comes back by itself.
+- One camera per station is live at a time. While one camera's view is open, another
+  camera's view gets no picture, its clip recording is refused with a message, and its
+  **Capture live image** keeps the image shown. Several viewers of one camera share its
+  view. A view asked while another camera's live image is being taken waits for that
+  image. Right after a view closes, the station can refuse the next one for a moment.
+- A camera or doorbell on its own gets no live view: it offers no stream and has no
+  **Capture live image** button.
+- No recordings or event videos, and no HD event images (those come from the recording).
+  **Refresh event image** shows the newest event's thumbnail whatever **Event image** is
+  set to; with **Event image** on "HD only" a detection shows no image.
 - Detections of its cameras need [Cloud push](#cloud-push): the library has no proof
   the station sends them locally, and the repair **eufy detections need cloud push**
   says so.
@@ -1147,10 +1164,9 @@ users of two doorbell models.
   is back; a command given meanwhile can fail.
 - Over this link a station's positive answer code counts as success, as in the eufy app,
   also where the local connection reports an error. A setting then shows the written
-  value until the next read. The same holds for the mode of a Video Doorbell S4, C45, C31
-  or C30, a Smart Lock E38 or an S4 Max on its own: the alarm panel can show the asked
-  mode although the device did not take it, until the next read. No device is known to
-  answer so.
+  value until the next read. Arming is the exception: after such an answer the
+  alarm panel shows the asked mode only once the device reports it or a read shows it,
+  else arming fails with an error. No device is known to answer so.
 - Storage entities as for any station. A MindBase (T8040) reports no wear, health or
   formatting state, so it gets its disk's and eMMC's size, used and free space and its
   disk's temperature only.

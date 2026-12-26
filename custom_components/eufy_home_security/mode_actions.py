@@ -23,8 +23,9 @@ as a setting write's; any other station refusal (``CommandRejectedError``) ->
 ``mode_actions_rejected`` (its code); any other ``CommandError``
 (``CommandNotAppliedError``: a fresh read or the read-back lacks it) ->
 ``mode_actions_not_applied``; any other ``UnsupportedError`` (the library's refusal before
-sending: a custom mode the station stores no table for, a standalone camera that does not
-report the mode's actions over its local connection) -> ``mode_actions_unsupported``;
+sending: a custom mode the station stores no table for, a standalone camera whose actions
+neither it nor eufy's cloud lists, or whose cloud list lacks a delay or siren trigger the
+mode had on) -> ``mode_actions_unsupported``;
 ``DeviceTimeoutError`` -> ``mode_actions_unconfirmed``; anything else as a setting write's
 (session, key, cloud, unreachable). A library message is shown with the devices it names
 (``device_sns``) and the station as their HA names, never a serial.
