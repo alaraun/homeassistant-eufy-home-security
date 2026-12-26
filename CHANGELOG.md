@@ -5,6 +5,19 @@ All notable changes to this project. The project follows
 release may change entities, options or actions. From 0.1.0 on, release-please writes the
 entries from the conventional commits.
 
+## [0.4.36](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.35...v0.4.36) (2026-12-26)
+
+
+### Features
+
+* live view and Capture live image for most cameras behind a HomeBase Professional S1, NVR or MindBase over WebRTC (experimental), one camera per station at a time; not tested on hardware (with eufy-home-security 0.4.32) ([issue 266](https://github.com/alaraun/homeassistant-eufy-home-security/issues/266)) ([#354](https://github.com/alaraun/homeassistant-eufy-home-security/issues/354)) ([090c7f7](https://github.com/alaraun/homeassistant-eufy-home-security/commit/090c7f72addcc368a40d90ee992d74775fa75079))
+
+
+### Bug Fixes
+
+* a camera without a HomeBase whose Record and Notification actions per mode only eufy's cloud lists shows them and takes changes (with eufy-home-security 0.4.32) ([issue 310](https://github.com/alaraun/homeassistant-eufy-home-security/issues/310)) ([#354](https://github.com/alaraun/homeassistant-eufy-home-security/issues/354)) ([090c7f7](https://github.com/alaraun/homeassistant-eufy-home-security/commit/090c7f72addcc368a40d90ee992d74775fa75079))
+* over WebRTC (experimental) an arm that a doorbell or video lock on its own (T8215, T8217, T8223, T8224, T8532, T85M1) answers with a positive code but does not confirm fails instead of showing the asked mode, a station is no longer held at a signaling server that is gone, and live view is opened as the eufy app does it; not tested on hardware (with eufy-home-security 0.4.32) ([#354](https://github.com/alaraun/homeassistant-eufy-home-security/issues/354)) ([090c7f7](https://github.com/alaraun/homeassistant-eufy-home-security/commit/090c7f72addcc368a40d90ee992d74775fa75079))
+
 ## [0.4.35](https://github.com/alaraun/homeassistant-eufy-home-security/compare/v0.4.34...v0.4.35) (2026-12-25)
 
 
