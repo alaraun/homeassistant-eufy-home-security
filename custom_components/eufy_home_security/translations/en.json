@@ -175,11 +175,13 @@
             "name": "Live view and recording",
             "data": {
               "station_sessions": "Sessions per HomeBase",
-              "record_length": "Recording length (seconds)"
+              "record_length": "Recording length (seconds)",
+              "lens_views": "Two-lens cameras"
             },
             "data_description": {
               "station_sessions": "{min_sessions}–{max_sessions}, {default_sessions} by default. Connections held to each HomeBase: one for detections and the first live view, one for event images, one more per further live view, so {default_live} cameras at once by default. A HomeBase holds about {max_sessions} across all apps and Home Assistant instances and drops one past that, the eufy app's included; give a second instance a small value such as 2. A live view past the limit waits briefly, then is refused. Ends no running live view.",
-              "record_length": "5–300 s, 30 by default. Length of a Record clip when the action names none. Wakes a battery camera for that long."
+              "record_length": "5–300 s, 30 by default. Length of a Record clip when the action names none. Wakes a battery camera for that long.",
+              "lens_views": "Combined by default. For a camera with a fixed and a moving lens behind a Network Video Recorder S4. Split adds a Fixed lens and a Moving lens camera and hides the combined one, which keeps its detections and images. Both shows all three. Each lens watched is one live view of the recorder, which carries about four at once."
             }
           },
           "history": {
@@ -273,6 +275,13 @@
         "hd": "Thumbnail, then HD",
         "thumbnail": "Thumbnail only",
         "hd_only": "HD only"
+      }
+    },
+    "lens_views": {
+      "options": {
+        "combined": "Combined: one camera with both lenses",
+        "split": "Split: a camera per lens",
+        "both": "Both"
       }
     },
     "pan_tilt_direction": {

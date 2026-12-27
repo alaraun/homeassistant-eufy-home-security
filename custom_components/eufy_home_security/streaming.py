@@ -67,6 +67,7 @@ from eufy_home_security import (
     CameraWakeError,
     EufySecurityError,
     FrameStream,
+    LensView,
     LiveCallBusyError,
     LiveStreamLimitError,
     Station,
@@ -76,6 +77,7 @@ from eufy_home_security import (
 
 from . import detections, errors
 from .const import (
+    CAMERA_GRID_KEY,
     DOMAIN,
     STREAM_ASK_SECONDS,
     STREAM_AUTH_PARAM,
@@ -165,6 +167,16 @@ class StreamRegistry:
             self.watching.pop(device_sn, None)
         if self.watched(device_sn) != before and self.on_watch_change is not None:
             self.on_watch_change(device_sn)
+
+
+def grid_key(station: Station) -> str:
+    """The key of ``station``'s live grid among the broadcasts, beside the camera serials."""
+    return f"{station.serial}_{CAMERA_GRID_KEY}"
+
+
+def lens_key(device_sn: str, lens: LensView) -> str:
+    """The key of the live view of one ``lens`` of a camera among the broadcasts."""
+    return f"{device_sn}_{lens.value}"
 
 
 def streaming_signal(device_sn: str) -> str:
@@ -389,8 +401,14 @@ class StreamManager:
         self._live_presets: dict[str, int] = {}
         # Per zoom camera, the live view's picture zoom; absent = the slot's own zoom.
         self._live_zooms: dict[str, float] = {}
+        # The cameras a station's grid shows, by the grid's key (async_add_grid).
+        self._grids: dict[str, tuple[str, ...]] = {}
+        # The camera and lens of each one-lens view, by its key (async_add_lens).
+        self._lenses: dict[str, tuple[str, LensView]] = {}
         # Cameras whose live view is opening: their zoom reports are the camera's reset.
         self._opening: set[str] = set()
+        # When each camera's newest live view began to open (monotonic).
+        self._began: dict[str, float] = {}
         self._stopped = False
         _LOGGER.debug(
             "Stream manager started: a camera opens only when a viewer connects, and "
@@ -418,6 +436,26 @@ class StreamManager:
             "Live stream ready for %s; nothing is open until a viewer connects",
             redact_serial(device_sn),
         )
+
+    @callback
+    def async_add_grid(self, station: Station, key: str, serials: tuple[str, ...]) -> None:
+        """Register one stream of several cameras of ``station`` under ``key``.
+
+        The station composes the picture, so the grid takes one of its live views. It
+        opens, yields and closes as a camera's stream does; opens nothing here.
+        """
+        self._grids[key] = serials
+        self.async_add_camera(station, key)
+
+    @callback
+    def async_add_lens(self, station: Station, device_sn: str, lens: LensView) -> None:
+        """Register a stream of one ``lens`` of a camera, beside its combined one.
+
+        A live view of its own on the station; opens nothing here.
+        """
+        key = lens_key(device_sn, lens)
+        self._lenses[key] = (device_sn, lens)
+        self.async_add_camera(station, key)
 
     def has_camera(self, device_sn: str) -> bool:
         """Whether ``device_sn`` has a live broadcast of this entry."""
@@ -568,6 +606,7 @@ class StreamManager:
         failed or cancelled open: ``Station.zoom_refusal`` follows the live views open.
         """
         self._opening.add(device_sn)
+        self._began[device_sn] = time.monotonic()
         try:
             try:
                 stream = await self._async_open_zoomed(station, device_sn)
@@ -581,9 +620,9 @@ class StreamManager:
         return stream
 
     async def _async_take_over(self, station: Station, device_sn: str) -> bool:
-        """End the other live views of ``station``, for a camera a viewer asked for.
+        """End the oldest other live view of ``station``, for a camera a viewer asked for.
 
-        For a station that carries one live view at a time. Returns False, and ends
+        For a station that carries no further live view. Returns False, and ends
         nothing, when no viewer asked for ``device_sn`` just now (a redial, a recording),
         or its own view was ended this way since, or when none of this entry's views holds the station
         (a live image does). A camera whose view ends here needs a new request to take
@@ -596,13 +635,19 @@ class StreamManager:
             for sn, other in self._station_objs.items()
             if other is station and sn != device_sn and self._running(sn)
         ]
-        for sn in others:
-            self._registry.asked.pop(sn, None)
-            await self._async_abort(sn, "another camera of its station was asked for")
-            async_dispatcher_send(self._hass, taken_over_signal(sn))
-        return bool(others)
+        if not others:
+            return False
+        oldest = min(others, key=lambda sn: self._began.get(sn, 0.0))
+        self._registry.asked.pop(oldest, None)
+        await self._async_abort(oldest, "another camera of its station was asked for")
+        async_dispatcher_send(self._hass, taken_over_signal(oldest))
+        return True
 
     async def _async_open_zoomed(self, station: Station, device_sn: str) -> FrameStream:
+        if (grid := self._grids.get(device_sn)) is not None:
+            return await station.async_open_live_grid(grid)
+        if (one := self._lenses.get(device_sn)) is not None:
+            return await station.async_open_live(one[0], wait=True, lens_view=one[1])
         preset = self.live_preset(device_sn)
         stream = await station.async_open_live(device_sn, preset=preset, wait=True)
         zoom = self._live_zooms.get(device_sn)

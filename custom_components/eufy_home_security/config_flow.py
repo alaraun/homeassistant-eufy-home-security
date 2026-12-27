@@ -73,6 +73,7 @@ from .const import (
     CONF_FAST_ACTIVITY_POLL,
     CONF_FAST_ACTIVITY_POLL_INTERVAL,
     CONF_FULL_RESOLUTION_CAPTURE,
+    CONF_LENS_VIEWS,
     CONF_LIVE_SNAPSHOT,
     CONF_MODE_HOLDS_DETECTIONS_REPAIR,
     CONF_NEW_CAPTCHA,
@@ -91,6 +92,7 @@ from .const import (
     DEFAULT_DETECTION_HOLD_SECONDS,
     DEFAULT_EVENT_HISTORY_DAYS,
     DEFAULT_FAST_ACTIVITY_POLL_SECONDS,
+    DEFAULT_LENS_VIEWS,
     DEFAULT_RECORD_LENGTH_SECONDS,
     DEFAULT_REFRESH_KEYFRAME,
     DEFAULT_REPEAT_ALARM_TEST_SECONDS,
@@ -134,6 +136,7 @@ from .const import (
     STEP_USER,
     STEP_VERIFY_CODE,
     CameraImageMode,
+    LensViewsMode,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -226,7 +229,7 @@ def _whole(unit: UnitOfTime, low: int, high: int) -> NumberSelector:
 # The longest repeated alarm test, in whole seconds (the library's bound).
 MAX_REPEAT_ALARM_TEST_SECONDS = int(MANAGED_ALARM_MAX_DURATION_S)
 
-# The entry's twenty-one options, flat, in form order. Read once at setup, so a change
+# The entry's twenty-two options, flat, in form order. Read once at setup, so a change
 # applies on the reload, except the recording length and the sessions per HomeBase.
 # Ranges and defaults of the sessions are the library's; an empty country means Home
 # Assistant's; each extra country is one more sign-in (a change of either country
@@ -275,6 +278,13 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Required(CONF_RECORD_LENGTH, default=DEFAULT_RECORD_LENGTH_SECONDS): _whole(
             UnitOfTime.SECONDS, MIN_RECORD_LENGTH_SECONDS, MAX_RECORD_LENGTH_SECONDS
         ),
+        vol.Required(CONF_LENS_VIEWS, default=DEFAULT_LENS_VIEWS.value): SelectSelector(
+            SelectSelectorConfig(
+                options=[mode.value for mode in LensViewsMode],
+                translation_key=CONF_LENS_VIEWS,
+                mode=SelectSelectorMode.LIST,
+            )
+        ),
         vol.Required(CONF_EVENT_HISTORY_DAYS, default=DEFAULT_EVENT_HISTORY_DAYS): _whole(
             UnitOfTime.DAYS, 0, MAX_EVENT_HISTORY_DAYS
         ),
@@ -314,7 +324,7 @@ OPTIONS_SECTIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
             CONF_LIVE_SNAPSHOT,
             CONF_FULL_RESOLUTION_CAPTURE,
         ),
-        OPTIONS_SECTION_LIVE_VIEW: (CONF_STATION_SESSIONS, CONF_RECORD_LENGTH),
+        OPTIONS_SECTION_LIVE_VIEW: (CONF_STATION_SESSIONS, CONF_RECORD_LENGTH, CONF_LENS_VIEWS),
         OPTIONS_SECTION_HISTORY: (CONF_EVENT_HISTORY_DAYS, CONF_EVENT_VIDEOS),
         OPTIONS_SECTION_EUFY_ACCOUNT: (CONF_COUNTRY, CONF_SESSION_PROBE, CONF_CLOUD_PUSH),
         OPTIONS_SECTION_MORE_COUNTRIES: (CONF_EXTRA_COUNTRIES, CONF_SCAN_REGIONS),
@@ -1114,7 +1124,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
-    """The entry's twenty-one options, in nine collapsible sections, stored flat, a fixed
+    """The entry's twenty-two options, in nine collapsible sections, stored flat, a fixed
     address per station, and the removal of a station's key override.
 
     Four things worth knowing about this class:
@@ -1145,12 +1155,12 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
     _picked: tuple[str, str] | None = None
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Show the options in their sections, and save exactly the twenty-one they offer
-        flat: ten bools, eight ints, a choice, a country and a country list, beside the
+        """Show the options in their sections, and save exactly the twenty-two they offer
+        flat: ten bools, eight ints, two choices, a country and a country list, beside the
         stored station addresses. Opens on the menu first when it offers more than this
         form.
 
-        The saved mapping is rebuilt from those twenty-one keys rather than passing
+        The saved mapping is rebuilt from those twenty-two keys rather than passing
         ``user_input`` through, so a submission carrying more than the schema asked
         for cannot persist anything else into the entry's options. The selectors
         have already refused a duration outside its range.
@@ -1181,6 +1191,7 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
                 CONF_FULL_RESOLUTION_CAPTURE: bool(flat[CONF_FULL_RESOLUTION_CAPTURE]),
                 CONF_STATION_SESSIONS: int(flat[CONF_STATION_SESSIONS] + 0.5),
                 CONF_RECORD_LENGTH: int(flat[CONF_RECORD_LENGTH] + 0.5),
+                CONF_LENS_VIEWS: LensViewsMode(flat[CONF_LENS_VIEWS]).value,
                 CONF_EVENT_HISTORY_DAYS: int(flat[CONF_EVENT_HISTORY_DAYS] + 0.5),
                 CONF_EVENT_VIDEOS: bool(flat[CONF_EVENT_VIDEOS]),
                 CONF_COUNTRY: str(flat.get(CONF_COUNTRY) or ""),

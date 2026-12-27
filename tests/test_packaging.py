@@ -751,8 +751,8 @@ def _option_texts(step: dict[str, Any], part: str) -> dict[str, str]:
     return {key: text for texts in step["sections"].values() for key, text in texts[part].items()}
 
 
-def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
-    """The entry's options are exactly these twenty-one; a new one needs a deliberate change.
+def test_the_options_flow_offers_exactly_its_twenty_two_options() -> None:
+    """The entry's options are exactly these twenty-two; a new one needs a deliberate change.
 
     The detection hold (seconds) and the alarm safety-net timeout (minutes) default
     to 10. The mode-holds-detections repair shows by default. Repeated accessory alarm
@@ -793,6 +793,7 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
         CONF_FAST_ACTIVITY_POLL,
         CONF_FAST_ACTIVITY_POLL_INTERVAL,
         CONF_FULL_RESOLUTION_CAPTURE,
+        CONF_LENS_VIEWS,
         CONF_LIVE_SNAPSHOT,
         CONF_MODE_HOLDS_DETECTIONS_REPAIR,
         CONF_RECORD_LENGTH,
@@ -837,6 +838,7 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
         CONF_FULL_RESOLUTION_CAPTURE,
         CONF_STATION_SESSIONS,
         CONF_RECORD_LENGTH,
+        CONF_LENS_VIEWS,
         CONF_EVENT_HISTORY_DAYS,
         CONF_EVENT_VIDEOS,
         CONF_COUNTRY,
@@ -848,7 +850,7 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
     ]
     keys = [str(key) for key in OPTIONS_SCHEMA.schema]
     assert keys == expected, (
-        f"the options schema offers {keys}; this entry has exactly twenty-one options, and "
+        f"the options schema offers {keys}; this entry has exactly twenty-two options, and "
         f"another one added here without a decision would ship unannounced"
     )
     assert [key for keys in OPTIONS_SECTIONS.values() for key in keys] == expected, (
@@ -868,6 +870,7 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
         full_resolution,
         sessions,
         length,
+        lens_views,
         history_days,
         videos,
         country,
@@ -887,6 +890,7 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
         "asking every region may cost a sign-in on each fetch: opt-in only"
     )
     assert history_days.default() == DEFAULT_EVENT_HISTORY_DAYS
+    assert lens_views.default() == "combined", "two-lens cameras stay one camera by default"
     assert videos.default() is False, "event videos take storage: opt-in only"
     assert length.default() == DEFAULT_RECORD_LENGTH_SECONDS == 30
     assert sessions.default() == DEFAULT_STATION_SESSIONS
