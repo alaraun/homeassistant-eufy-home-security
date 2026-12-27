@@ -82,9 +82,13 @@ PLAY_KEEP_SECONDS: Final = 1800.0
 PLAYLIST_WAIT_SECONDS: Final = 15.0
 # Media one play holds; past it the oldest segments go.
 PLAY_MAX_BYTES: Final = 96 * 1024 * 1024
-# The library writes at the recording's own pace: a playlist growing faster than it
-# plays makes Home Assistant's player catch up at up to twice the speed.
-PLAY_REALTIME: Final = True
+# The library writes the recording as fast as the station sends it (faster than it
+# plays), so the segments, and with them the picture, come sooner and the play ends
+# sooner. The playlist starts the viewer at its beginning
+# (EXT-X-START:TIME-OFFSET=0), and hls.js speeds a live playlist up only within about
+# one target duration of its live edge, so a viewer at the beginning plays at normal
+# speed while the playlist runs ahead.
+PLAY_REALTIME: Final = False
 RECORDING_URL: Final = "/api/eufy_home_security/recording/{token}/{name}"
 RECORDING_VIEW_NAME: Final = f"api:{DOMAIN}:recording_hls"
 _PLAYLIST: Final = "playlist.m3u8"
