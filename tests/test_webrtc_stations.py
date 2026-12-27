@@ -8,6 +8,7 @@ a time for the cameras behind it; it refuses their recordings.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Callable
@@ -57,7 +58,7 @@ from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.eufy_home_security import errors, runtime
+from custom_components.eufy_home_security import errors, runtime, streaming
 from custom_components.eufy_home_security.const import (
     CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
@@ -338,6 +339,38 @@ def _lines(caplog: pytest.LogCaptureFixture, text: str) -> list[logging.LogRecor
     return [r for r in caplog.records if r.name.startswith(_LOGGER) and text in r.getMessage()]
 
 
+async def test_the_camera_asked_for_last_takes_the_stations_one_live_call(
+    hass: HomeAssistant,
+    fake_rtc: FakeRtcStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """A viewer who opens another camera gets it: the open view ends, and its redial does
+    not take the station back."""
+    entry = await set_up_warm(
+        hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True, CONF_LIVE_SNAPSHOT: False}
+    )
+    client = await hass_client_no_auth()
+    path = await _stream_path(hass, RTC_CAMERA_SN)
+    view = await client.get(path)
+    assert (await view.content.readexactly(188))[0] == 0x47
+
+    other = await client.get(await _stream_path(hass, OTHER_RTC_CAMERA_SN))
+    assert other.status == 200
+    assert (await other.content.readexactly(188))[0] == 0x47
+    async with asyncio.timeout(10):
+        await view.content.read()  # a normal end
+    redial = await client.get(path)
+    assert redial.status == 503
+    assert (await other.content.readexactly(188))[0] == 0x47
+
+    for response in (view, other, redial):
+        response.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_one_camera_of_the_station_is_live_at_a_time(
     hass: HomeAssistant,
     fake_rtc: FakeRtcStation,
@@ -348,7 +381,7 @@ async def test_one_camera_of_the_station_is_live_at_a_time(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """While one camera's view is open, a second viewer of it shares the call; the other
-    camera's view answers 503 with a log line, its record action says why, and its Capture
+    camera's URL, dialled without a viewer asking for it, answers 503 with a log line, its record action says why, and its Capture
     live image keeps what it shows. Once the view closes, the other camera streams."""
     entry = await set_up_warm(
         hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True, CONF_LIVE_SNAPSHOT: False}
@@ -358,6 +391,7 @@ async def test_one_camera_of_the_station_is_live_at_a_time(
     path, other_path = [
         await _stream_path(hass, serial) for serial in (RTC_CAMERA_SN, OTHER_RTC_CAMERA_SN)
     ]
+    streaming.stream_registry(hass).asked.clear()
     opens = media_calls.count
 
     with caplog.at_level(logging.DEBUG, logger=_LOGGER):

@@ -31,6 +31,10 @@ arbitration that makes a live view release the station session's media slot.
   freed slot (``snapshots.async_open_media``). A standalone camera has one stream, so
   a capture ends its live view first. The viewer sees a normal end of stream and can
   retry; a detection still cannot be taken again.
+- **The view asked for last wins where a station carries one live view at a time** (one
+  reached only over WebRTC), as in the eufy app. Only a viewer's own request may end
+  another camera's view (:meth:`StreamRegistry.ask`); go2rtc and the stream worker redial
+  a view that ended by themselves, and such a redial is refused while another view runs.
 
 The view is registered once per Home Assistant instance, because ``register_view`` has
 no unregister; it holds no per-entry state and looks the broadcast up at request time,
@@ -45,6 +49,7 @@ import hmac
 import ipaddress
 import logging
 import secrets
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -72,6 +77,7 @@ from eufy_home_security import (
 from . import detections, errors
 from .const import (
     DOMAIN,
+    STREAM_ASK_SECONDS,
     STREAM_AUTH_PARAM,
     STREAM_CONTENT_TYPE,
     STREAM_FORWARDING_HEADERS,
@@ -132,6 +138,18 @@ class StreamRegistry:
     watching: dict[str, int] = field(default_factory=dict)
     # Called with a serial when its camera gains its first viewer or loses its last.
     on_watch_change: Callable[[str], None] | None = None
+    # When a viewer last asked for a camera (monotonic), until another camera's view ended
+    # its own.
+    asked: dict[str, float] = field(default_factory=dict)
+
+    def ask(self, device_sn: str) -> None:
+        """A viewer asked for the camera: its next open may end another camera's view."""
+        self.asked[device_sn] = time.monotonic()
+
+    def recently_asked(self, device_sn: str) -> bool:
+        """Whether a viewer asked for the camera within ``STREAM_ASK_SECONDS``."""
+        asked = self.asked.get(device_sn)
+        return asked is not None and time.monotonic() - asked < STREAM_ASK_SECONDS
 
     def watched(self, device_sn: str) -> bool:
         """Whether a viewer is receiving the camera's live stream."""
@@ -152,6 +170,11 @@ class StreamRegistry:
 def streaming_signal(device_sn: str) -> str:
     """The dispatcher signal sent when a camera's live stream gains or loses its viewers."""
     return f"{DOMAIN}_streaming_{device_sn}"
+
+
+def taken_over_signal(device_sn: str) -> str:
+    """The dispatcher signal sent when another camera's view ended a camera's live view."""
+    return f"{DOMAIN}_taken_over_{device_sn}"
 
 
 def is_watched(hass: HomeAssistant, device_sn: str) -> bool:
@@ -215,7 +238,7 @@ class EufyStreamView(HomeAssistantView):
         The status is sent with the first chunk. A HomeBase camera the station could not
         wake (``CameraWakeError``, also raised at once during the library's wake backoff),
         an open past the session budget (``LiveStreamLimitError``, once its wait for a
-        session runs out) and one while the station's one live call is taken
+        session runs out) and a redial while the station's one live call is taken
         (``LiveCallBusyError``, at once) are a 503; any other end without data is an empty
         200. Home Assistant's stream worker waits 30 s for the first data.
         """
@@ -546,11 +569,38 @@ class StreamManager:
         """
         self._opening.add(device_sn)
         try:
-            stream = await self._async_open_zoomed(station, device_sn)
+            try:
+                stream = await self._async_open_zoomed(station, device_sn)
+            except LiveCallBusyError:
+                if not await self._async_take_over(station, device_sn):
+                    raise
+                stream = await self._async_open_zoomed(station, device_sn)
         finally:
             self._opening.discard(device_sn)
         self._async_tell_zoom(device_sn)
         return stream
+
+    async def _async_take_over(self, station: Station, device_sn: str) -> bool:
+        """End the other live views of ``station``, for a camera a viewer asked for.
+
+        For a station that carries one live view at a time. Returns False, and ends
+        nothing, when no viewer asked for ``device_sn`` just now (a redial, a recording),
+        or its own view was ended this way since, or when none of this entry's views holds the station
+        (a live image does). A camera whose view ends here needs a new request to take
+        the station back, so two viewers do not end each other's views in turn.
+        """
+        if not self._registry.recently_asked(device_sn):
+            return False
+        others = [
+            sn
+            for sn, other in self._station_objs.items()
+            if other is station and sn != device_sn and self._running(sn)
+        ]
+        for sn in others:
+            self._registry.asked.pop(sn, None)
+            await self._async_abort(sn, "another camera of its station was asked for")
+            async_dispatcher_send(self._hass, taken_over_signal(sn))
+        return bool(others)
 
     async def _async_open_zoomed(self, station: Station, device_sn: str) -> FrameStream:
         preset = self.live_preset(device_sn)

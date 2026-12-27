@@ -47,7 +47,11 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, override
 
 import probatio as vol
-from homeassistant.components.camera import Camera, CameraEntityFeature
+from homeassistant.components.camera import (
+    Camera,
+    CameraEntityFeature,
+)
+from homeassistant.components.stream import Stream
 from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
@@ -251,10 +255,24 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         Assistant bounds this at ten seconds and asks for it on every WebRTC offer and
         when the entity is added, so it must be cheap and stable. Constructing the URL
         opens nothing — the camera opens only when something connects to it.
+
+        Counts as a viewer's request (``StreamRegistry.ask``): a redial of go2rtc or the
+        stream worker uses the URL it has. ``async_handle_async_webrtc_offer`` cannot be
+        the place: Home Assistant takes a camera that overrides it for a native one.
         """
         if not self.supported_features & CameraEntityFeature.STREAM:
             return None
+        streaming.stream_registry(self.hass).ask(self._serial)
         return streaming.stream_url(self.hass, self._serial)
+
+    @override
+    async def async_create_stream(self) -> Stream | None:
+        """The HLS stream, asked for by a viewer or a recording.
+
+        Home Assistant keeps the stream, so only the first request reads the URL.
+        """
+        streaming.stream_registry(self.hass).ask(self._serial)
+        return await super().async_create_stream()
 
     async def async_capture_preset(self, preset: int) -> None:
         """The ``capture_preset`` action: start the preset capture and return at once.
@@ -429,6 +447,20 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
                 self.hass, streaming.streaming_signal(self._serial), self._async_on_streaming
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, streaming.taken_over_signal(self._serial), self._async_on_taken_over
+            )
+        )
+
+    async def _async_on_taken_over(self) -> None:
+        """Another camera's view ended this one: stop the HLS worker.
+
+        Else it redials after its backoff, and a viewer who comes back meanwhile waits
+        that backoff out. The next request starts it again.
+        """
+        if self.stream is not None:
+            await self.stream.stop()
 
     @callback
     def _async_on_streaming(self) -> None:

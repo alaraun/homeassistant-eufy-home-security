@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
+from unittest.mock import AsyncMock
 from urllib.parse import urlparse
 
 import av
@@ -51,6 +52,7 @@ from eufy_home_security import (
     MIN_STATION_SESSIONS,
     DetectionType,
     EufySecurity,
+    LiveCallBusyError,
     Station,
     StreamBroadcast,
     VideoCodec,
@@ -64,6 +66,7 @@ from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.button import SERVICE_PRESS
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.camera import (
+    Camera,
     CameraEntityFeature,
     CameraState,
     async_get_stream_source,
@@ -86,6 +89,7 @@ from custom_components.eufy_home_security.const import (
     CAPTURE_LIVE_IMAGE_KEY,
     CONF_LIVE_SNAPSHOT,
     CONF_STATION_SESSIONS,
+    STREAM_ASK_SECONDS,
 )
 
 # A second camera on the fake station, on channel 1: synthetic, like SENSOR_SN.
@@ -536,6 +540,150 @@ async def test_a_live_view_past_the_session_budget_answers_503_with_no_error(
 
     r1.close()
     r2.close()
+    await _unload(hass, entry)
+
+
+def _one_view_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the station refuse a second live view, as one reached only over WebRTC does."""
+    open_live = Station.async_open_live
+    views: list[Any] = []
+
+    async def one_at_a_time(self: Station, device_sn: str, **kwargs: Any) -> Any:
+        if any(not view.closed for view in views):
+            raise LiveCallBusyError("one live view at a time")
+        stream = await open_live(self, device_sn, **kwargs)
+        views.append(stream)
+        return stream
+
+    monkeypatch.setattr(Station, "async_open_live", one_at_a_time)
+
+
+async def _ask(hass: HomeAssistant, entity_id: str) -> str:
+    """A viewer asks for the camera, as a dashboard does; returns the path to dial."""
+    camera = get_camera_from_entity_id(hass, entity_id)
+    assert await camera.async_create_stream() is not None
+    return await _stream_path(hass, entity_id)
+
+
+async def test_the_view_asked_for_last_wins_where_a_station_carries_one(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Asking for a second camera ends the first view; the first one's redial is refused,
+    and asking for the first camera again takes the station back."""
+    _one_view_at_a_time(monkeypatch)
+    entry = await _set_up_with_other_camera(hass, fake_station, fake_cloud, seed_warm_cache)
+    client = await hass_client_no_auth()
+    first_id, second_id = _camera_id(hass), _camera_id(hass, OTHER_CAMERA_SN)
+
+    first = await _ask(hass, first_id)
+    r1 = await client.get(first)
+    assert (await _read_ts(r1))[0] == TS_SYNC
+
+    second = await _ask(hass, second_id)
+    r2 = await client.get(second)
+    assert r2.status == 200
+    assert (await _read_ts(r2))[0] == TS_SYNC
+    async with asyncio.timeout(10):
+        await r1.content.read()  # a normal end of the first stream
+    assert fake_station.live_cameras == [1]
+
+    redial = await client.get(first)
+    assert redial.status == 503
+    assert (await _read_ts(r2))[0] == TS_SYNC
+
+    r3 = await client.get(await _ask(hass, first_id))
+    assert r3.status == 200
+    assert (await _read_ts(r3))[0] == TS_SYNC
+    assert fake_station.live_cameras == [0]
+
+    for response in (r1, r2, redial, r3):
+        response.close()
+    await _unload(hass, entry)
+
+
+async def test_a_redial_that_nobody_asked_for_ends_no_view(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dialling a camera's URL is no request of a viewer: the running view stays."""
+    _one_view_at_a_time(monkeypatch)
+    entry = await _set_up_with_other_camera(hass, fake_station, fake_cloud, seed_warm_cache)
+    client = await hass_client_no_auth()
+
+    r1 = await client.get(await _ask(hass, _camera_id(hass)))
+    assert (await _read_ts(r1))[0] == TS_SYNC
+    second = await _stream_path(hass, _camera_id(hass, OTHER_CAMERA_SN))
+    streaming.stream_registry(hass).asked.pop(OTHER_CAMERA_SN)
+    r2 = await client.get(second)
+    assert r2.status == 503
+    assert (await _read_ts(r1))[0] == TS_SYNC
+    assert fake_station.live_cameras == [0]
+
+    r1.close()
+    r2.close()
+    await _unload(hass, entry)
+
+
+async def test_a_view_another_camera_ended_stops_its_stream_worker(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The HLS worker of a view that lost the station does not go on to redial."""
+    _one_view_at_a_time(monkeypatch)
+    entry = await _set_up_with_other_camera(hass, fake_station, fake_cloud, seed_warm_cache)
+    client = await hass_client_no_auth()
+    r1 = await client.get(await _ask(hass, _camera_id(hass)))
+    assert (await _read_ts(r1))[0] == TS_SYNC
+    stopped = AsyncMock()
+    worker = get_camera_from_entity_id(hass, _camera_id(hass)).stream
+    assert worker is not None
+    monkeypatch.setattr(worker, "stop", stopped)
+
+    r2 = await client.get(await _ask(hass, _camera_id(hass, OTHER_CAMERA_SN)))
+    assert (await _read_ts(r2))[0] == TS_SYNC
+    await hass.async_block_till_done()
+    stopped.assert_awaited_once_with()
+
+    r1.close()
+    r2.close()
+    await _unload(hass, entry)
+
+
+async def test_a_webrtc_viewer_asks_for_the_camera_through_home_assistants_provider(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A provider (go2rtc) reads the URL on each offer, which counts as asking; the camera
+    is no native WebRTC one, which would keep Home Assistant's provider from it."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    camera = get_camera_from_entity_id(hass, _camera_id(hass))
+    assert type(camera).async_handle_async_webrtc_offer is Camera.async_handle_async_webrtc_offer
+    registry = streaming.stream_registry(hass)
+    registry.asked.clear()
+
+    assert await camera.stream_source() is not None
+
+    assert registry.recently_asked(SYNTHETIC.camera_sn)
+    registry.asked[SYNTHETIC.camera_sn] -= STREAM_ASK_SECONDS
+    assert not registry.recently_asked(SYNTHETIC.camera_sn)
     await _unload(hass, entry)
 
 

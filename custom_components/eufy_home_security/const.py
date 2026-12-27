@@ -760,6 +760,9 @@ STREAM_CONTENT_TYPE: Final = "video/mp2t"
 # Not a library timeout: the library bounds its own steps, and this only stops a slow
 # close holding up a time-critical detection still.
 STREAM_YIELD_TIMEOUT_SECONDS: Final = 5
+# How long a viewer's request for a camera may end another camera's live view: the player
+# dials the URL at once, and a recording or a redial hours later must not count.
+STREAM_ASK_SECONDS: Final = 15
 
 # The setting and choice a setting takes effect under (``power_mode=custom``), present
 # only on a setting the library marks with ``applies_when``.
