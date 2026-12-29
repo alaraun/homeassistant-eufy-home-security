@@ -851,7 +851,8 @@ def flow_error_key(err: EufySecurityError) -> str:
 
     Checked most specific first, because the classes nest:
     ``LoginChallengeError``, ``SessionRejectedError`` and ``LoginVerificationError`` (eufy
-    refused the code answer) are ``AuthenticationError`` but the password was right, and ``LoginLimitedError`` and ``RefreshCooldownError``
+    refused the code answer) are ``AuthenticationError`` but the password was not
+    rejected, and ``LoginLimitedError`` and ``RefreshCooldownError``
     are both ``RateLimitedError``. Everything else, transport and station errors
     included, means eufy could not be reached or could not finish: that key is the
     catch-all, so the error's type and message are logged at WARNING (the form text
@@ -1117,10 +1118,10 @@ def route_cloud_problem(
     - ``CipherUnavailableError`` with a station: that station's cipher-unavailable
       issue (:func:`raise_cipher_unavailable_issue`); ``CipherKeyMissingError`` its
       cipher-key-missing issue (:func:`raise_cipher_key_missing_issue`).
-    - ``AuthenticationError``: the reauth flow, through
-      ``async_start_reauth_if_available`` (the path setup's ``ConfigEntryAuthFailed``
-      takes too), which starts at most one flow per entry and nothing for a config
-      flow without a reauth step.
+    - ``AuthenticationError`` but a kept session's ``SessionRejectedError``: the reauth
+      flow, through ``async_start_reauth_if_available`` (the path setup's
+      ``ConfigEntryAuthFailed`` takes too), which starts at most one flow per entry and
+      nothing for a config flow without a reauth step.
     - ``SessionReplacedError`` and ``RateLimitedError`` (``LoginLimitedError`` and
       ``RefreshCooldownError`` included): :func:`raise_cloud_issue`, which leaves
       the cooldown alone.
@@ -1147,12 +1148,20 @@ def route_cloud_error(hass: HomeAssistant, entry: ConfigEntry[Any], err: EufySec
     ``SessionReplacedError`` and ``RateLimitedError`` go to :func:`raise_cloud_issue`,
     and anything else is logged at DEBUG by type only. Nothing here signs in.
 
+    ``SessionRejectedError`` is an ``AuthenticationError`` that starts no reauth: eufy
+    accepted the password and then refused the new session, so another sign-in costs an
+    attempt (and maybe an e-mailed code) and gets the same answer. The library keeps the
+    session and tries it at the next interval, without a login for 6 h after its own.
+    That holds for the class itself only: the library raises a subclass when eufy refuses
+    the sign-in, which leaves no session to carry on with, so that one starts the reauth
+    flow, as at setup.
+
     ``KeyExchangeRefusedError`` is one of the "anything else": per the library guide,
     carry on from the cache and retry on the next interval (the library re-keys at
     each attempt); no login helps. No issue: a persistent refusal has no measured
     threshold to raise one at.
     """
-    if isinstance(err, AuthenticationError):
+    if isinstance(err, AuthenticationError) and type(err) is not SessionRejectedError:
         entry.async_start_reauth_if_available(hass)
     elif isinstance(err, (SessionReplacedError, RateLimitedError)):
         raise_cloud_issue(hass, entry, err)

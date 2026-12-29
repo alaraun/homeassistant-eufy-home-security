@@ -26,6 +26,23 @@ warning `eufy sign-in did not complete: <error>` from `custom_components.eufy_ho
 naming the cause; attach it to an issue. No entry exists yet, so turn on debug logging
 in `configuration.yaml` (above) for the full request trail.
 
+"eufy accepted the sign-in but then refused to list the devices": the dialog keeps the
+sign-in while it stays open. Wait a few minutes, then submit the same e-mail, password
+and country: until 6 hours after that sign-in this asks only for the devices again,
+without a sign-in or a new code. Any change, or closing the dialog, makes the next submit
+a new sign-in. If it happens twice, attach a debug log to an issue.
+
+"eufy refused the sign-in without saying that the password is wrong" can show here, on
+re-authentication and on **Reconfigure**: each submit is a new sign-in, so wait a few
+hours. If it happens twice, attach a debug log to an issue. An account that is already
+set up opens the re-authentication dialog at the first such refusal.
+
+When eufy accepts the sign-in of an account that is already set up but refuses the
+session, Home Assistant runs on from the saved account, without a dialog or a repair.
+The log then has a warning `cloud state refresh failed` with `right after its login` at
+each hourly refresh; see [network.md](network.md#eufy-account) for when Home Assistant
+signs in again.
+
 When eufy asks for a captcha, the dialog shows its picture. If the picture is missing
 or hard to read, turn on **Show another picture** and submit: that is not a sign-in,
 while each answer is. When the dialog says it could not show the picture, the debug log
@@ -149,9 +166,9 @@ choices:
 - **Look for a key the device accepts**: Home Assistant checks the keys of the device's
   owner that it holds, then asks eufy once for the owner's keys, and keeps the key that
   opens the device's answer, for that device only. It never signs in. Then it reloads,
-  and the device connects with that key. The eufy app offers no such choice, and it has
-  not been tested on a real device. On a shared (member) account the kept key belongs to
-  the owner and may also open the owner's other devices.
+  and the device connects with that key. The eufy app offers no such choice. A user
+  reported it working on a SoloCam S340. On a shared (member) account the kept key belongs
+  to the owner and may also open the owner's other devices.
 
 While the kept key works, the device stays on it, also after eufy corrects its own key.
 Home Assistant drops it by itself when eufy's key opens the device's answer again, when
@@ -252,8 +269,7 @@ connection to eufy's MQTT broker is down; see [usage.md](usage.md#locks-offline)
   second repair); see [usage.md](usage.md#camera-images).
 - **Stations, and cameras, doorbells and locks on their own, that the eufy app reaches
   only over WebRTC** (HomeBase Professional S1, NVR, a eufyCam S4 on its own): only with
-  an experimental option, without recordings; one camera per station is live at a time,
-  and a camera on its own has no live view; see
-  [usage.md](usage.md#webrtc-stations). For one that stays unavailable, attach the
+  an experimental option, without recordings; one camera per station is live at a time;
+  see [usage.md](usage.md#webrtc-stations). For one that stays unavailable, attach the
   diagnostics download: its station's `session.rtc` shows how far each connect got.
 - Not supported: firmware installation.

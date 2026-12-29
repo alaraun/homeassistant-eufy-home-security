@@ -46,6 +46,7 @@ from . import (
     errors,
     history,
     homebase,
+    mac_address,
     mode_actions,
     preset_upload,
     quick_responses,
@@ -176,6 +177,7 @@ def _async_register_devices(
     serial prefix (``CloudDevice.model_id``, set for every model). ``sw_version`` is the
     cloud list's for a new row only; :func:`_async_track_firmware` keeps it at the
     station's report, which a reload with the station down must not undo.
+    No row is registered with its MAC address: ``mac_address`` adds it to the rows after.
     """
     device_registry = dr.async_get(hass)
 
@@ -379,7 +381,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     except AuthenticationError as err:
         # No password cached (the library raises without contacting the cloud), or
         # eufy rejected the cached one (the library drops it). Either way only the
-        # user can supply a new one: reauth, never a retry.
+        # user can supply a new one: reauth, never a retry. A sign-in eufy itself refused
+        # (HTTP 401) goes there too: it gave no session, so a retry would sign in again.
         raise errors.auth_failed(err) from err
     except (SessionReplacedError, RateLimitedError) as err:
         # Kicked out or throttled (a plain RateLimitedError too): show
@@ -413,6 +416,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         await eufy.async_discover(rescan_regions=runtime.take_rescan_at_setup(hass, entry.entry_id))
     except EufySecurityError as err:
         # No cached device list either (a cold cache): only now is the entry not ready.
+        # With the session refused too (SessionRejectedError) each retry asks for the list
+        # once on the kept session, and signs in no more than the library does (6 h).
         raise errors.cache_unavailable(err) from err
     errors.sync_no_devices_issue(hass, entry, (await eufy.async_cloud_status()).regions)
     errors.sync_skipped_devices_issues(hass, entry, eufy.skipped_devices)
@@ -769,6 +774,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     # tick can read it, and a setup that failed part way arms no probe. The 60 s first
     # delay keeps the probe's read out of setup.
     session_probe.async_start_session_probe(hass, entry)
+    mac_address.async_follow_device_list(hass, entry)
 
     @callback
     def _async_device_disabled(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:

@@ -54,11 +54,9 @@ from typing import TYPE_CHECKING, Any, override
 
 import probatio as vol
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
-from homeassistant.components.camera import (
-    Camera,
-    CameraEntityFeature,
-)
+from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.components.stream import Stream
+from homeassistant.components.stream.const import RECORDER_PROVIDER
 from homeassistant.core import (
     HassJob,
     HomeAssistant,
@@ -73,6 +71,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.util import dt as dt_util
 from PIL import Image, UnidentifiedImageError
 
 from eufy_home_security import (
@@ -106,6 +105,7 @@ from .const import (
     ATTR_DIRECTION,
     ATTR_DURATION,
     ATTR_IMAGE_UPDATED,
+    ATTR_LIVE_TAKEN_OVER_AT,
     ATTR_MAKE_DEFAULT,
     ATTR_MEDIA_CONTENT_ID,
     ATTR_PRESET,
@@ -611,7 +611,7 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
     _attr_brand = "eufy"
     _attr_frame_interval = CAMERA_FRAME_INTERVAL_SECONDS
     # A new value per still: history would store one attributes row per image.
-    _unrecorded_attributes = frozenset({ATTR_IMAGE_UPDATED})
+    _unrecorded_attributes = frozenset({ATTR_IMAGE_UPDATED, ATTR_LIVE_TAKEN_OVER_AT})
 
     def __init__(
         self,
@@ -627,6 +627,7 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         self._presets = presets
         # Set by stop_recording: ends the running record action's capture.
         self._record_stop: asyncio.Event | None = None
+        self._taken_over_at: datetime | None = None
         # Per instance, never at class scope: only a camera the library can open live
         # on its station advertises a stream, so Home Assistant never offers a live
         # view the library would refuse to open.
@@ -655,12 +656,14 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
 
     @override
     async def async_create_stream(self) -> Stream | None:
-        """The HLS stream, asked for by a viewer or a recording.
+        """The HLS stream, asked for by a viewer or by ``camera.record``.
 
-        Home Assistant keeps the stream, so only the first request reads the URL.
+        Home Assistant keeps the stream, so only the first request reads the URL. The
+        stream's outputs tell a viewer from a recording once it dials.
         """
-        streaming.stream_registry(self.hass).ask(self._serial)
-        return await super().async_create_stream()
+        stream = await super().async_create_stream()
+        streaming.stream_registry(self.hass).ask(self._serial, stream)
+        return stream
 
     async def async_capture_preset(self, preset: int) -> None:
         """The ``capture_preset`` action: start the preset capture and return at once.
@@ -822,6 +825,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
     async def async_added_to_hass(self) -> None:
         """Follow this camera's image changes and live viewers until the entity is removed."""
         await super().async_added_to_hass()
+        # Home Assistant read the URL to pick a WebRTC provider: no viewer asked.
+        streaming.stream_registry(self.hass).asked.pop(self._serial, None)
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
@@ -842,12 +847,15 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         )
 
     async def _async_on_taken_over(self) -> None:
-        """Another camera's view ended this one: stop the HLS worker.
+        """Another camera's view ends this one: say so to the card, stop the HLS worker.
 
-        Else it redials after its backoff, and a viewer who comes back meanwhile waits
-        that backoff out. The next request starts it again.
+        Else the worker redials after its backoff, and a viewer who comes back meanwhile
+        waits that backoff out. The next request starts it again. A running
+        ``camera.record`` keeps it: the stop would lose the file.
         """
-        if self.stream is not None:
+        self._taken_over_at = dt_util.utcnow()
+        self.async_write_ha_state()
+        if self.stream is not None and RECORDER_PROVIDER not in self.stream.outputs():
             await self.stream.stop()
 
     @callback
@@ -878,6 +886,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         attributes: dict[str, Any] = {}
         if (codec := self.coordinator.station.video_codec(self._serial)) is not None:
             attributes[ATTR_VIDEO_CODEC] = codec.value
+        if self._taken_over_at is not None:
+            attributes[ATTR_LIVE_TAKEN_OVER_AT] = self._taken_over_at.isoformat()
         attributes.update(self._manager.shown_image_attributes(self._serial))
         if (stored := self._manager.stored_time_for(self._serial)) is not None:
             attributes[ATTR_IMAGE_UPDATED] = stored.isoformat(timespec="milliseconds")

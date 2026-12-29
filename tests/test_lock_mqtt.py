@@ -30,6 +30,7 @@ from eufy_home_security import (
     LockStateSource,
     MissingDependencyError,
     SecurityEvent,
+    SessionRejectedError,
     SessionReplacedError,
 )
 from eufy_home_security.cloud.models import CloudDevice
@@ -444,8 +445,12 @@ async def test_a_command_while_the_account_serves_no_client_is_unreachable(
 
 @pytest.mark.parametrize(
     ("error", "route"),
-    [(AuthenticationError("refused"), "reauth"), (SessionReplacedError("replaced"), "issue")],
-    ids=["AuthenticationError", "SessionReplacedError"],
+    [
+        (AuthenticationError("refused"), "reauth"),
+        (SessionRejectedError("refused", code=401), "none"),
+        (SessionReplacedError("replaced"), "issue"),
+    ],
+    ids=["AuthenticationError", "SessionRejectedError", "SessionReplacedError"],
 )
 async def test_the_mqtt_accounts_cloud_errors_reach_reauth_or_the_repair(
     hass: HomeAssistant,

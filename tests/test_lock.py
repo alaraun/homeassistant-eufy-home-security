@@ -42,8 +42,8 @@ from custom_components.eufy_home_security.const import (
     LOCK_KEY,
 )
 
-# A synthetic serial on a real lock product prefix, paired to the fake HomeBase.
-LOCK_SN: Final = "T8500P0000000001"
+# A synthetic serial on a lock product the library has no command for, paired to the fake HomeBase.
+LOCK_SN: Final = "T8504P0000000001"
 LOCK_NAME: Final = "Front Door"
 LOCK_CHANNEL: Final = 1
 # The lock-state parameter of a lock behind a HomeBase (library guide, Locks).

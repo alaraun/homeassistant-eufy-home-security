@@ -46,11 +46,13 @@ from eufy_home_security import (
     IMAGE_SOURCES,
     MIN_STATION_SESSIONS,
     STATION_SESSION_LIMIT,
+    AuthenticationError,
     CloudApiError,
     EufySecurityError,
     ImageSource,
     KeyExchangeRefusedError,
     LoginChallengeError,
+    SessionRejectedError,
     SessionReplacedError,
     StorageError,
     async_forget_account,
@@ -103,6 +105,7 @@ from .const import (
     ERROR_INVALID_CAPTCHA,
     ERROR_INVALID_EMAIL,
     ERROR_INVALID_VERIFY_CODE,
+    ERROR_SESSION_REJECTED_KEPT,
     ERROR_SESSION_REPLACED,
     ISSUE_KEY_REJECTED,
     MAX_ALARM_TIMEOUT_MINUTES,
@@ -424,9 +427,18 @@ class _Ask:
     errors: dict[str, str]
 
 
-# What an answer or a picture fetch leads to: signed in (None), a challenge step to show
-# (_Ask), or the form error key for the source's own form (the held client is released).
-_Outcome = _Ask | str | None
+@dataclass(frozen=True)
+class _Kept:
+    """Signed in, but a new account's device list failed: show the credentials form with
+    ``error``, the client held. The same credentials then ask only for the list again."""
+
+    error: str
+
+
+# What an answer, a picture fetch or a device list leads to: signed in (None), a challenge
+# step to show (_Ask), the credentials form with the client held (_Kept), or the form error
+# key for the source's own form (the held client is released).
+_Outcome = _Ask | _Kept | str | None
 
 
 def _asked(
@@ -488,10 +500,12 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         self._take_over_pending = False
         # Whether this flow unloaded the entry, so a failed attempt reloads it.
         self._unloaded_entry = False
-        # A sign-in waiting for the two-step code, its client held open, and the
-        # e-mail of the account being added (the user step only).
+        # A sign-in waiting for the two-step code or a captcha, or for a device list eufy
+        # refused, its client held open; and the credentials of the account being added
+        # (the user step only), the password only while that client is held.
         self._pending: runtime.PendingVerification | None = None
         self._new_account: str | None = None
+        self._new_password: str | None = None
         self._new_country = ""
         # Whether an answer or a picture fetch is running on the held client, and
         # whether Home Assistant removed the flow (the dialog closed): a removal during
@@ -511,7 +525,9 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         spends from eufy's small login budget: an empty e-mail, an account already set up, and an
         address the library refuses (``ValueError``) build nothing or send nothing. A two-step
         verification code or a captcha challenge keeps the client open and moves to the code or
-        captcha step. Any other library error from the sign-in becomes a form error through
+        captcha step. A session eufy refuses right after the sign-in keeps the client open too:
+        the same credentials then ask only for the device list again (:meth:`_async_resubmit`).
+        Any other library error from the sign-in becomes a form error through
         ``errors.flow_error_key``; any other exception is a bug and propagates. The re-shown form
         suggests the e-mail as typed, never the password.
         """
@@ -524,6 +540,10 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             country = str(user_input.get(CONF_COUNTRY) or "")
             if not email:
                 form_errors[CONF_EMAIL] = ERROR_INVALID_EMAIL
+            elif (
+                again := await self._async_resubmit(email, user_input[CONF_PASSWORD], country)
+            ) is not None:
+                return again
             else:
                 await self.async_set_unique_id(email)
                 self._abort_if_unique_id_configured()
@@ -540,6 +560,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
                 else:
                     challenge: LoginChallengeError | None = None
                     step: str | None = None
+                    kept = False
                     try:
                         await eufy.async_login()
                         await eufy.async_discover()
@@ -550,31 +571,89 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
                         else:
                             form_errors["base"] = errors.flow_error_key(err)
                     except EufySecurityError as err:
-                        form_errors["base"] = errors.flow_error_key(err)
+                        # The dialog may close during the check: read _removed last.
+                        kept = (
+                            isinstance(err, SessionRejectedError)
+                            and await runtime.async_session_usable(eufy)
+                            and not self._removed
+                        )
+                        form_errors["base"] = (
+                            ERROR_SESSION_REJECTED_KEPT if kept else errors.flow_error_key(err)
+                        )
                     finally:
-                        if challenge is None:
+                        if challenge is None and not kept:
                             await eufy.async_close()
-                    if challenge is not None and step is not None:
+                    if challenge is not None or kept:
                         self._new_account = email
+                        self._new_password = user_input[CONF_PASSWORD]
                         self._new_country = country
+                    if challenge is not None and step is not None:
                         self._pending = runtime.PendingVerification.for_challenge(
                             eufy, challenge, reauthenticate_with=None, take_over=False
                         )
                         return self._challenge_form(_Ask(step, {}))
                     if not form_errors:
                         return self._create_account_entry(email, country)
-                    # No entry holds this account, so nothing else would ever forget
-                    # what the sign-in cached. Only after the close, which saves
-                    # the client's document. The hold-offs and the install identity
-                    # stay, so the login budget is not reset; and with no cached
-                    # session the next submit checks the typed password with eufy.
-                    await async_forget_account(
-                        runtime.cache_store(self.hass, email), keep_install_identity=True
-                    )
+                    if kept:
+                        self._pending = runtime.PendingVerification(eufy)
+                    else:
+                        # No entry holds this account, so nothing else would ever forget
+                        # what the sign-in cached. Only after the close, which saves
+                        # the client's document. The hold-offs and the install identity
+                        # stay, so the login budget is not reset; and with no cached
+                        # session the next submit checks the typed password with eufy.
+                        await async_forget_account(
+                            runtime.cache_store(self.hass, email), keep_install_identity=True
+                        )
             schema = self.add_suggested_values_to_schema(
                 CREDENTIALS_SCHEMA, {CONF_EMAIL: user_input[CONF_EMAIL], CONF_COUNTRY: country}
             )
         return self.async_show_form(step_id=STEP_USER, data_schema=schema, errors=form_errors)
+
+    async def _async_resubmit(
+        self, email: str, password: str, country: str
+    ) -> ConfigFlowResult | None:
+        """A submit of the credentials form while a refused session's client is held.
+
+        The same credentials ask only for the device list again, on that client, without a
+        sign-in; a second submit meanwhile shows the form and sends nothing. Other
+        credentials close and forget it, and None lets the user step sign in with them;
+        None too when no client is held.
+        """
+        pending = self._pending
+        if pending is None:
+            return None
+        if self._acting:
+            return self._new_account_form(ERROR_SESSION_REJECTED_KEPT)
+        if (email, password, country) == (
+            self._new_account,
+            self._new_password,
+            self._new_country,
+        ):
+            return await self._async_answer(lambda: self._async_list_devices(pending, again=True))
+        await self._async_forget_new_account()
+        if self._removed:
+            raise UnknownFlow  # closed meanwhile: no sign-in for it
+        return None
+
+    def _new_account_form(self, error: str) -> ConfigFlowResult:
+        """The credentials form with ``error``, for the account being added."""
+        return self.async_show_form(
+            step_id=STEP_USER,
+            data_schema=self.add_suggested_values_to_schema(
+                CREDENTIALS_SCHEMA,
+                {CONF_EMAIL: self._new_account, CONF_COUNTRY: self._new_country},
+            ),
+            errors={"base": error},
+        )
+
+    async def _async_forget_new_account(self) -> None:
+        """Close the held client, then forget what its sign-in cached: no entry holds it."""
+        email = self._new_account or ""
+        await self._async_release_pending()
+        await async_forget_account(
+            runtime.cache_store(self.hass, email), keep_install_identity=True
+        )
 
     def _create_account_entry(self, email: str, country: str) -> ConfigFlowResult:
         """The new account's entry; a login country the user picked becomes its option."""
@@ -905,11 +984,26 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             return errors.flow_error_key(err)
         if self.source != SOURCE_USER or self._removed:
             return None
+        return await self._async_list_devices(pending, again=False)
+
+    async def _async_list_devices(
+        self, pending: runtime.PendingVerification, *, again: bool
+    ) -> _Outcome:
+        """Fetch a signed-in new account's device list; ``again``: on a session eufy
+        refused before.
+
+        The sign-in is kept while its session is, when eufy refuses that session, and
+        ``again`` also on any failure that rejects no password (eufy not reached, a limit).
+        """
         try:
             await pending.eufy.async_discover()
         except LoginChallengeError as err:
             return _asked(pending, err, None)  # a further login scope asks
         except EufySecurityError as err:
+            refused = isinstance(err, SessionRejectedError)
+            keeps = refused or (again and not isinstance(err, AuthenticationError))
+            if keeps and await runtime.async_session_usable(pending.eufy):
+                return _Kept(ERROR_SESSION_REJECTED_KEPT if refused else errors.flow_error_key(err))
             return errors.flow_error_key(err)
         return None
 
@@ -968,25 +1062,18 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_answer_new_account(
         self, act: Callable[[], Awaitable[_Outcome]]
     ) -> ConfigFlowResult:
-        """Run ``act`` for the user step's challenge; once signed in, add the entry."""
-        email = self._new_account or ""
+        """Run ``act`` for a new account's held client; once its devices are listed, add
+        the entry."""
         outcome = await act()
         if isinstance(outcome, _Ask):
             return self._challenge_form(outcome)
-        await self._async_release_pending()
+        if isinstance(outcome, _Kept):
+            return self._new_account_form(outcome.error)
         if outcome is None:
-            return self._create_account_entry(email, self._new_country)
-        # As in the user step: no entry holds this account, so forget what was cached.
-        await async_forget_account(
-            runtime.cache_store(self.hass, email), keep_install_identity=True
-        )
-        return self.async_show_form(
-            step_id=STEP_USER,
-            data_schema=self.add_suggested_values_to_schema(
-                CREDENTIALS_SCHEMA, {CONF_EMAIL: email, CONF_COUNTRY: self._new_country}
-            ),
-            errors={"base": outcome},
-        )
+            await self._async_release_pending()
+            return self._create_account_entry(self._new_account or "", self._new_country)
+        await self._async_forget_new_account()
+        return self._new_account_form(outcome)
 
     async def _async_answer_entry(self, act: Callable[[], Awaitable[_Outcome]]) -> ConfigFlowResult:
         """Run ``act`` for a reauth or reconfigure challenge; success reloads the entry
@@ -1005,6 +1092,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             if isinstance(outcome, _Ask):
                 _LOGGER.debug("Sign-in from the %s flow: eufy asks %s", self.source, outcome.step)
                 return self._challenge_form(outcome)
+            assert not isinstance(outcome, _Kept)  # only a new account lists devices here
             await self._async_release_pending()
         _LOGGER.debug(
             "Challenge answer from the %s flow: %s",
@@ -1068,15 +1156,16 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self.async_step_reauth_confirm()
 
     async def _async_release_pending(self) -> None:
-        """Close the client held for the code; closing saves the account store."""
+        """Close the held client; closing saves the account store."""
         pending, self._pending = self._pending, None
+        self._new_password = None
         if pending is not None:
             await pending.async_close()
 
     @callback
     def async_remove(self) -> None:
-        """A flow left at the code or captcha step: close its client, then undo what the
-        step held.
+        """A flow left at the code or captcha step, or at the credentials form with a
+        refused session: close its client, then undo what the step held.
 
         Home Assistant calls this whenever the flow ends; after a finished sign-in
         nothing is pending. A new account's store is forgotten (no entry holds it); an
@@ -1098,6 +1187,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         aborts the entry's reauth flow, and the client must be closed then too.
         """
         pending, self._pending = self._pending, None
+        self._new_password = None
         if pending is None:
             return None
         entry: ConfigEntry | None = None
