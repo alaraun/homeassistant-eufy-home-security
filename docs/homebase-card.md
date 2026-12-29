@@ -166,7 +166,8 @@ devices of its own.
   HomeBase does not report it) is shown from there too. For these a change made in the eufy app shows a
   moment after the card is opened, else within the hour. Opening the card wakes no camera. It asks eufy at most
   once a minute per account, not counting a request that a reload of the integration cut off, and asks nothing
-  while the saved eufy session has run out or eufy is holding back requests.
+  while the saved eufy session has run out or eufy is holding back requests. It never signs in: when eufy no
+  longer accepts the saved session, the card keeps what it shows until the next hourly refresh.
 - The card needs an admin user for its websocket writes (the integration's rule).
 - A new custom mode gets the HomeBase's own starting table (cameras record and notify, sensors notify); change it
   in Devices after Set.

@@ -17,7 +17,7 @@
       },
       "reauth_confirm": {
         "title": "Enter the eufy password again",
-        "description": "eufy no longer accepts the saved sign-in for {account}: the password was rejected, none is saved, or eufy asks for a two-step verification code or a captcha. Enter the current password, and Home Assistant signs in to eufy once to check it.",
+        "description": "eufy no longer accepts the saved sign-in for {account}: the password was rejected, none is saved, eufy refused the sign-in or its session, or eufy asks for a two-step verification code or a captcha. Enter the current password, and Home Assistant signs in to eufy once to check it.",
         "data": {
           "password": "Password"
         },
@@ -85,8 +85,9 @@
       "invalid_auth": "eufy rejected the email or password; check both. Repeated failed sign-ins lock the account for 24 hours.",
       "login_limited": "eufy is temporarily refusing sign-ins for this account. Wait before trying again: each attempt restarts the wait, and repeated attempts can lock the account for 24 hours.",
       "session_replaced": "Another app, device or integration signed in with this account and eufy ended the earlier session. Close that other client or wait, then try again.",
-      "session_rejected": "eufy refused the sign-in without saying that the password is wrong. Wait a few hours, then try again: each submit is a new sign-in, counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
-      "session_rejected_kept": "eufy accepted the sign-in but then refused to list the devices. Wait a few minutes, then submit the same email, password and country: until 6 hours after that sign-in this asks only for the devices again, without a new sign-in. A change, or closing the dialog, makes the next submit a new sign-in, which counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
+      "login_refused": "eufy refused the sign-in without saying that the password is wrong. Wait a few hours, then try again: each submit is a new sign-in, counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
+      "session_rejected": "eufy accepted the sign-in but then refused the session it gave. Wait a few hours, then try again: each submit is a new sign-in, counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
+      "session_rejected_kept": "eufy accepted the sign-in but then refused to list the devices. Wait a few minutes, then submit the same email, password and country: for the first hours after that sign-in this asks only for the devices again, without a new sign-in. A change, or closing the dialog, makes the next submit a new sign-in, which counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
       "cannot_connect": "Home Assistant could not reach eufy. Check the internet connection and try again."
     },
     "abort": {
@@ -205,7 +206,7 @@
             },
             "data_description": {
               "country": "The country your eufy app signs in with (shown on its sign-in screen). eufy lists a device only under the country it was set up or shared under. Empty means Home Assistant's country. A change asks eufy once for the devices, which can cost a sign-in.",
-              "session_probe": "On by default. A minute after start and every 6 hours, one device-list read with the saved session: skipped while that session has run out, a sign-in only when eufy answers it as expired. When another app or device has ended Home Assistant's session, the repair then shows within that time. Off: noticed at the hourly device-list refresh, the next command that needs eufy or the next restart.",
+              "session_probe": "On by default. A minute after start and every 6 hours, one device-list read with the saved session: skipped while that session has run out, a sign-in only when eufy answers it as expired. A changed device list reloads the account. When another app or device has ended Home Assistant's session, the repair then shows within that time. Off: noticed at the hourly device-list refresh, the next command that needs eufy or the next restart.",
               "cloud_push": "Off by default. Needed for detections from a station that does not send them over the local network: a HomeBase 2, a camera without a HomeBase (such as a T8170 SoloCam) or a model not yet checked; a repair names each one. A HomeBase 3 sends its cameras' detections locally, and one that arrives both ways fires once. Home Assistant listens for eufy's push messages like the phone app, which keeps working. The messages pass through eufy's and Google's servers and can arrive late or not at all."
             }
           },
@@ -327,6 +328,21 @@
     "login_budget": {
       "title": "Home Assistant is holding back eufy sign-ins for {account}",
       "description": "Home Assistant has used its own limit of {budget} sign-ins per {window_hours} hours on the eufy cluster that serves the sign-in country {country} of the eufy account {account}; eufy itself refused nothing. The next sign-in is allowed after {time}. Local control of your HomeBase keeps working from the cached account. Every sign-in country on that cluster, extra countries included, counts against this limit. This notice clears at that time, or when Home Assistant next starts the integration without needing a sign-in."
+    },
+    "session_refused": {
+      "title": "eufy refuses Home Assistant's session for {account}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Sign in to eufy again with a new code",
+            "description": "eufy accepted the last sign-in of the eufy account {account}, code included, but refuses the session it gave. Home Assistant keeps that session, tries it again at each refresh and runs on from the saved account, so this can end by itself. It does not sign in again by itself, because eufy e-mails a new code at each sign-in of this account.\n\nContinue to open the sign-in dialog. Nothing is sent to eufy until you submit that dialog with the account's password: then eufy e-mails a new code, and the dialog asks for it. Wait until 6 hours after the last sign-in: Home Assistant sends at most 3 in 6 hours, and this one takes two, the password and the code. eufy allows only a few per day, and repeated failed ones lock the account for 24 hours. If eufy refuses the new session too, attach a debug log to an issue on GitHub.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          }
+        },
+        "abort": {
+          "sign_in_opened": "Go on in the sign-in dialog. If it does not open, or you close it, open this repair again. It goes once eufy accepts the sign-in.",
+          "entry_not_enabled": "The eufy account is disabled in Home Assistant or no longer set up. Enable it under Settings > Devices & services, then try again."
+        }
+      }
     },
     "key_rejected": {
       "title": "{station} rejects its key",

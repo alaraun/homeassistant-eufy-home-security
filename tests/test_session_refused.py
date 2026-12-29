@@ -24,19 +24,27 @@ from conftest import (
 from eufy_home_security import (
     AuthenticationError,
     CommunicationError,
+    DeviceListFetched,
+    DeviceListScopes,
+    DevicesChanged,
     EufySecurity,
+    EufySecurityError,
     LoginChallengeError,
     LoginNeed,
+    LoginRefusedError,
     LoginVerificationError,
     SessionCache,
     SessionRejectedError,
+    SessionReplacedError,
 )
 from eufy_home_security.cloud import const as cloud_const
 from eufy_home_security.testing import SYNTHETIC, FakeCloud
+from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
     SOURCE_USER,
     ConfigEntry,
+    ConfigEntryDisabler,
     ConfigEntryState,
 )
 from homeassistant.const import CONF_COUNTRY, CONF_EMAIL, CONF_PASSWORD
@@ -44,8 +52,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.eufy_home_security import errors, homebase, runtime
 from custom_components.eufy_home_security.const import (
@@ -59,7 +68,8 @@ _CODE = "123456"
 
 
 class Refusing:
-    """A cloud that accepts every sign-in and, while ``on``, refuses each device list."""
+    """A cloud that accepts every sign-in and, while ``on``, refuses its session: each device
+    list and each thing description."""
 
     def __init__(self, cloud: FakeCloud) -> None:
         self.cloud = cloud
@@ -80,6 +90,8 @@ class Refusing:
                 self.cloud.calls.append("devices")
                 raise self.error
             self.cloud.call_errors = [FakeCloud.refusal(401, 401, "gtoken not equal userid error")]
+        if path == cloud_const.THINGS_PATH and self.on:
+            self.cloud.things_errors = [FakeCloud.refusal(401, 401, "refused")]
         result = await self._real(path, payload)
         if self.two_step and path == cloud_const.LOGIN_PATH and not payload.get("verify_code"):
             return {**result, "fa_info": {"info": "use verify code for 2fa", "step": 26052}}
@@ -685,12 +697,12 @@ async def test_a_refused_sign_in_holds_no_client(
     fake_cloud.login_error = FakeCloud.refusal(401, 401, "refused")
 
     result = await _add(hass)
-    _assert_form(result, "session_rejected")
+    _assert_form(result, "login_refused")
     assert closed == [0]
     await _assert_forgotten(hass)
 
     result = await _submit(hass, result)
-    _assert_form(result, "session_rejected")
+    _assert_form(result, "login_refused")
     assert cloud_calls(fake_cloud) == ["login", "login"]
 
 
@@ -717,7 +729,7 @@ async def test_a_refused_sign_in_again_is_one_sign_in_and_the_entry_comes_back(
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "session_rejected"}
+    assert result["errors"] == {"base": "login_refused"}
     assert cloud_calls(fake_cloud) == ["login"]
     assert closed == [0, 1]
     assert entry.state is ConfigEntryState.LOADED
@@ -752,6 +764,576 @@ async def test_a_session_refused_after_signing_in_again_signs_in_no_more(
     assert _reauth_flows(hass) == []
     assert entry.state is ConfigEntryState.LOADED
     await _unload_all(hass)
+
+
+# ── a kept session no sign-in of the library's replaces ──────────────────────
+
+
+def _repair(hass: HomeAssistant, entry: ConfigEntry[Any]) -> ir.IssueEntry | None:
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, f"session_refused_{entry.entry_id}")
+    return issue if issue is not None and issue.active else None
+
+
+def _repair_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == errors.__name__ and record.levelno >= logging.WARNING
+    ]
+
+
+async def _finish_with_code(
+    hass: HomeAssistant, refusing: Refusing, flow_id: str, *, refuses: bool
+) -> None:
+    """Submit the open sign-in dialog with the account's password, then the e-mailed code;
+    ``refuses``: eufy then refuses the session that gave."""
+    reauth = hass.config_entries.flow.async_get(flow_id)["context"]["source"] == SOURCE_REAUTH
+    typed = {CONF_PASSWORD: SYNTHETIC.password} if reauth else {}
+    result = await hass.config_entries.flow.async_configure(flow_id, typed)
+    assert result["step_id"] == "verify_code"
+    refusing.on = refuses
+    result = await hass.config_entries.flow.async_configure(flow_id, {"verify_code": _CODE})
+    assert result["reason"] == ("reauth_successful" if reauth else "reconfigure_successful")
+
+
+async def _sign_in_with_code(
+    hass: HomeAssistant, refusing: Refusing, entry: MockConfigEntry
+) -> None:
+    """Leave the entry on a session of a code sign-in that eufy refuses."""
+    refusing.two_step = True
+    result = await entry.start_reconfigure_flow(hass)
+    await _finish_with_code(hass, refusing, result["flow_id"], refuses=True)
+    await hass.async_block_till_done()
+    assert refusing.logins == 2  # the password, then the code
+    assert refusing.cloud.calls.count("send_code") == 1
+
+
+async def _hours_later(hass: HomeAssistant, built: list[EufySecurity]) -> None:
+    """The sign-ins so far no longer count for the library's 3 in 6 hours."""
+    built[-1].cache.section("throttle").pop("logins", None)
+    await built[-1].cache.async_save()
+
+
+async def _open_fix(hass: HomeAssistant, entry: ConfigEntry[Any]) -> Any:
+    assert await async_setup_component(hass, "repairs", {})
+    return await repairs_flow_manager(hass).async_init(
+        DOMAIN, context={"issue_id": f"session_refused_{entry.entry_id}"}
+    )
+
+
+async def _confirm_fix(hass: HomeAssistant, entry: ConfigEntry[Any]) -> Any:
+    result = await _open_fix(hass, entry)
+    return await repairs_flow_manager(hass).async_configure(result["flow_id"], {})
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 0.05}])
+async def test_a_refused_session_of_a_code_sign_in_is_one_repair_until_eufy_accepts_a_call(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """However often the refresh, the check and the button fail: one repair, one line, no
+    sign-in, no code and no dialog."""
+    refusing.on = False
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await _sign_in_with_code(hass, refusing, entry)
+
+    await wait_until(lambda: refusing.lists >= 6)
+    await advance_to_poll(hass, 61)
+    await _button_pressed(hass, entry)
+    lists = refusing.lists
+    await wait_until(lambda: refusing.lists >= lists + 3)
+
+    issue = _repair(hass, entry)
+    assert issue is not None
+    assert issue.is_fixable
+    assert issue.data == {"entry_id": entry.entry_id}
+    assert SYNTHETIC.email not in str(issue.translation_placeholders)
+    (line,) = _repair_lines(caplog)
+    assert SYNTHETIC.email not in line
+    assert refusing.logins == 2
+    assert refusing.cloud.calls.count("send_code") == 1
+    assert _reauth_flows(hass) == []
+    assert entry.state is ConfigEntryState.LOADED
+
+    refusing.on = False
+    await wait_until(lambda: _repair(hass, entry) is None)
+    assert refusing.logins == 2
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+async def test_the_repair_outlives_a_reload_and_comes_back_after_a_restart(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    refusing.on = False
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await _sign_in_with_code(hass, refusing, entry)
+    await advance_to_poll(hass, 61)
+    await wait_until(lambda: _repair(hass, entry) is not None)
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert _repair(hass, entry) is not None
+
+    # Home Assistant does not keep the issue over a restart; the library's cache has the state.
+    await _unload_all(hass)
+    ir.async_delete_issue(hass, DOMAIN, f"session_refused_{entry.entry_id}")
+    assert await setup_entry(hass, entry)
+    assert _repair(hass, entry) is None
+    await advance_to_poll(hass, 61)
+    await wait_until(lambda: _repair(hass, entry) is not None)
+
+    assert refusing.logins == 2
+    assert _reauth_flows(hass) == []
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+async def test_a_setup_without_a_device_list_shows_the_repair_and_its_fix_signs_in(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    refusing.on = False
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await _sign_in_with_code(hass, refusing, entry)
+    await _unload_all(hass)
+    cache = await _cached(hass)
+    cache.section("devices").clear()
+    cache.section("cloud").pop("devices", None)
+    await cache.async_save()
+    ir.async_delete_issue(hass, DOMAIN, f"session_refused_{entry.entry_id}")
+    caplog.clear()
+
+    assert not await setup_entry(hass, entry)
+    assert _state(entry) is ConfigEntryState.SETUP_RETRY
+    assert _repair(hass, entry) is not None
+    lists = refusing.lists
+    for retry in range(1, 4):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=200))
+        await wait_until(lambda n=lists + retry: refusing.lists == n)
+        await wait_until(lambda: _state(entry) is ConfigEntryState.SETUP_RETRY)
+    assert _repair(hass, entry) is not None
+    assert len(_repair_lines(caplog)) == 1
+    assert (refusing.logins, _reauth_flows(hass)) == (2, [])
+
+    await _hours_later(hass, built_clients)
+    result = await _confirm_fix(hass, entry)
+    await _finish_with_code(hass, refusing, result["next_flow"][1], refuses=False)
+    await wait_until(lambda: _state(entry) is ConfigEntryState.LOADED)
+    assert _repair(hass, entry) is None
+    assert refusing.logins == 4
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+async def test_the_fix_opens_the_sign_in_dialog_and_costs_nothing_itself(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The repair goes with the user's sign-in, and comes back when eufy refuses that one's
+    session too."""
+    refusing.on = False
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await _sign_in_with_code(hass, refusing, entry)
+    await advance_to_poll(hass, 61)
+    await wait_until(lambda: _repair(hass, entry) is not None)
+    calls = list(refusing.cloud.calls)
+
+    form = await _open_fix(hass, entry)
+    assert (form["type"], form["step_id"]) == (FlowResultType.FORM, "confirm")
+    assert form["description_placeholders"]["docs_url"].endswith("#repair-session-refused")
+    assert SYNTHETIC.email not in str(form["description_placeholders"])
+    assert hass.config_entries.flow.async_progress() == []
+    fixed = await repairs_flow_manager(hass).async_configure(form["flow_id"], {})
+    assert (fixed["type"], fixed["reason"]) == (FlowResultType.ABORT, "sign_in_opened")
+    kind, flow_id = fixed["next_flow"]
+    assert kind == "config_flow"
+    (dialog,) = _reauth_flows(hass)
+    assert (dialog["flow_id"], dialog["step_id"]) == (flow_id, "reauth_confirm")
+    assert dialog["context"]["entry_id"] == entry.entry_id
+    assert dialog["context"]["unique_id"] == entry.unique_id
+    assert dialog["context"]["title_placeholders"] == {"name": entry.title}
+
+    # A second fix leads to the dialog that is open.
+    assert (await _confirm_fix(hass, entry))["next_flow"] == (kind, flow_id)
+    assert len(hass.config_entries.flow.async_progress()) == 1
+    assert refusing.cloud.calls == calls
+    assert _repair(hass, entry) is not None
+
+    await _hours_later(hass, built_clients)
+    await _finish_with_code(hass, refusing, flow_id, refuses=True)
+    assert _repair(hass, entry) is None
+    await hass.async_block_till_done()
+    assert refusing.logins == 4
+
+    await advance_to_poll(hass, 61)
+    await wait_until(lambda: _repair(hass, entry) is not None)
+    assert refusing.logins == 4
+    await _unload_all(hass)
+
+
+async def test_a_running_reauth_is_the_dialog_the_fix_leads_to(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    entry = await set_up_warm(hass, seed_warm_cache)
+    errors.route_cloud_error(hass, entry, AuthenticationError("rejected"))
+    await hass.async_block_till_done()
+    (reauth,) = _reauth_flows(hass)
+
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+    await hass.async_block_till_done()
+    result = await _confirm_fix(hass, entry)
+
+    assert result["next_flow"][1] == reauth["flow_id"]
+    assert len(hass.config_entries.flow.async_progress()) == 1
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+@pytest.mark.parametrize("later", ["running", "setup"])
+async def test_a_closed_dialog_of_the_fix_hides_no_later_sign_in(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    later: str,
+) -> None:
+    """The frontend leaves the dialog on the server when the user closes it; a sign-in that is
+    needed later must still show one."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+    await _confirm_fix(hass, entry)
+
+    if later == "running":
+        errors.route_cloud_error(hass, entry, LoginChallengeError("verify_code"))
+    else:
+        await _unload_all(hass)
+        await _forget_session(hass)
+        refusing.two_step = True
+        assert not await setup_entry(hass, entry)
+    await hass.async_block_till_done()
+
+    assert _repair(hass, entry) is None
+    assert len(_reauth_flows(hass)) == 1
+    if later == "running":
+        await _unload_all(hass)
+
+
+async def _finish_code_step(hass: HomeAssistant, flow_id: str) -> None:
+    result = await hass.config_entries.flow.async_configure(flow_id, {"verify_code": _CODE})
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
+
+
+async def _accepted(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """eufy answers the device list on the kept session."""
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+@pytest.mark.parametrize("dialog", ["opened", "failed_submit", "aborted"])
+@pytest.mark.parametrize("ends", ["accepted", "library_signs_in"])
+async def test_the_dialog_of_the_fix_goes_with_the_repair(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    dialog: str,
+    ends: str,
+) -> None:
+    """Its submit would be a sign-in, and a code, for a session that works."""
+    refusing.on = False
+    entry = await set_up_warm(hass, seed_warm_cache)
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+    flow_id = (await _confirm_fix(hass, entry))["next_flow"][1]
+    if dialog == "failed_submit":
+        refusing.cloud.login_error = CommunicationError("down")
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, {CONF_PASSWORD: SYNTHETIC.password}
+        )
+        assert (result["step_id"], result["errors"]) == (
+            "reauth_confirm",
+            {"base": "cannot_connect"},
+        )
+        await hass.async_block_till_done()
+        assert _state(entry) is ConfigEntryState.LOADED
+    if dialog == "aborted":
+        hass.config_entries.flow.async_abort(flow_id)
+    assert len(_reauth_flows(hass)) == (0 if dialog == "aborted" else 1)
+
+    if ends == "accepted":
+        await _accepted(hass, entry)
+    else:
+        errors.route_cloud_error(
+            hass, entry, SessionRejectedError("refused", code=401, next_login_in=60.0)
+        )
+
+    assert _repair(hass, entry) is None
+    assert _reauth_flows(hass) == []
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+@pytest.mark.parametrize("dialog", ["needed_before", "needed_after", "submitted"])
+async def test_a_dialog_the_repair_did_not_open_or_that_signs_in_stays(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    dialog: str,
+) -> None:
+    refusing.on = False
+    entry = await set_up_warm(hass, seed_warm_cache)
+    needed = AuthenticationError("rejected")
+    if dialog == "needed_before":
+        errors.route_cloud_error(hass, entry, needed)
+        await hass.async_block_till_done()
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+    flow_id = (await _confirm_fix(hass, entry))["next_flow"][1]
+    if dialog == "needed_after":
+        errors.route_cloud_error(hass, entry, needed)
+    if dialog == "submitted":
+        # A submit waits for the entry's setup, whose list can end the repair meanwhile.
+        refusing.two_step = True
+        async with entry.setup_lock:
+            submit = hass.async_create_task(
+                hass.config_entries.flow.async_configure(
+                    flow_id, {CONF_PASSWORD: SYNTHETIC.password}
+                )
+            )
+            await asyncio.sleep(0)
+            await entry.runtime_data.eufy.async_refresh_cloud_state()
+            assert _repair(hass, entry) is None
+        assert (await submit)["step_id"] == "verify_code"
+        await _finish_code_step(hass, flow_id)
+    else:
+        await _accepted(hass, entry)
+        assert [flow["flow_id"] for flow in _reauth_flows(hass)] == [flow_id]
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+async def test_a_failed_reconfigure_beside_the_dialog_of_the_fix_keeps_its_end(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    refusing.on = False
+    entry = await set_up_warm(hass, seed_warm_cache)
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+    await _confirm_fix(hass, entry)
+    menu = await entry.start_reconfigure_flow(hass)
+    refusing.cloud.login_error = CommunicationError("down")
+    menu = await hass.config_entries.flow.async_configure(menu["flow_id"], {})
+    assert menu["errors"] == {"base": "cannot_connect"}
+    hass.config_entries.flow.async_abort(menu["flow_id"])
+    await hass.async_block_till_done()
+
+    await _accepted(hass, entry)
+
+    assert _reauth_flows(hass) == []
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize(
+    ("error", "dialogs"),
+    [
+        (SessionRejectedError("refused", code=401, next_login_in=6 * 3600.0), 0),
+        (SessionRejectedError("refused", code=401, next_login_in=0.0), 0),
+        (LoginRefusedError("refused", code=401), 1),
+        (LoginRefusedError("refused", code=401, next_login_in=60.0), 1),
+        (LoginChallengeError("verify_code"), 1),
+        (SessionReplacedError("another client"), 0),
+    ],
+    ids=["waits", "due", "login_refused", "login_refused_waits", "challenge", "replaced"],
+)
+async def test_the_repair_is_only_for_a_session_nothing_replaces(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    error: EufySecurityError,
+    dialogs: int,
+) -> None:
+    """Another refusal raises none, and ends the one shown: the library signs in itself, the
+    sign-in dialog opens, or another repair takes over."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    errors.route_cloud_error(hass, entry, error)
+    await hass.async_block_till_done()
+    assert _repair(hass, entry) is None
+    assert len(_reauth_flows(hass)) == dialogs
+
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+    assert _repair(hass, entry) is not None
+    errors.route_cloud_error(hass, entry, error)
+    await hass.async_block_till_done()
+    assert _repair(hass, entry) is None
+    assert len(_reauth_flows(hass)) == dialogs
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+@pytest.mark.parametrize(
+    ("scopes", "shown"),
+    [
+        (DeviceListScopes(answered=("eu",), failed=("eu:CH",)), True),
+        (DeviceListScopes(answered=("eu",), not_asked=("eu:CH",)), True),
+        (DeviceListScopes(answered=("eu",), refused=("eu:CH",), suspended=("us",)), False),
+        (DeviceListScopes(answered=("eu", "eu:CH")), False),
+    ],
+    ids=["failed", "not_asked", "refused_country", "all"],
+)
+async def test_a_list_that_lacks_a_session_does_not_end_the_repair(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    scopes: DeviceListScopes,
+    shown: bool,
+) -> None:
+    """The session left out can be the refused one. A country eufy refused to sign in to has
+    no session, so it does not keep the repair."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+    eufy = entry.runtime_data.eufy
+
+    eufy.cloud.device_list_scopes = scopes
+    eufy._bus.emit(DeviceListFetched(left_out=scopes.left_out))
+
+    assert (_repair(hass, entry) is not None) is shown
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+async def test_only_a_fetched_list_ends_the_repair(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The scopes are the last list's: another event after the refusal says nothing."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    eufy = entry.runtime_data.eufy
+    await eufy.async_refresh_cloud_state()
+    assert eufy.device_list_scopes is not None
+    assert eufy.device_list_scopes.complete
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+
+    eufy._bus.emit(DevicesChanged(station_sn=SYNTHETIC.station_sn))
+    assert _repair(hass, entry) is not None
+    await hass.async_block_till_done()
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+async def test_a_sign_in_without_a_code_ends_the_repair(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    entry = await set_up_warm(hass, seed_warm_cache)
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["reason"] == "reconfigure_successful"
+    assert _repair(hass, entry) is None
+    await hass.async_block_till_done()
+    await _unload_all(hass)
+
+
+async def test_the_repair_of_an_entry_disabled_before_it_loads_is_not_listed(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Home Assistant unloads nothing then."""
+
+    async def refused(self: EufySecurity, **_kwargs: Any) -> None:
+        raise SessionRejectedError("refused", code=401)
+
+    entry = add_entry(hass)
+    seed_warm_cache()
+    monkeypatch.setattr(EufySecurity, "async_discover", refused)
+    assert not await setup_entry(hass, entry)
+    assert _state(entry) is ConfigEntryState.SETUP_RETRY
+    issue = _repair(hass, entry)
+    assert issue is not None
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+
+    assert ir.async_get(hass).async_is_hidden(issue)
+
+
+@pytest.mark.parametrize("gone", ["disabled", "removed"])
+async def test_the_repair_goes_with_the_entry(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    gone: str,
+) -> None:
+    entry = await set_up_warm(hass, seed_warm_cache)
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+    form = await _open_fix(hass, entry)
+
+    if gone == "disabled":
+        await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    else:
+        await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert _repair(hass, entry) is None
+    result = await repairs_flow_manager(hass).async_configure(form["flow_id"], {})
+    assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "entry_not_enabled")
+    assert hass.config_entries.flow.async_progress() == []
+
+
+def test_the_repair_says_what_its_sign_in_costs() -> None:
+    issue = json.loads((_COMPONENT / "strings.json").read_text())["issues"]["session_refused"]
+    text = issue["fix_flow"]["step"]["confirm"]["description"]
+    assert (cloud_const.LOGIN_BUDGET, cloud_const.LOGIN_BUDGET_WINDOW_SECONDS) == (3, 6 * 3600)
+    for fact in (
+        "e-mails a new code",
+        "Nothing is sent to eufy until you submit",
+        "until 6 hours after the last sign-in",
+        "at most 3 in 6 hours",
+    ):
+        assert fact in text, fact
+
+
+async def test_a_code_asked_at_setup_ends_the_repair(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The kept session ran out: the reload's sign-in opens the re-authentication dialog."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    errors.route_cloud_error(hass, entry, SessionRejectedError("refused", code=401))
+    await _unload_all(hass)
+    await _forget_session(hass)
+    refusing.two_step = True
+
+    assert not await setup_entry(hass, entry)
+    await hass.async_block_till_done()
+
+    assert _repair(hass, entry) is None
+    assert len(_reauth_flows(hass)) == 1
+    assert refusing.logins == 1
 
 
 # ── texts ────────────────────────────────────────────────────────────────────
@@ -845,15 +1427,19 @@ async def test_a_held_sign_in_never_shows_the_typed_password(
 @pytest.mark.parametrize("name", ["strings.json", "translations/en.json"])
 def test_the_texts_say_what_the_next_submit_costs(name: str) -> None:
     texts = json.loads((_COMPONENT / name).read_text())["config"]["error"]
-    for key in ("session_rejected", "session_rejected_kept"):
+    for key in ("login_refused", "session_rejected", "session_rejected_kept"):
         for fact in ("new sign-in", "may send a new code", "twice", "debug log", "GitHub"):
             assert fact in texts[key], (key, fact)
-    assert "each submit is a new sign-in" in texts["session_rejected"]
-    assert cloud_const.UNTRIED_SESSION_SECONDS == 6 * 3600  # the hours the second text names
+    for key in ("login_refused", "session_rejected"):
+        assert "each submit is a new sign-in" in texts[key]
+    assert "refused the sign-in" in texts["login_refused"]
+    assert "accepted the sign-in" in texts["session_rejected"]
+    # The first of the library's waits, and the shortest: "the first hours" are within it.
+    assert cloud_const.UNTRIED_SESSION_SECONDS == 6 * 3600
     for fact in (
         "eufy accepted the sign-in",
         "same email, password and country",
-        "until 6 hours after that sign-in",
+        "for the first hours after that sign-in",
         "without a new sign-in",
         "closing the dialog",
     ):

@@ -20,6 +20,7 @@ from eufy_home_security import (
     KeyRejectedError,
     LoginChallengeError,
     LoginLimitedError,
+    LoginRefusedError,
     LoginVerificationError,
     RateLimitedError,
     RefreshCooldownError,
@@ -157,6 +158,7 @@ async def test_library_errors_are_form_errors(
     [
         (LoginChallengeError("captcha"), "login_challenge"),
         (LoginChallengeError("verify_code"), "login_challenge"),
+        (LoginRefusedError("refused", code=401), "login_refused"),
         (SessionRejectedError("refused again", code=401), "session_rejected"),
         (LoginVerificationError("code answer refused", code=401), "verification_refused"),
         (AuthenticationError("rejected"), "invalid_auth"),

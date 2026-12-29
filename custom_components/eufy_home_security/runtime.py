@@ -407,9 +407,8 @@ def apply_session_budget(entry: EufyConfigEntry, budget: int) -> None:
 async def async_session_usable(eufy: EufySecurity) -> bool:
     """Whether every login scope in use has a session, so the next call needs no sign-in.
 
-    Tells the two refusals of a ``SessionRejectedError`` apart: eufy refused a session it
-    had just given (the library keeps it: True), or answered the sign-in itself that way
-    (there is none: False, and the next call would sign in). Reads the cache only.
+    After a failed device list: whether the same call can be repeated without a sign-in.
+    Reads the cache only.
     """
     return (await eufy.async_cloud_status()).login_need is LoginNeed.NONE
 
