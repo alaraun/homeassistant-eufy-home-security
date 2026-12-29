@@ -28,7 +28,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, and live view of the cameras behind a HomeBase Professional S1, NVR or MindBase, one per station at a time (three behind an NVR S4); a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, without sound, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. Users report a HomeBase Professional S1 working; live view behind it and the other stations are not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, and live view of the cameras behind a HomeBase Professional S1, NVR or MindBase, one per station at a time; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, without sound, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. Users report a HomeBase Professional S1 working; live view behind it and the other stations are not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -1141,21 +1141,22 @@ models.
   HomeBase](#live-view-over-webrtc-behind-a-homebase): no sound, not authenticated, only
   partly encrypted, with the same waits. A call refused with 480 also ends the station's
   own link, which comes back by itself.
-- One camera per station is live at a time, three behind an NVR S4 (T8N00), and the camera
-  a viewer opened last wins: opening one more ends the view opened first. A player that reconnects by itself
-  does not take the station back; open the camera again for that. While no further view
-  fits, another camera's clip recording is refused with a message, and its
+- One camera per station is live at a time, and the camera a viewer opened last wins:
+  opening another camera ends the view that is open. A player that reconnects by itself
+  does not take the station back; open the camera again for that. While one camera's view
+  is open, another camera's clip recording is refused with a message, and its
   **Capture live image** keeps the image shown. Several viewers of one camera share its
   view. A view asked while another camera's live image is being taken waits for that
   image. Right after a view closes, the station can refuse the next one for a moment.
 - <a id="all-cameras-and-single-lenses"></a>**All cameras and single lenses**, behind an NVR
-  S4 (T8N00) only. **All cameras** on the recorder shows up to 16 cameras in one picture the
-  recorder composes, without sound; a two-lens camera shows its fixed lens there. With
-  **Two-lens cameras** on **Split** or **Both**, a camera with a fixed and a moving lens
+  S4 (T8N00). **All cameras** on the recorder shows up to 16 cameras in one picture the
+  recorder composes, without sound. A HomeBase Professional S1, an NVR E5 or a MindBase gets
+  both too, All cameras only with two or three cameras; nobody has tested them there. A
+  two-lens camera shows its fixed lens in All cameras. With **Two-lens cameras** on **Split** or **Both**, a camera with a fixed and a moving lens
   also gets **Fixed lens** and **Moving lens**. Split hides the combined camera, which keeps
   its detections, images and recordings.
-  - Each of these is one live view of the recorder when watched. A T8N00 took four at once in
-    a test; Home Assistant opens three at most, and **All cameras** counts as one of them.
+  - Each of these is one live view of the recorder when watched: opening one ends the view
+    that is open, as opening another camera does.
   - Their picture is a frame of their own live view, taken when someone opens it. Where no
     camera in the view has a battery, it is also taken hourly while nobody watches a camera,
     which opens the view for a few seconds.

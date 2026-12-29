@@ -11,6 +11,7 @@ import asyncio
 import io
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Final
 from urllib.parse import urlparse
 
@@ -31,12 +32,13 @@ from eufy_home_security.testing.rtc_media import FakeLiveDevice
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.camera import async_get_image, async_get_stream_source
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from PIL import Image
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.eufy_home_security import camera as camera_platform
-from custom_components.eufy_home_security import streaming
+from custom_components.eufy_home_security import detections, streaming
 from custom_components.eufy_home_security.const import (
     CAMERA_GRID_KEY,
     CAMERA_KEY,
@@ -47,7 +49,7 @@ from custom_components.eufy_home_security.const import (
     LensViewsMode,
 )
 
-if not hasattr(Station, "has_live_grid"):
+if not hasattr(Station, "live_grid_cameras"):
     pytest.skip("needs the library's live grid", allow_module_level=True)
 
 NVR_SN: Final = "T8N00P4000000001"
@@ -186,8 +188,8 @@ async def test_each_view_opens_its_own_layout(
     seed_warm_cache: Callable[..., None],
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
-    """A lens camera asks for its lens, All cameras for the recorder's cameras in order; the
-    three are live together."""
+    """A lens camera asks for its lens, All cameras for the recorder's cameras in order.
+    (An earlier view that had to yield may ask again.)"""
     asked: list[Any] = []
     open_live, open_grid = Station.async_open_live, Station.async_open_live_grid
 
@@ -221,13 +223,34 @@ async def test_each_view_opens_its_own_layout(
             assert response.status == 200
             assert (await response.content.readexactly(188))[0] == 0x47
             responses.append(response)
-    assert asked == [
+    assert list(dict.fromkeys(asked)) == [
         (CAMERA_SN, LensView.MAIN),
         (CAMERA_SN, LensView.SUB),
         (CAMERA_SN, OTHER_SN),
     ]
     for response in responses:
         response.close()
+    await _unload(hass, entry)
+
+
+async def test_the_other_actions_belong_to_the_cameras_own_entity(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """All cameras and the lens cameras refuse presets and recording with a message."""
+    entry = await set_up_warm(hass, seed_warm_cache, options=_options(LensViewsMode.SPLIT))
+    await wait_until(lambda: _row(hass, CAMERA_SN, LENS_KEYS[1]) is not None)
+    for serial, key in ((CAMERA_SN, LENS_KEYS[0]), (NVR_SN, CAMERA_GRID_KEY)):
+        target = {"entity_id": entity_id_for(hass, CAMERA_DOMAIN, serial, key)}
+        for action, data in (
+            ("pan_tilt", {"direction": "left"}),
+            ("zoom", {"direction": "in"}),
+            ("goto_preset", {"preset": 1}),
+            ("record", {}),
+        ):
+            with pytest.raises(ServiceValidationError):
+                await hass.services.async_call(DOMAIN, action, data, blocking=True, target=target)
     await _unload(hass, entry)
 
 
@@ -315,6 +338,20 @@ def _colour(data: bytes, at: tuple[int, int]) -> str:
     with Image.open(io.BytesIO(data)) as image:
         red, _green, blue = image.convert("RGB").getpixel(at)  # type: ignore[misc]
     return "red" if red > 200 else "blue" if blue > 200 else "black"
+
+
+@pytest.mark.parametrize(("size", "shown"), [(0, 0), (2, 0), (3, 3), (16, 3)])
+def test_all_cameras_needs_a_grid_that_holds_every_camera(
+    monkeypatch: pytest.MonkeyPatch, size: int, shown: int
+) -> None:
+    """A recorder whose picture holds fewer cameras than it has gets no All cameras."""
+    serials = dict.fromkeys(("A", "B", "C"))
+    module = detections
+    monkeypatch.setattr(module, "paired_device_kinds", lambda station: serials)
+    monkeypatch.setattr(module, "has_detection_entities", lambda kind: True)
+    monkeypatch.setattr(module, "has_live_stream", lambda station, serial: True)
+    station: Any = SimpleNamespace(live_grid_cameras=size)
+    assert module.grid_cameras(station) == tuple(serials)[:shown]
 
 
 def test_a_stacked_still_is_cut_to_the_lens() -> None:

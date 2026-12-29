@@ -408,6 +408,30 @@ class _ExtraLiveView(Camera):
     _still: bytes | None = None
     _still_at: float = 0.0
     _taking = False
+    # Set at the entity's removal: a read still waiting then takes no picture.
+    _removed = False
+
+    async def async_pan_tilt(self, direction: str) -> None:
+        """The ``pan_tilt`` action: refused; the camera's own entity turns it."""
+        raise errors.pan_tilt_unsupported()
+
+    async def _refuse_pan_tilt(self, **_: Any) -> ServiceResponse:
+        """The preset actions belong to the camera's own entity."""
+        raise errors.pan_tilt_unsupported()
+
+    async def async_zoom(self, direction: str) -> None:
+        """The ``zoom`` action: refused; the camera's own entity zooms."""
+        raise errors.zoom_unsupported()
+
+    async_capture_preset = async_goto_preset = _refuse_pan_tilt
+    async_save_preset = async_delete_preset = _refuse_pan_tilt
+
+    async def async_record(self, duration: int | None = None) -> ServiceResponse:
+        """The ``record`` action: refused; the camera's own entity records."""
+        raise errors.recording_unsupported()
+
+    async def async_stop_recording(self) -> None:
+        """The ``stop_recording`` action: nothing records here."""
 
     def _still_path(self) -> Path:
         return Path(self.hass.config.cache_path(f"{DOMAIN}_views")) / f"{self._key}.jpg"
@@ -442,7 +466,7 @@ class _ExtraLiveView(Camera):
                     if not registry.watching:
                         break
                     await asyncio.sleep(0.5)
-                if not self.available or (registry.watching and not viewed):
+                if self._removed or not self.available or (registry.watching and not viewed):
                     return
                 if viewed and not registry.watched(self._key):
                     return
@@ -456,7 +480,8 @@ class _ExtraLiveView(Camera):
             _LOGGER.debug("No still of a live view: %s", type(err).__name__)
         finally:
             self._taking = False
-            self._async_on_streaming()
+            if not self._removed:
+                self._async_on_streaming()
 
     @override
     async def stream_source(self) -> str | None:
@@ -474,6 +499,8 @@ class _ExtraLiveView(Camera):
     async def async_added_to_hass(self) -> None:
         """Follow the view's viewers and keep its still fresh until the entity is removed."""
         await super().async_added_to_hass()
+        self._removed = False
+        self.async_on_remove(lambda: setattr(self, "_removed", True))
         if (kept := await self.hass.async_add_executor_job(self._read_still)) is not None:
             self._still, self._still_at = kept
         if self._wired():
