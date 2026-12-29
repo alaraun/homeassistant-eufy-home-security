@@ -1157,9 +1157,9 @@ models. Sound and Talk over WebRTC are not tested on hardware.
   shows no image, and **Refresh event image** shows the newest event's thumbnail whatever
   **Event image** is set to.
 - On such a camera, doorbell or video lock on its own each detection wakes the device for
-  a live picture, which costs battery, as on [any camera without a
-  HomeBase](#camera-images). **Event image** on "Thumbnail only" takes no live picture.
-  Over WebRTC the picture is the first one the live call gives, not the full size.
+  a picture, which costs battery, as on [any camera without a HomeBase](#camera-images).
+  With **Event image** on "Thumbnail only" it takes no live picture, but the device still
+  wakes for the thumbnail. Over WebRTC Home Assistant does not wait for the full size.
 - Detections of its cameras need [Cloud push](#cloud-push): the library has no proof
   the station sends them locally, and the repair **eufy detections need cloud push**
   says so.

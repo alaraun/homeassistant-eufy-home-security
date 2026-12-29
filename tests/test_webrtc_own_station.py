@@ -38,6 +38,7 @@ from custom_components.eufy_home_security.const import (
     CONF_LIVE_SNAPSHOT,
     CONF_WEBRTC_STATIONS,
 )
+from custom_components.eufy_home_security.snapshots import StillSource
 
 CHANNEL: Final = 2
 _TALK: Final = "eufy_home_security/talkback"
@@ -244,4 +245,6 @@ async def test_a_detection_takes_one_live_picture_unless_thumbnail_only(
     async with asyncio.timeout(20):
         await wait_until(lambda: not data.snapshots.busy)
     assert _opens(live_device) == opens
+    shown = data.snapshots.source_for(door.serial)
+    assert shown is (StillSource.DETECTION_LIVE if opens else None)
     assert await hass.config_entries.async_unload(entry.entry_id)

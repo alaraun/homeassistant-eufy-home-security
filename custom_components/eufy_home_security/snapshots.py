@@ -87,6 +87,7 @@ only decides what Home Assistant shows, and when it asks:
   camera keeps only its newest pending event: a burst of detections costs one fetch.
   Live images on a WebRTC live call (:func:`over_webrtc`) use no session and may take
   minutes: they run one at a time in the station's own WebRTC lane, beside that worker.
+  A standalone camera's detection picture stays with the worker.
 - **On demand.** A camera's "Capture live image" button asks for one live keyframe
   (``Station.async_camera_image`` with ``ImageSource.LIVE``), which wakes a battery
   camera: the first keyframe, or with the full-resolution option the largest once the
@@ -508,7 +509,8 @@ _REFRESH_JOB: Final = "refresh"
 _ACTIVITY_JOB: Final = "activity_recording"
 _STANDALONE_JOB: Final = "standalone_event"
 _STANDALONE_LIVE_JOB: Final = "standalone_live"
-# The jobs that take a live image, on a WebRTC live call where the camera streams there.
+# The jobs that run in the WebRTC lane where the camera streams on a WebRTC live call; a
+# standalone camera's detection picture (_STANDALONE_LIVE_JOB) does not.
 _LIVE_IMAGE_JOBS: Final = frozenset({_LIVE_JOB, _CAPTURE_JOB})
 # The library's RecordNotFoundError text for a standalone still the camera has not
 # written yet (retry later), as against one a later detection replaced (give up).
