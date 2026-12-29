@@ -1737,7 +1737,7 @@ class EufyCameraCard extends HTMLElement {
     if (this._live) { this._live.continuous = continuous; this._live.until = continuous ? null : Date.now() + this._liveSeconds() * 1000; this.render(); return; }
     this._view = null;
     this._lactDrop();
-    this._live = { continuous, until: continuous ? null : Date.now() + this._liveSeconds() * 1000, started: Date.now(), video: false, muted: true, hlsTries: 0 };
+    this._live = { continuous, until: continuous ? null : Date.now() + this._liveSeconds() * 1000, started: Date.now(), video: false, muted: true, hlsTries: 0, lost: this._takenOver() };
     const L = this._live;
     this._tickT = setInterval(() => this._tick(), 1000);
     this.render();
@@ -2022,11 +2022,18 @@ class EufyCameraCard extends HTMLElement {
     if (this.content) this.render();
   }
 
+  // When another camera of the station last ended this camera's view: asking again would end that camera's
+  _takenOver() {
+    const st = this._st(this._config.entity);
+    return (st && st.attributes.live_taken_over_at) || null;
+  }
+
   // Once a second while live: the countdown in place, the end, the start timeout
   _tick() {
     const L = this._live;
     if (!L) return;
-    const now = Date.now();
+    const now = Date.now(), lost = this._takenOver();
+    if (lost && lost !== L.lost) { this._stop('Another camera of this station was opened'); return; }
     if (L.until && now >= L.until) { this._stop(''); return; }
     if (!L.video && now - L.started > START_TIMEOUT_MS) { this._stop('No picture from the camera'); return; }
     const txt = L.until ? mmss(Math.ceil((L.until - now) / 1000)) : '∞';
