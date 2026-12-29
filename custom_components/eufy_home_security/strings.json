@@ -217,7 +217,7 @@
             },
             "data_description": {
               "extra_countries": "Empty by default. eufy lists a home shared with this account only to a sign-in with the country of the account that shared it. Add that country when it differs from the sign-in country. A change asks eufy once for the devices under every country.",
-              "scan_regions": "Off by default. A sign-in country that listed no devices is not asked again. On: every device list asks each of them (Refresh device list, the session check, the hourly refresh), so a device added later shows up; asking one whose session has run out signs in to it."
+              "scan_regions": "Off by default. A sign-in country that listed no devices is not asked again. On: every device list asks each of them (Refresh device list, the session check, the hourly refresh, opening the HomeBase card of some cameras without a HomeBase), so a device added later shows up. Asking one whose session has run out signs in to it; the session check and the card's fetch are skipped instead."
             }
           },
           "experimental": {

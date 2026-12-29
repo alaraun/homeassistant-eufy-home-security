@@ -51,14 +51,14 @@ shows or what the user must be told:
 - ``DevicesChanged`` and ``StationsChanged`` schedule one reload of the entry on a later
   loop turn (``async_reload_soon``): every device and entity is keyed by serial, so the
   entry is built again from the new list. The event is emitted inside the library's
-  discover or its hourly cloud-state refresh (``DevicesChanged`` only), and a reload
+  discover or its cloud-state refresh (``DevicesChanged`` only), and a reload
   started there would close the client under it. Nothing here refreshes the list: that
-  is a cloud call, made by the account's "Refresh device list" button and the library's
-  own hourly refresh (which reuses the saved session and signs in only when it has run
-  out or eufy no longer accepts it), since eufy locks the account for 24 h after
-  repeated sign-ins. ``DevicesChanged`` also names a device whose listed firmware
-  changed (a lock no station serves under its own serial), so the reload decides every
-  firmware-dependent entity again.
+  is a cloud call, made by the account's "Refresh device list" button, an opened HomeBase
+  card (``homebase.py``) and the library's own hourly refresh (which reuses the saved
+  session and signs in only when it has run out or eufy no longer accepts it), since eufy
+  locks the account for 24 h after repeated sign-ins. ``DevicesChanged`` also names a
+  device whose listed firmware changed (a lock no station serves under its own serial), so
+  the reload decides every firmware-dependent entity again.
 - ``SecurityEvent`` goes through the dispatcher, never the coordinator, to the entities
   of the device it names when one consumes it (``detections.device_event_consumed``; a
   sound or crying only where setup built its sensor, ``sound_detection_keys``) and the

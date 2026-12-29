@@ -152,10 +152,12 @@ location /api/hls/ {
   is empty). By itself it signs in only when the saved session of a eufy region it uses
   has run out or eufy no longer accepts it (at a start, the hourly refresh, the session
   check, or a command or card action that needs eufy, such as a station's or a lock's
-  key). When eufy no longer accepts the session it signs in once more for that request,
-  never in a retry loop. It sends no sign-in while eufy is refusing them or after 3 in 6
-  hours on one eufy cloud ([repairs](troubleshooting.md#repair-login-budget)), and none
-  by itself after another client ended its session or eufy rejected the saved password.
+  key). The session check and the fetch when a [HomeBase card](homebase-card.md#limits)
+  opens are skipped while a session has run out. When eufy no longer accepts the session
+  it signs in once more for that request, never in a retry loop. It sends no sign-in
+  while eufy is refusing them or after 3 in 6 hours on one eufy cloud
+  ([repairs](troubleshooting.md#repair-login-budget)), and none by itself after another
+  client ended its session or eufy rejected the saved password.
 - An account with two-step verification asks for a code at each new sign-in. eufy sends
   it by e-mail, and the setup, re-authentication and **Reconfigure** dialogs ask for it
   after the password. The session is saved; a restart signs in again only once it has
@@ -199,9 +201,11 @@ location /api/hls/ {
   for devices under every sign-in country on each refresh** is on and **Refresh device
   list** is pressed.
 - With that option on, every device list Home Assistant fetches asks every scope:
-  **Refresh device list**, the session check, the hourly refresh, and the fetch at each
-  start of an account with a station reached on demand or a lock no station serves. A
-  scope whose session has run out costs a sign-in.
+  **Refresh device list**, the session check, the hourly refresh, the fetch when the
+  [HomeBase card](homebase-card.md#limits) of some cameras without a HomeBase opens, and
+  the fetch at each start of an account with a station reached on demand or a lock no
+  station serves. A scope whose session has run out costs a sign-in, except at the
+  session check and a card's fetch, which are then skipped.
 - When no scope lists any device, the repair issue **No eufy devices found** shows;
   see [troubleshooting.md](troubleshooting.md#repair-issues).
 

@@ -24,10 +24,12 @@ from eufy_home_security import (
     LiveCallBusyError,
     Station,
     UnsupportedError,
+    ValueSource,
     VideoCodec,
     entity_unique_id,
     redact_serial,
 )
+from eufy_home_security.models import STATION_CHANNEL
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from eufy_home_security.testing.cloud import camera_device, station_device
 from eufy_home_security.testing.rtc import LICENSE, FakeRtcStation
@@ -52,12 +54,14 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
-from pytest_homeassistant.typing import ClientSessionGenerator
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
+from stored_tables import PRO_AWAY_TABLE_PARAM, stored_away_table
 
-from custom_components.eufy_home_security import errors, runtime
+from custom_components.eufy_home_security import errors, homebase, runtime
 from custom_components.eufy_home_security.const import (
     CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
@@ -152,6 +156,42 @@ def media_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
 
 def _skip_issue(hass: HomeAssistant, entry_id: str, key: str) -> ir.IssueEntry | None:
     return errors.case_issue(hass, errors.skipped_devices_issue_base(entry_id, key))
+
+
+async def test_a_station_that_reports_its_mode_tables_asks_eufy_for_none(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_rtc: FakeRtcStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A HomeBase Professional S1 stores its tables itself: opening its card fetches no
+    device list, also while eufy lists another table for it."""
+    fake_rtc.station.params[STATION_CHANNEL][PRO_AWAY_TABLE_PARAM] = stored_away_table(9)
+    fake_cloud.set_station_params(RTC_STATION_SN, {PRO_AWAY_TABLE_PARAM: stored_away_table(1)})
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True})
+    station = entry.runtime_data.coordinators[RTC_STATION_SN].station
+    await wait_until(
+        lambda: (
+            station.config is not None
+            and station.config.sources.get("mode_tables.away") is ValueSource.P2P
+        )
+    )
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, RTC_STATION_SN), entry.entry_id
+    )
+    assert device is not None
+    fake_cloud.calls.clear()
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": homebase.WS_HOMEBASE_SUBSCRIBE, "device_id": device.id})
+    assert (await client.receive_json())["success"]
+    payload = (await client.receive_json())["event"]
+
+    assert payload["sources"]["mode_tables.away"] == "p2p"
+    assert entry.runtime_data.card_refresh is None
+    assert "devices" not in {call.partition("@")[0] for call in fake_cloud.calls}
 
 
 async def test_with_the_option_on_the_station_gets_its_panel_and_streaming_cameras(
