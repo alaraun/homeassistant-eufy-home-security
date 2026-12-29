@@ -147,6 +147,9 @@ SESSION_PROBE_FIRST_DELAY_SECONDS: Final = 60
 # Four reads a day, next to the library's own 24 hourly ones. Not user-tunable: nobody
 # is invited to a one-minute probe.
 SESSION_PROBE_INTERVAL_SECONDS: Final = 6 * 60 * 60
+# How often the devices' MAC addresses are taken from the library's device list, which it
+# fetches hourly (mac_address.py). Asks nothing of the cloud.
+MAC_SYNC_INTERVAL_SECONDS: Final = 5 * 60
 # The options flow's only step. Deliberately not named ``STEP_*``: every ``STEP_``
 # constant is looked up under ``config.step`` by tests/test_packaging.py, and this
 # step lives under ``options.step``.

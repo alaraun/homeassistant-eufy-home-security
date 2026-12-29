@@ -437,6 +437,46 @@ async def test_a_station_less_lock_is_a_lock_on_a_device_of_its_own(
     assert len(accounts) == 1  # the same lock: no reload
 
 
+async def test_a_station_less_lock_shows_its_mac_address_in_each_account_that_has_its_row(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """The lock's device carries the address the device list names. A second account that
+    lists the lock and has a device for it from before shows the address there too: two
+    devices, each with its own name."""
+    del accounts
+    lock = {**wifi_lock(), "wifi_mac": "02000000A001"}
+    connections = {(dr.CONNECTION_NETWORK_MAC, "02:00:00:00:a0:01")}
+    registry = dr.async_get(hass)
+    owner = await set_up_account(
+        hass, hass_storage, clouds, lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, lock)
+    )
+    await press_refresh(hass, owner)
+    first = registry.async_get_device_by_identifier((DOMAIN, LOCK_SN), owner.entry_id)
+    assert first is not None
+    assert first.connections == connections
+
+    seed_account(
+        hass_storage, clouds, lock_cloud(SYNTHETIC.account_id, MEMBER_ID, lock), MEMBER_EMAIL
+    )
+    member = add_entry(hass, email=MEMBER_EMAIL)
+    earlier = registry.async_get_or_create(
+        config_entry_id=member.entry_id, identifiers={(DOMAIN, LOCK_SN)}, name="Shared door"
+    )
+    assert await setup_entry(hass, member)
+    await press_refresh(hass, member)
+
+    second = registry.async_get(earlier.id)
+    assert isinstance(second, dr.DeviceEntry)
+    assert (second.connections, second.name) == (connections, "Shared door")
+    unchanged = registry.async_get_device_by_identifier((DOMAIN, LOCK_SN), owner.entry_id)
+    assert unchanged is not None
+    assert (unchanged.id, unchanged.name, unchanged.connections) == (first.id, "Door", connections)
+    assert lock_entry_ids(hass) == [owner.entry_id]
+
+
 async def test_a_lock_state_that_lands_while_the_entry_sets_up_shows(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
