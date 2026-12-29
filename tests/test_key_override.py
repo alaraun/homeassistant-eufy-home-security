@@ -415,12 +415,13 @@ def test_the_override_text_says_what_the_guide_asks() -> None:
             "same owner",
             "this device only",
             "The eufy app offers no such choice",
-            "not been tested on a real device",
+            "reported it working on a SoloCam S340",
             "one request to eufy",
             "even after eufy corrects its own key",
             "member",
         ):
             assert fact in text, (name, fact)
+        assert "real device" not in str(steps), name
         other = steps["confirm_other_key_opens"]["description"]
         assert "does not switch" not in other, name
 

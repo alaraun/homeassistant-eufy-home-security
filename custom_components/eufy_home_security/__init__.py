@@ -381,7 +381,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     except AuthenticationError as err:
         # No password cached (the library raises without contacting the cloud), or
         # eufy rejected the cached one (the library drops it). Either way only the
-        # user can supply a new one: reauth, never a retry.
+        # user can supply a new one: reauth, never a retry. A sign-in eufy itself refused
+        # (HTTP 401) goes there too: it gave no session, so a retry would sign in again.
         raise errors.auth_failed(err) from err
     except (SessionReplacedError, RateLimitedError) as err:
         # Kicked out or throttled (a plain RateLimitedError too): show
@@ -415,6 +416,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         await eufy.async_discover(rescan_regions=runtime.take_rescan_at_setup(hass, entry.entry_id))
     except EufySecurityError as err:
         # No cached device list either (a cold cache): only now is the entry not ready.
+        # With the session refused too (SessionRejectedError) each retry asks for the list
+        # once on the kept session, and signs in no more than the library does (6 h).
         raise errors.cache_unavailable(err) from err
     errors.sync_no_devices_issue(hass, entry, (await eufy.async_cloud_status()).regions)
     errors.sync_skipped_devices_issues(hass, entry, eufy.skipped_devices)

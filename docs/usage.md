@@ -1228,7 +1228,8 @@ models. Sound and Talk over WebRTC are not tested on hardware.
   cannot be talked to until its microphone is off and the view was opened again. The
   first press on a view can take up to about half a minute, as the station may need
   another call for it. One Talk per camera at a time; another camera of the station can
-  be talked to meanwhile.
+  be talked to meanwhile. On a Video Doorbell C31 (T8223) or C30 (T8224) on its own a
+  press within 10 s of opening the live view can fail once: press again.
 - Such a view is not authenticated and only partly encrypted, as in the eufy app:
   someone on the network path, eufy's relay included, can watch parts of it, and someone
   on the path or a host that forges the station's address can disturb it, end it or
@@ -1599,7 +1600,8 @@ the camera and its settings. The limits above apply.
 
 - **Reconfigure** on the entry's ⋮ menu: after the "eufy ended Home Assistant's
   session" repair, a password change, or when eufy looks unreachable.
-- Leave the password empty to use the saved one. Each submit is one eufy sign-in.
+- Leave the password empty to use the saved one. Each submit is one eufy sign-in and may
+  send a new code by e-mail.
 - If another client holds the session, Home Assistant asks before signing it out.
 
 ## Removal

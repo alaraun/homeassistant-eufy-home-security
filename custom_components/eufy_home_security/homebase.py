@@ -754,8 +754,9 @@ def shows_cloud_tables(config: StationConfig | None, *, on_demand: bool) -> bool
     is the cloud's snapshot, though its tables read as reported and ``p2p``. On a held
     connection a table counts when the camera never reported it (not ``reported``, also
     after an own write, whose source is ``p2p`` until eufy lists it) or when a HomeBase's
-    stored table is only in eufy's copy (source ``cloud``). False without a table, and for a
-    HomeBase that reports its tables.
+    stored table is only in eufy's copy (source ``cloud``), as a HomeBase 3's Disarmed one can
+    be while it reports Home and Away. False without a table, and for a HomeBase that reports
+    all of its tables.
     """
     return config is not None and any(
         table is not None
