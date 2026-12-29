@@ -12,7 +12,9 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Callable
+from types import SimpleNamespace
 from typing import Any, Final
+from unittest.mock import AsyncMock
 from urllib.parse import urlparse
 
 import pytest
@@ -42,8 +44,10 @@ from homeassistant.components.button import SERVICE_PRESS
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.camera import (
     CameraEntityFeature,
+    CameraWebRTCProvider,
     async_get_image,
     async_get_stream_source,
+    async_register_webrtc_provider,
 )
 from homeassistant.components.camera.helper import get_camera_from_entity_id
 from homeassistant.components.stream import HLS_PROVIDER
@@ -56,16 +60,24 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from stored_tables import PRO_AWAY_TABLE_PARAM, stored_away_table
 
-from custom_components.eufy_home_security import errors, homebase, runtime, streaming
+from custom_components.eufy_home_security import (
+    errors,
+    homebase,
+    runtime,
+    streaming,
+    talkback,
+)
 from custom_components.eufy_home_security.const import (
     ATTR_LIVE_TAKEN_OVER_AT,
     CAMERA_KEY,
@@ -704,7 +716,187 @@ async def test_a_camera_that_lost_the_station_says_when(
     state = hass.states.get(camera)
     assert state is not None
     assert state.attributes[ATTR_LIVE_TAKEN_OVER_AT]
+    assert state.state_info is not None
+    assert ATTR_LIVE_TAKEN_OVER_AT in state.state_info["unrecorded_attributes"]
     assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
     for view in (first, second):
         view.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_talk_keeps_the_view_it_goes_through_and_no_other(
+    hass: HomeAssistant,
+    fake_rtc: FakeRtcStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """A view somebody talks through is not ended; a talk at another station's camera keeps
+    nothing here."""
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_client_no_auth()
+    first = await _watch(client, await _stream_path(hass, RTC_CAMERA_SN))
+    sessions: dict[str, Any] = hass.data[talkback._SESSIONS]
+    sessions["camera.talk"] = SimpleNamespace(
+        target=SimpleNamespace(broadcast=_broadcast(entry, RTC_CAMERA_SN))
+    )
+    refused = await client.get(await _stream_path(hass, OTHER_RTC_CAMERA_SN))
+    assert refused.status == 503
+    assert _broadcast(entry, RTC_CAMERA_SN).running
+
+    sessions["camera.talk"].target.broadcast = _broadcast(entry, SYNTHETIC.camera_sn)
+    second = await _watch(client, await _stream_path(hass, OTHER_RTC_CAMERA_SN))
+    assert not _broadcast(entry, RTC_CAMERA_SN).running
+    sessions.clear()
+    for view in (first, refused, second):
+        view.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_adding_the_cameras_is_no_request_and_unloading_forgets_them(
+    hass: HomeAssistant,
+    fake_rtc: FakeRtcStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """Home Assistant reads each camera's URL when it is added, to pick a WebRTC provider."""
+    read: list[str] = []
+
+    class Provider(CameraWebRTCProvider):
+        @property
+        def domain(self) -> str:
+            return "test"
+
+        def async_is_supported(self, stream_source: str) -> bool:
+            read.append(stream_source)
+            return True
+
+        async def async_handle_async_webrtc_offer(self, *_args: Any) -> None:
+            raise NotImplementedError
+
+        async def async_on_webrtc_candidate(self, *_args: Any) -> None:
+            raise NotImplementedError
+
+    assert await async_setup_component(hass, CAMERA_DOMAIN, {})
+    async_register_webrtc_provider(hass, Provider())
+    entry = await _set_up(hass, seed_warm_cache)
+    asked = streaming.stream_registry(hass).asked
+    assert read
+    assert asked == {}
+    await _stream_path(hass, RTC_CAMERA_SN)
+    assert list(asked) == [RTC_CAMERA_SN]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert asked == {}
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "watched"])
+async def test_a_view_that_ends_keeps_the_file_of_a_running_camera_record(
+    hass: HomeAssistant,
+    fake_rtc: FakeRtcStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    recorded: bool,
+) -> None:
+    """Stopping the camera's stream drops what ``camera.record`` has not written yet."""
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_client_no_auth()
+    camera = get_camera_from_entity_id(
+        hass, entity_id_for(hass, CAMERA_DOMAIN, RTC_CAMERA_SN, CAMERA_KEY)
+    )
+    first = await _watch(client, await _stream_path(hass, RTC_CAMERA_SN))
+    stream = await camera.async_create_stream()
+    assert stream is not None
+    outputs = [stream.add_provider(HLS_PROVIDER)]
+    if recorded:
+        outputs.append(stream.add_provider(RECORDER_PROVIDER))
+    stop = AsyncMock()
+    with monkeypatch.context() as patch:
+        patch.setattr(stream, "stop", stop)
+        second = await _watch(client, await _stream_path(hass, OTHER_RTC_CAMERA_SN))
+        await hass.async_block_till_done()
+    assert stop.await_count == (0 if recorded else 1)
+    for output in outputs:
+        await stream.remove_provider(output)
+    for view in (first, second):
+        view.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_the_card_is_told_before_its_view_ends(
+    hass: HomeAssistant,
+    fake_rtc: FakeRtcStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """A card that saw its picture stop first would ask for the camera again. A redial of the
+    camera that won says nothing more."""
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_client_no_auth()
+    broadcast = _broadcast(entry, RTC_CAMERA_SN)
+    running: list[bool] = []
+
+    @callback
+    def told() -> None:
+        running.append(broadcast.running)
+
+    async_dispatcher_connect(hass, streaming.taken_over_signal(RTC_CAMERA_SN), told)
+    first = await _watch(client, await _stream_path(hass, RTC_CAMERA_SN))
+    other_path = await _stream_path(hass, OTHER_RTC_CAMERA_SN)
+    second = await _watch(client, other_path)
+    assert running == [True]
+    assert not broadcast.running
+
+    await _broadcast(entry, OTHER_RTC_CAMERA_SN).aclose()
+    redial = await _watch(client, other_path)
+    assert running == [True]
+    for view in (first, second, redial):
+        view.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(("age", "status"), [(74, 200), (75, 503)])
+async def test_a_request_takes_the_station_for_75_seconds(
+    hass: HomeAssistant,
+    fake_rtc: FakeRtcStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    age: int,
+    status: int,
+) -> None:
+    """go2rtc serves a viewer who joins a stream it lost at its next redial, up to 60 s later."""
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_client_no_auth()
+    asked = streaming.stream_registry(hass).asked
+    first = await _watch(client, await _stream_path(hass, RTC_CAMERA_SN))
+    path = await _stream_path(hass, OTHER_RTC_CAMERA_SN)
+    asked[RTC_CAMERA_SN] -= age + 1
+    asked[OTHER_RTC_CAMERA_SN] -= age
+    second = await client.get(path)
+    assert second.status == status
+    for view in (first, second):
+        view.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_refusal_with_no_view_to_end_is_not_asked_again(
+    hass: HomeAssistant,
+    fake_rtc: FakeRtcStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The station is held by something that is no view of this entry: one open, one 503."""
+    entry = await _set_up(hass, seed_warm_cache)
+    client = await hass_client_no_auth()
+    refuse = AsyncMock(side_effect=LiveCallBusyError("busy"))
+    monkeypatch.setattr(Station, "async_open_live", refuse)
+    refused = await client.get(await _stream_path(hass, RTC_CAMERA_SN))
+    assert refused.status == 503
+    assert refuse.await_count == 1
+    refused.close()
     assert await hass.config_entries.async_unload(entry.entry_id)
