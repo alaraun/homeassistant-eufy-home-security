@@ -113,7 +113,8 @@ jobs:
       - name: pytest
         env:
           TEST_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
-        run: pytest -q
+        # Two workers per CPU: a good part of the test time is waiting.
+        run: pytest -q -n 8
 
   # The one test result the branch rules require. always(): a skipped required check counts
   # as passed.
