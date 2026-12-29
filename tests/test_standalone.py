@@ -1667,7 +1667,7 @@ async def test_in_hd_mode_a_failed_live_capture_leaves_the_delayed_thumbnail(
     ("error", "said"),
     [
         (DeviceBusyError("busy"), "camera busy with a preset capture"),
-        (LiveCallBusyError("busy"), "a live view of its station is open or still closing"),
+        (LiveCallBusyError("busy"), "a live view of its station is open or opening"),
     ],
     ids=["preset", "live-call"],
 )

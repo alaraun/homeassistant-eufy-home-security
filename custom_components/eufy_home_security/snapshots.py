@@ -87,6 +87,7 @@ only decides what Home Assistant shows, and when it asks:
   camera keeps only its newest pending event: a burst of detections costs one fetch.
   Live images on a WebRTC live call (:func:`over_webrtc`) use no session and may take
   minutes: they run one at a time in the station's own WebRTC lane, beside that worker.
+  A standalone camera's detection picture stays with the worker.
 - **On demand.** A camera's "Capture live image" button asks for one live keyframe
   (``Station.async_camera_image`` with ``ImageSource.LIVE``), which wakes a battery
   camera: the first keyframe, or with the full-resolution option the largest once the
@@ -330,7 +331,7 @@ def _busy_reason(err: DeviceBusyError) -> str:
     """What a refused live image met, for the log: another camera's live view on a station
     that carries one live call at a time (``LiveCallBusyError``), else a preset capture."""
     if isinstance(err, LiveCallBusyError):
-        return "a live view of its station is open or still closing"
+        return "a live view of its station is open or opening"
     return "camera busy with a preset capture"
 
 
@@ -338,7 +339,8 @@ def over_webrtc(station: Station, device_sn: str) -> bool:
     """Whether the library carries the live stream of ``device_sn`` on a WebRTC live call
     (``Station.live_route``), so its live image comes from that call. Such an image is asked
     from ``Station.async_camera_image`` and capped with the call's bound
-    (``RTC_LIVE_IMAGE_TIMEOUT_SECONDS``), never with the P2P snapshot cap."""
+    (``RTC_LIVE_IMAGE_TIMEOUT_SECONDS``), never with the P2P snapshot cap. A detection's
+    picture of a standalone camera is the exception (``_async_standalone_live``)."""
     return station.live_route(device_sn) is LiveRoute.RTC_CALL
 
 
@@ -507,7 +509,8 @@ _REFRESH_JOB: Final = "refresh"
 _ACTIVITY_JOB: Final = "activity_recording"
 _STANDALONE_JOB: Final = "standalone_event"
 _STANDALONE_LIVE_JOB: Final = "standalone_live"
-# The jobs that take a live image, on a WebRTC live call where the camera streams there.
+# The jobs that run in the WebRTC lane where the camera streams on a WebRTC live call; a
+# standalone camera's detection picture (_STANDALONE_LIVE_JOB) does not.
 _LIVE_IMAGE_JOBS: Final = frozenset({_LIVE_JOB, _CAPTURE_JOB})
 # The library's RecordNotFoundError text for a standalone still the camera has not
 # written yet (retry later), as against one a later detection replaced (give up).
@@ -2132,6 +2135,8 @@ class SnapshotManager:
 
         async def fetch(_wait: bool) -> CameraImage:
             # A standalone camera: async_open_media passes wait=True, what this call does.
+            # The P2P cap also over WebRTC: a later picture no longer shows the detection,
+            # and the event thumbnail waits for this job.
             async with asyncio.timeout(capture_timeout(True)):
                 return await station.async_event_image(
                     event, ImageSource.LIVE, full_resolution=True

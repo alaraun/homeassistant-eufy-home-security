@@ -16,10 +16,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util.hass_dict import HassKey
 
-from eufy_home_security import LiveAudio, TalkbackBlocker
+from eufy_home_security import LiveAudio, TalkbackBlocker, TalkbackRoute
 from eufy_home_security.devices.support import Support
 from eufy_home_security.exceptions import (
+    CallRefusedError,
     DeviceBusyError,
+    DeviceTimeoutError,
     EufySecurityError,
     TalkbackBusyError,
     UnsupportedConnInitError,
@@ -31,7 +33,13 @@ from .camera_target import CameraTargetError, get_camera_target
 from .const import DOMAIN
 
 if TYPE_CHECKING:
-    from eufy_home_security import StreamBroadcast, Talkback, TalkbackFormat, TalkbackSpeaker
+    from eufy_home_security import (
+        RtcTalkbackSpeaker,
+        StreamBroadcast,
+        Talkback,
+        TalkbackFormat,
+        TalkbackSpeaker,
+    )
 
 _LOGGER = logging.getLogger(__name__)
 _API = f"{DOMAIN}/talkback"
@@ -46,11 +54,33 @@ OTHER_CLIENT_TALKING = "Someone else is talking to this camera. Try again when t
 STATION_SPEAKER_BUSY = (
     "Talkback is in use on another camera of this station. Try again when it ends."
 )
+NOT_ANSWERED = "The camera did not answer in time. Press Talk again."
+# Over WebRTC a camera takes one talk over all its live views, needs no live audio, and cannot
+# be talked to while it sends AAC-ELD; a view that received AAC-ELD stays that way.
+WEBRTC_AUDIO_AAC_ELD = (
+    "Talk is not available while this camera's microphone is on. Turn the microphone off, "
+    "then open the live view again."
+)
+WEBRTC_SPEAKER_BUSY = (
+    "Talkback is in use on another live view of this camera. Try again when it ends."
+)
+WEBRTC_CALL_REFUSED = (
+    "The station refused Talk. Press Talk again; if it is refused again, open the live view again."
+)
 
 
-def _talking(speaker: TalkbackSpeaker) -> bool:
+def _talking(speaker: TalkbackSpeaker | RtcTalkbackSpeaker) -> bool:
     """Whether the speaker still takes frames, read anew after an await."""
     return speaker.active
+
+
+def _over_webrtc(descriptor: Talkback) -> bool:
+    return descriptor.route is TalkbackRoute.WEBRTC
+
+
+def _needs_live_audio(descriptor: Talkback) -> bool:
+    """Whether Talk works only beside the camera's live audio: full duplex over P2P."""
+    return not descriptor.push_to_talk and not _over_webrtc(descriptor)
 
 
 def talk_limit_reached(limit: float) -> str:
@@ -123,12 +153,12 @@ def _target(hass: HomeAssistant, entity_id: str) -> _Target | None:
 
 
 def _blocked(target: _Target) -> str | None:
-    """The device switch that keeps Talk from working: full duplex needs the speaker and the
-    live audio the microphone gives, hold-to-talk only the speaker."""
+    """The device switch that keeps Talk from working: always the speaker's, and the
+    microphone's where Talk needs the live audio it gives (:func:`_needs_live_audio`)."""
     relevant = (
-        (TalkbackBlocker.SPEAKER_OFF,)
-        if target.descriptor.push_to_talk
-        else (TalkbackBlocker.SPEAKER_OFF, TalkbackBlocker.MICROPHONE_OFF)
+        (TalkbackBlocker.SPEAKER_OFF, TalkbackBlocker.MICROPHONE_OFF)
+        if _needs_live_audio(target.descriptor)
+        else (TalkbackBlocker.SPEAKER_OFF,)
     )
     return next((str(b) for b in relevant if b in target.blockers), None)
 
@@ -196,14 +226,23 @@ class _Session:
                 while broadcast.talkback_unready_reason(descriptor) is not None:
                     audio = broadcast.live_audio
                     if audio is LiveAudio.AAC_ELD:
-                        raise _Unusable(LIVE_AUDIO_AAC_ELD)
-                    if audio is LiveAudio.OTHER and not descriptor.push_to_talk:
+                        raise _Unusable(
+                            WEBRTC_AUDIO_AAC_ELD if _over_webrtc(descriptor) else LIVE_AUDIO_AAC_ELD
+                        )
+                    if audio is LiveAudio.OTHER and _needs_live_audio(descriptor):
                         raise _Unusable(LIVE_AUDIO_OTHER)
                     await asyncio.sleep(0.1)
         except TimeoutError:
-            if not descriptor.push_to_talk and broadcast.live_audio is None:
+            if _needs_live_audio(descriptor) and broadcast.live_audio is None:
                 raise _Unusable(NO_LIVE_AUDIO) from None
             raise
+
+    def _ended_by_live_audio(self) -> bool:
+        """Whether live AAC-ELD, which can arrive after the press, ended the talk over WebRTC."""
+        return (
+            _over_webrtc(self.target.descriptor)
+            and self.target.broadcast.live_audio is LiveAudio.AAC_ELD
+        )
 
     async def run(self) -> None:
         broadcast, descriptor = self.target.broadcast, self.target.descriptor
@@ -217,8 +256,9 @@ class _Session:
                 raise
         try:
             await self._until_ready()
-            pressed = asyncio.get_running_loop().time()
             async with broadcast.async_talkback(descriptor) as speaker:
+                # The library's limit starts here, after the talk's setup.
+                started = asyncio.get_running_loop().time()
                 speaker_format = speaker.format
                 frame_samples = round(
                     self.rate * speaker_format.samples_per_frame / speaker_format.sample_rate
@@ -258,20 +298,30 @@ class _Session:
                                 raise
                             break
             limit = descriptor.talk_limit
-            if limit is not None and asyncio.get_running_loop().time() - pressed >= limit:
+            if limit is not None and asyncio.get_running_loop().time() - started >= limit:
                 self.error = talk_limit_reached(limit)
+            elif self._ended_by_live_audio():
+                self.error = WEBRTC_AUDIO_AAC_ELD
         except _Unusable as unusable:
             self.error = str(unusable)
         except _MicrophoneIdle:
             self.error = "No microphone audio received. Check your microphone and try again."
+        except DeviceTimeoutError:
+            self.error = NOT_ANSWERED
         except TimeoutError:
             self.error = "Talkback timed out. Wait for live video and try again."
         except TalkbackBusyError:
             self.error = OTHER_CLIENT_TALKING
         except DeviceBusyError:
-            self.error = STATION_SPEAKER_BUSY
+            self.error = WEBRTC_SPEAKER_BUSY if _over_webrtc(descriptor) else STATION_SPEAKER_BUSY
+        except CallRefusedError:
+            self.error = WEBRTC_CALL_REFUSED
         except EufySecurityError:
-            self.error = "The camera could not continue talkback."
+            self.error = (
+                WEBRTC_AUDIO_AAC_ELD
+                if self._ended_by_live_audio()
+                else "The camera could not continue talkback."
+            )
         except Exception:
             self.error = "Could not send microphone audio to the camera."
             _LOGGER.warning("Camera talkback failed", exc_info=True)
