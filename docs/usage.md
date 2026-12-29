@@ -736,8 +736,9 @@ each press wakes a battery camera. For the camera's full picture size, turn on t
 
 **Attributes:** `image_source`, `triggered_at` (the event's time),
 `image_updated` (changes with every new image, so a card can refetch) and
-`live_taken_over_at` (when another camera's live view last ended this one's, see
-[WebRTC stations](#webrtc-stations)).
+`live_taken_over_at` (when another camera of the station was last opened while this one
+was live, its viewer waited for the picture, or its view had been opened less than 75
+seconds before, see [WebRTC stations](#webrtc-stations)).
 `image_source` is one of:
 
 | Value | Image | `triggered_at` |
@@ -1167,13 +1168,17 @@ models. Sound and Talk over WebRTC are not tested on hardware.
   ends the station's own link, which comes back by itself.
 - One camera per station is live at a time, and the camera a viewer opened last wins:
   opening another camera ends the view that is open. The camera card then stops and says
-  so; a player that reconnects by itself does not take the station back; open the camera
-  again for that. A view is not ended while a clip is recorded from it or somebody talks
-  through it, nor by Home Assistant's own `camera.record` of another camera. While one
-  camera's view is open, another camera's clip recording is refused with a message, and its
-  **Capture live image** keeps the image shown. Several viewers of one camera share its
-  view. A view asked while another camera's live image is being taken waits for that
-  image. Right after a view closes, the station can refuse the next one for a moment.
+  so, also one that still waits for its picture; a player that reconnects by itself does
+  not take the station back; open the camera again for that. A view is not ended while a
+  clip is recorded from it or somebody talks through it, nor by Home Assistant's own
+  `camera.record` of another camera. A camera opened meanwhile in the camera card, or in
+  another player over WebRTC, starts by itself if the clip or Talk ends within about a
+  minute (about 40 seconds in the card without WebRTC); in another player over HLS, open
+  it again. While one camera's view is open,
+  another camera's clip recording is refused with a message, and its **Capture live
+  image** keeps the image shown. Several viewers of one camera share its view. A view
+  asked while another camera's live image is being taken waits for that image. Right
+  after a view closes, the station can refuse the next one for a moment.
 - A camera, doorbell or video lock on its own that the eufy app reaches only over WebRTC
   gets live view and **Capture live image** the same way, not tested on hardware. Its
   link stays up while the view is open; the keep-alive time above counts from the view's

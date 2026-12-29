@@ -357,8 +357,10 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
 - Cameras behind one HomeBase stream side by side only up to the integration's "Sessions per HomeBase" budget;
   past it the view ends with `No picture from the camera` after about 25 s.
 - Behind a HomeBase Professional S1, NVR or MindBase one camera is live at a time, and the camera opened last wins:
-  the other card stops with `Another camera of this station was opened`. While a clip is recorded from the open view
-  or somebody talks through it, the new view ends with `No picture from the camera` after 60 s.
+  the other card stops with `Another camera of this station was opened`, also when it still waits for its first
+  picture. A card with `auto_live` (timed or continuous) then stays stopped until it is shown again or started by
+  hand. While a clip is recorded from the open view or somebody talks through it, the new view waits and starts by
+  itself when the clip or Talk ends in time; without a picture it ends with `No picture from the camera` after 60 s.
 - Live view uses HA's WebRTC player where the browser receives the camera's codec over WebRTC: H.264 cameras in
   every browser, HEVC cameras in Chrome, Edge and Safari. Otherwise (an HEVC camera in Firefox) it uses HA's HLS
   player, and the first picture takes longer. A camera whose `video_codec` is not known yet (no picture since Home
