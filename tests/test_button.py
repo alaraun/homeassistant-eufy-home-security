@@ -15,7 +15,7 @@ import functools
 import logging
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from typing import Any, Final
 
 import pytest
@@ -552,13 +552,23 @@ async def test_a_registered_refresh_button_keeps_its_entity_id(
     await _unload(hass, entry)
 
 
+@pytest.mark.parametrize("station_zone", ["Etc/GMT-5", "Etc/GMT+8", None])
 async def test_a_refresh_in_hd_shows_the_newest_recordings_trigger_frame_and_its_time(
     hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    station_zone: str | None,
 ) -> None:
-    """HD: the newest recording of this camera, played, never a live open; its own time."""
+    """HD: the newest recording of this camera, played, never a live open; its own time, read
+    in the station's zone, or in Home Assistant's when the station names none."""
+    named = dt_util.get_time_zone(station_zone) if station_zone else None
+
+    async def device_zone(self: Station) -> tzinfo | None:
+        return named
+
+    monkeypatch.setattr(Station, "async_device_zone", device_zone)
     record_id = _seed_recordings(fake_station)
     entry = await set_up_warm(hass, seed_warm_cache)
     manager = _manager(entry)
@@ -577,7 +587,7 @@ async def test_a_refresh_in_hd_shows_the_newest_recordings_trigger_frame_and_its
     assert state is not None
     assert state.attributes[ATTR_IMAGE_SOURCE] == "trigger_frame"
     expected = dt_util.as_utc(
-        datetime(2026, 9, 16, 12, 3, tzinfo=dt_util.get_default_time_zone())
+        datetime(2026, 9, 16, 12, 3, tzinfo=named or dt_util.get_default_time_zone())
     ).isoformat(timespec="milliseconds")
     assert state.attributes[ATTR_TRIGGERED_AT] == expected
     for value in state.attributes.values():

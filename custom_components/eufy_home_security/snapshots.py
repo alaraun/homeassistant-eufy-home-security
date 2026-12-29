@@ -141,7 +141,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
@@ -1905,7 +1905,8 @@ class SnapshotManager:
                 _elapsed(start),
             )
             return
-        recorded_time = _station_local_time(image.recorded_at)
+        zone = await station.async_device_zone() or dt_util.get_default_time_zone()
+        recorded_time = _station_local_time(image.recorded_at, zone)
         still = StillSource(image.source.value)
         if image.is_jpeg:
             seq = camera.refresh_seq
@@ -2540,12 +2541,10 @@ def _ignored(device_sn: str, reason: str) -> None:
     _LOGGER.debug("Snapshot request for %s ignored: %s", redact_serial(device_sn), reason)
 
 
-def _station_local_time(value: str | None) -> datetime | None:
+def _station_local_time(value: str | None, zone: tzinfo) -> datetime | None:
     """A history record's ``start_time`` as an aware time; None when it does not parse.
 
-    The station writes it in its own local time with no zone, so it is read in Home
-    Assistant's configured zone; the library looks for the newest image from the
-    station's today (its own zone, the host's where that is not known). The value is
+    The station writes it in its own local time, ``zone``, with no offset. The value is
     never logged.
     """
     if value is None:
@@ -2557,7 +2556,7 @@ def _station_local_time(value: str | None) -> datetime | None:
     if parsed is None:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+        parsed = parsed.replace(tzinfo=zone)
     return parsed
 
 
