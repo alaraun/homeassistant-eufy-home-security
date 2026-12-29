@@ -154,11 +154,14 @@ location /api/hls/ {
   has run out or eufy no longer accepts it (at a start, the hourly refresh, the session
   check, or a command or card action that needs eufy, such as a station's or a lock's
   key). The session check and the fetch when a [HomeBase card](homebase-card.md#limits)
-  opens are skipped while a session has run out. When eufy no longer accepts the session
-  it signs in once more for that request, never in a retry loop. When eufy refuses a
-  session right after the sign-in that gave it, Home Assistant keeps the session, runs on
-  from the saved account and asks again with it at each refresh; the next sign-in by
-  itself comes 6 hours after that one at the earliest. It sends no sign-in
+  opens are skipped while a session has run out, and the card's fetch never signs in.
+  When eufy no longer accepts the session, any other request signs in once more, never
+  in a retry loop. When eufy refuses a session right after the sign-in that gave it,
+  Home Assistant keeps the session, runs on from the saved account and asks again with
+  it at each refresh. By itself it signs in again 6 hours after that sign-in at the
+  earliest, then after 12 and 24 hours and once a day while eufy keeps refusing; never
+  while it holds a session whose sign-in needed a code from an e-mail, where a
+  [repair](troubleshooting.md#repair-session-refused) offers it. It sends no sign-in
   while eufy is refusing them or after 3 in 6 hours on one eufy cloud
   ([repairs](troubleshooting.md#repair-login-budget)), and none by itself after another
   client ended its session or eufy rejected the saved password.

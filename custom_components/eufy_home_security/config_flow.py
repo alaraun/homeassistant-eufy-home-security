@@ -52,7 +52,6 @@ from eufy_home_security import (
     ImageSource,
     KeyExchangeRefusedError,
     LoginChallengeError,
-    SessionRejectedError,
     SessionReplacedError,
     StorageError,
     async_forget_account,
@@ -561,12 +560,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
                         else:
                             form_errors["base"] = errors.flow_error_key(err)
                     except EufySecurityError as err:
-                        # The dialog may close during the check: read _removed last.
-                        kept = (
-                            isinstance(err, SessionRejectedError)
-                            and await runtime.async_session_usable(eufy)
-                            and not self._removed
-                        )
+                        kept = errors.is_session_refusal(err) and not self._removed
                         form_errors["base"] = (
                             ERROR_SESSION_REJECTED_KEPT if kept else errors.flow_error_key(err)
                         )
@@ -738,13 +732,13 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         session back then, so the login either runs or fails with a form error. Any
         other outcome brings the entry back and re-shows the source's form.
         """
+        errors.forget_sign_in_form(self.hass, entry, self.flow_id)
         outcome = await self._async_reauthenticate(entry, password, take_over=take_over)
         _LOGGER.debug(
             "Sign-in from the %s flow: %s", self.source, "signed in" if outcome is None else outcome
         )
         if outcome is None:
-            self._unloaded_entry = False
-            return self.async_update_reload_and_abort(entry)
+            return self._signed_in(entry)
         if outcome in (STEP_VERIFY_CODE, STEP_CAPTCHA):
             return self._challenge_form(_Ask(outcome, {}))
         if outcome == STEP_REAUTH_TAKE_OVER:
@@ -754,6 +748,12 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_reauth_take_over()
         self._reload_if_unloaded(entry)
         return self._credentials_form(entry, {"base": outcome})
+
+    def _signed_in(self, entry: ConfigEntry) -> ConfigFlowResult:
+        """eufy accepted the sign-in: withdraw the session-refused repair, reload, finish."""
+        errors.clear_session_refused_issue(self.hass, entry)
+        self._unloaded_entry = False
+        return self.async_update_reload_and_abort(entry)
 
     def _reload_if_unloaded(self, entry: ConfigEntry) -> None:
         """Bring back an entry this flow unloaded, so local control does not stay off.
@@ -793,6 +793,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         ``name`` is set too: without it Home Assistant fills it with the entry title
         (config_entries.py, ``async_show_form``), which is the e-mail address.
         """
+        errors.note_sign_in_form(self.hass, entry, self.flow_id)
         label = errors.account_label(entry)
         return self.async_show_form(
             step_id=STEP_REAUTH_CONFIRM,
@@ -990,7 +991,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         except LoginChallengeError as err:
             return _asked(pending, err, None)  # a further login scope asks
         except EufySecurityError as err:
-            refused = isinstance(err, SessionRejectedError)
+            refused = errors.is_session_refusal(err)
             keeps = refused or (again and not isinstance(err, AuthenticationError))
             if keeps and await runtime.async_session_usable(pending.eufy):
                 return _Kept(ERROR_SESSION_REJECTED_KEPT if refused else errors.flow_error_key(err))
@@ -1090,8 +1091,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             "signed in" if outcome is None else outcome,
         )
         if outcome is None:
-            self._unloaded_entry = False
-            return self.async_update_reload_and_abort(entry)
+            return self._signed_in(entry)
         self._reload_if_unloaded(entry)
         return self._credentials_form(entry, {"base": outcome})
 

@@ -58,7 +58,7 @@ from eufy_home_security import (
     redact_serial,
 )
 
-from . import chimes, detections, errors, mac_address, presets, ptz, runtime, stale_devices
+from . import chimes, detections, errors, presets, ptz, runtime, stale_devices
 from .const import (
     CAPTURE_LIVE_IMAGE_KEY,
     CAPTURE_PRESET_KEY,
@@ -362,9 +362,8 @@ class EufyRefreshDeviceListButton(ButtonEntity):
         no station serves that the entry serves over MQTT, added or gone, by comparing
         those locks before and after the fetch. A doorbell's chimes that differ from those
         setup built entities for (added, gone or renamed, also by the library's own list
-        refresh before the press) reload the entry too. Every
-        device of the entry the list no longer names is removed at once, the station
-        itself included, and the others show the MAC address it names. The locks' MQTT
+        refresh before the press) reload the entry too. Every device of the entry the list
+        no longer names is removed at once, the station itself included. The locks' MQTT
         account, when the entry runs one, follows the new list unless the router has a
         reload pending (the reload builds the next account).
         That update is the only await after the fetch, and only when no reload is pending, so
@@ -406,9 +405,6 @@ class EufyRefreshDeviceListButton(ButtonEntity):
             await runtime.async_update_lock_mqtt(runtime_data.eufy, runtime_data.lock_mqtt)
         stale_devices.async_remove_unlisted(
             self.hass, self._entry, runtime.listed_serials(runtime_data.eufy)
-        )
-        mac_address.async_sync_mac_connections(
-            self.hass, self._entry, runtime_data.eufy.listed_devices.values()
         )
         errors.sync_skipped_devices_issues(
             self.hass, self._entry, runtime_data.eufy.skipped_devices

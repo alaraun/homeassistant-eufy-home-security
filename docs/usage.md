@@ -23,7 +23,7 @@ sit in nine collapsible sections.
 | Event history | Event history (days) | 7 | 0–365. Days of camera images and videos kept in the media folder; 0 keeps none |
 | | Save event videos | Off | Copies each HomeBase recording from then on into the event history; see [Event videos](#event-videos) |
 | eufy account | eufy sign-in country | Home Assistant's country | The country your eufy app signs in with; eufy lists a device only under the country it was set up or shared under. A change asks eufy once more for the devices. See [network.md](network.md#eufy-sign-in-country) |
-| | Check the eufy session every 6 hours | On | One cloud read with the saved session that notices when another client ended Home Assistant's session; skipped while that session has run out, a sign-in only when eufy answers it as expired |
+| | Check the eufy session every 6 hours | On | One cloud read with the saved session that notices when another client ended Home Assistant's session; skipped while that session has run out, a sign-in only when eufy answers it as expired. A changed device list reloads the account, once per change |
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
@@ -77,9 +77,10 @@ does not reload it automatically.
 
 A device's page in Home Assistant shows the MAC address eufy's device list gives for it.
 
-- It appears within about an hour after the device shows up in Home Assistant. **Refresh
-  device list** on the **eufy account** device shows it at once for a device Home
-  Assistant already has.
+- It appears with the next device list Home Assistant reads from eufy: about a minute
+  after a start with the [session check](#options) on, else within the hour, as for a
+  device that was just added. **Refresh device list** on the **eufy account** device shows
+  it at once for a device Home Assistant already has.
 - Some devices have none: eufy's list names no usable address for them, or the same one
   for several devices.
 - When another integration, such as your router's, has a device with the same address,
@@ -1599,7 +1600,8 @@ the camera and its settings. The limits above apply.
 ## Signing in again
 
 - **Reconfigure** on the entry's ⋮ menu: after the "eufy ended Home Assistant's
-  session" repair, a password change, or when eufy looks unreachable.
+  session" repair, a password change, or when eufy looks unreachable. The repair "eufy
+  refuses Home Assistant's session" opens the same dialog.
 - Leave the password empty to use the saved one. Each submit is one eufy sign-in and may
   send a new code by e-mail.
 - If another client holds the session, Home Assistant asks before signing it out.

@@ -147,9 +147,9 @@ SESSION_PROBE_FIRST_DELAY_SECONDS: Final = 60
 # Four reads a day, next to the library's own 24 hourly ones. Not user-tunable: nobody
 # is invited to a one-minute probe.
 SESSION_PROBE_INTERVAL_SECONDS: Final = 6 * 60 * 60
-# How often the devices' MAC addresses are taken from the library's device list, which it
-# fetches hourly (mac_address.py). Asks nothing of the cloud.
-MAC_SYNC_INTERVAL_SECONDS: Final = 5 * 60
+# How long after a changed device list a setup leaves the first probe out: the reload it
+# caused, not a later start of an entry whose reload failed or that was disabled.
+SESSION_PROBE_SKIP_SECONDS: Final = 5 * 60
 # The options flow's only step. Deliberately not named ``STEP_*``: every ``STEP_``
 # constant is looked up under ``config.step`` by tests/test_packaging.py, and this
 # step lives under ``options.step``.
@@ -304,8 +304,11 @@ ERROR_INVALID_VERIFY_CODE: Final = "invalid_verify_code"
 # eufy refused the code answer outright and dropped the pending sign-in; a new sign-in
 # e-mails a new code.
 ERROR_VERIFICATION_REFUSED: Final = "verification_refused"
-# eufy refused the sign-in as it refuses a session, without rejecting the password; the
-# next submit is a new sign-in.
+# eufy refused the sign-in itself (HTTP 401) without rejecting the password; there is no
+# session, and the next submit is a new sign-in.
+ERROR_LOGIN_REFUSED: Final = "login_refused"
+# eufy accepted the sign-in and refused the session it gave, which the flow does not keep;
+# the next submit is a new sign-in.
 ERROR_SESSION_REJECTED: Final = "session_rejected"
 # eufy accepted a new account's sign-in and refused its session; the flow holds the client,
 # and the same credentials ask only for the device list again.
@@ -490,6 +493,9 @@ EXC_GARAGE_OTHER_DOOR_MOVING: Final = "garage_other_door_moving"
 # station's device-registry id: never a serial.
 # Another client's login ended the session; fixable by one confirmed login.
 ISSUE_SESSION_REPLACED: Final = "session_replaced"
+# eufy refuses the session of a sign-in that needed an e-mailed code, and nothing signs in
+# again by itself; fixable by a sign-in the user makes.
+ISSUE_SESSION_REFUSED: Final = "session_refused"
 # eufy is refusing sign-ins, with a known wait.
 ISSUE_LOGIN_LIMITED: Final = "login_limited"
 # The same, when eufy gave no wait: no English is ever passed as a placeholder.

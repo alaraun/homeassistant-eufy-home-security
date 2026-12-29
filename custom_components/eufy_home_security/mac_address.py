@@ -15,17 +15,15 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Iterable
-from datetime import datetime, timedelta
 from typing import Final
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.event import async_track_time_interval
 
-from eufy_home_security import CloudDevice
+from eufy_home_security import CloudDevice, DeviceListFetched, Event
 
-from .const import DOMAIN, MAC_SYNC_INTERVAL_SECONDS
+from .const import DOMAIN
 from .runtime import EufyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -78,7 +76,7 @@ def async_sync_mac_connections(
 
     Connections of other types stay, and so does the address of a device whose record
     names none, unless another device names it now. A row the registry refuses to write is
-    left as it is: the setup, press or unload this runs in goes on, and the next look
+    left as it is: the setup or list fetch this runs in goes on, and the next fetched list
     tries again.
     """
     current = mac_connections(listed)
@@ -118,24 +116,16 @@ def async_sync_mac_connections(
 def async_follow_device_list(hass: HomeAssistant, entry: EufyConfigEntry) -> None:
     """Keep the rows' addresses at the device list, for a loaded entry, until its unload.
 
-    The library fetches the list hourly and reports only changes of devices and firmware,
-    so its list is looked at on a timer; no look asks the cloud. A reported change reloads
-    the entry before the timer runs, and the next client starts from the cached list: the
-    unload looks once more.
+    Once now, for a list setup fetched, then on each list eufy answered, whoever asked for
+    it. The library tells of a list before the changes in it, so the rows have their
+    addresses when a change reloads the entry onto the cached list.
     """
     eufy = entry.runtime_data.eufy
 
     @callback
-    def _sync(_now: datetime | None = None) -> None:
-        async_sync_mac_connections(hass, entry, eufy.listed_devices.values())
+    def _on_event(event: Event) -> None:
+        if isinstance(event, DeviceListFetched):
+            async_sync_mac_connections(hass, entry, eufy.listed_devices.values())
 
-    _sync()
-    entry.async_on_unload(_sync)
-    entry.async_on_unload(
-        async_track_time_interval(
-            hass,
-            _sync,
-            timedelta(seconds=MAC_SYNC_INTERVAL_SECONDS),
-            name=f"{DOMAIN} MAC addresses",
-        )
-    )
+    async_sync_mac_connections(hass, entry, eufy.listed_devices.values())
+    entry.async_on_unload(eufy.subscribe(_on_event))

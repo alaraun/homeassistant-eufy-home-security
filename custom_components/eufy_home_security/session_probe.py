@@ -20,20 +20,24 @@ afternoon, a 24 h lock after about four failures):
   because the library would sign in with the cached password to answer, and that is a
   decision for a setup or a user, never a timer. Only when eufy answers the sent
   session as expired does the library sign in, once, as on every call; for a session
-  eufy never accepted since its sign-in, not before 6 h after that.
+  eufy never accepted since its sign-in, not before the library's wait is over
+  (``SessionRejectedError.next_login_in``).
 - One call per tick, the library's ``EufySecurity.async_probe_cloud_session()``, and
   never a retry inside a tick. A failure is routed once through
   ``errors.route_cloud_error``.
-- The call is a device-list fetch that applies nothing: no ``DevicesChanged``, no
-  station rebuilt, no reload. It never answers from the cached list, so a refusal
-  (a kick-out, a key identity a new exchange did not restore, an unreachable cloud)
-  raises instead of passing for a healthy session.
+- The call is a device-list fetch whose answer the library applies: a list that differs
+  from the one held emits ``DevicesChanged``, and the router reloads the entry. The reload
+  cancels the probe, starts from the new list, and its setup leaves the first probe out
+  (:func:`async_skip_first_probe`), so a list that differs on every answer reloads the
+  entry once per interval, not once a minute. The call never answers from the cached list,
+  so a refusal (a kick-out, a key identity a new exchange did not restore, an unreachable
+  cloud) raises instead of passing for a healthy session.
 - Guard mode is polled locally; the cloud session is probed rarely. The interval is
   not user-tunable.
 
-Every tick writes exactly one DEBUG line starting with ``Session probe:`` that names
-its decision. The line carries an error type name or the login need's value only,
-never the e-mail, a token, a serial or the device list.
+Every tick writes one DEBUG line starting with ``Session probe:`` that names its
+decision, unless a reload cancels it. The line carries an error type name or the login
+need's value only, never the e-mail, a token, a serial or the device list.
 
 This module names no client type: it reaches the client through
 ``entry.runtime_data.eufy``.
@@ -43,10 +47,11 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.util.hass_dict import HassKey
 
 from eufy_home_security import EufySecurityError, LoginNeed
 
@@ -56,12 +61,25 @@ from .const import (
     DOMAIN,
     SESSION_PROBE_FIRST_DELAY_SECONDS,
     SESSION_PROBE_INTERVAL_SECONDS,
+    SESSION_PROBE_SKIP_SECONDS,
 )
 
 if TYPE_CHECKING:
     from .runtime import EufyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+# The entries whose next setup leaves the first probe out, each until a loop time.
+_SKIP_FIRST: Final[HassKey[dict[str, float]]] = HassKey(f"{DOMAIN}_session_probe_skip_first")
+
+
+@callback
+def async_skip_first_probe(hass: HomeAssistant, entry_id: str) -> None:
+    """Leave the first probe out of the entry's next setup within
+    ``SESSION_PROBE_SKIP_SECONDS``, a reload onto a list eufy just answered: it accepted the
+    session then."""
+    until = hass.loop.time() + SESSION_PROBE_SKIP_SECONDS
+    hass.data.setdefault(_SKIP_FIRST, {})[entry_id] = until
 
 
 @callback
@@ -75,6 +93,8 @@ def async_start_session_probe(hass: HomeAssistant, entry: EufyConfigEntry) -> No
     the option applies on the reload the options flow performs, because the option
     is read here, once, at setup.
     """
+    skip_until = hass.data.get(_SKIP_FIRST, {}).pop(entry.entry_id, None)
+    skip_first = skip_until is not None and hass.loop.time() < skip_until
     if not entry.options.get(CONF_SESSION_PROBE, True):
         _LOGGER.debug("Session probe: off by option, not scheduled")
         return
@@ -85,7 +105,8 @@ def async_start_session_probe(hass: HomeAssistant, entry: EufyConfigEntry) -> No
             hass, async_probe_session(hass, entry), name=f"{DOMAIN} session probe"
         )
 
-    entry.async_on_unload(async_call_later(hass, SESSION_PROBE_FIRST_DELAY_SECONDS, _run))
+    if not skip_first:
+        entry.async_on_unload(async_call_later(hass, SESSION_PROBE_FIRST_DELAY_SECONDS, _run))
     # The interval is armed at setup, so the second probe runs about 6 h after setup,
     # not 6 h after the first probe.
     entry.async_on_unload(
@@ -98,7 +119,7 @@ def async_start_session_probe(hass: HomeAssistant, entry: EufyConfigEntry) -> No
     )
     _LOGGER.debug(
         "Session probe: scheduled, first in %d s, then every %d h",
-        SESSION_PROBE_FIRST_DELAY_SECONDS,
+        SESSION_PROBE_INTERVAL_SECONDS if skip_first else SESSION_PROBE_FIRST_DELAY_SECONDS,
         SESSION_PROBE_INTERVAL_SECONDS // 3600,
     )
 
@@ -119,7 +140,8 @@ async def async_probe_session(hass: HomeAssistant, entry: EufyConfigEntry) -> No
       fixable issue, a throttle the login-limited issue, a rejected password one
       reauth flow, anything else a DEBUG line); never a retry. The library reports
       the same failure as a ``CloudProblem`` too, and routing is idempotent. Success
-      deletes the session-replaced issue and only that.
+      deletes the session-replaced issue and only that; when the list reloads the entry
+      first, that setup's sign-in from the cache does.
 
     Anything that is not a library error propagates to Home Assistant's
     background-task logging: a programming error must show.

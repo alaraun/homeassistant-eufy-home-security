@@ -8,7 +8,8 @@ issue in place.
 A fix never builds a second ``EufySecurity``: it uses the loaded entry's own client
 (``entry.runtime_data.eufy``), because two live instances on one account store would
 overwrite each other's cache (library guide, "One live instance per store"). A fix
-on an entry that is not loaded aborts.
+on an entry that is not loaded aborts, but for the session-refused one, which only opens
+the sign-in dialog.
 """
 
 from __future__ import annotations
@@ -20,10 +21,17 @@ from typing import Final, cast
 import probatio as vol
 from homeassistant.components.repairs import (
     ConfirmRepairFlow,
+    FlowType,
     RepairsFlow,
     RepairsFlowResult,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlowContext,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.selector import (
@@ -58,6 +66,7 @@ from .const import (
     ISSUE_KEY_REJECTED,
     ISSUE_PENDING_INVITES,
     ISSUE_PUSH_NEEDED,
+    ISSUE_SESSION_REFUSED,
     ISSUE_SESSION_REPLACED,
     ISSUE_VARIANT_RESET,
 )
@@ -152,6 +161,67 @@ class SessionReplacedFix(RepairsFlow):
             return self.async_abort(reason="login_failed")
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_create_entry(data={})
+
+
+class SessionRefusedFix(RepairsFlow):
+    """Open the sign-in dialog for an account whose kept session eufy refuses.
+
+    Signs in nowhere itself: eufy answers this account's sign-in with a code to type, which
+    the dialog's own steps ask for. A confirmation leads on to the entry's
+    re-authentication dialog, whose submit is the one sign-in; a re-authentication or
+    Reconfigure dialog already open is shown instead of a second one. Works for an entry
+    that is not loaded too (a setup that retries). The flow ends in an abort, so the issue
+    stays until eufy accepts a sign-in or the session; the latter ends an open form too.
+    """
+
+    def __init__(self, entry_id: str) -> None:
+        self._entry_id = entry_id
+
+    async def async_step_init(self, user_input: dict[str, str] | None = None) -> RepairsFlowResult:
+        """Open straight on the confirmation."""
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Say what a sign-in costs; on submit, lead on to the sign-in dialog."""
+        entry = self.hass.config_entries.async_get_entry(self._entry_id)
+        if entry is None or entry.disabled_by is not None:
+            return self.async_abort(reason="entry_not_enabled")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="confirm",
+                data_schema=vol.Schema({}),
+                description_placeholders={
+                    "account": errors.account_label(entry),
+                    _DOCS_URL: errors.issue_docs_url(ISSUE_SESSION_REFUSED),
+                },
+            )
+        return self.async_abort(
+            reason="sign_in_opened",
+            next_flow=(FlowType.CONFIG_FLOW, await self._async_sign_in_flow(entry)),
+        )
+
+    async def _async_sign_in_flow(self, entry: ConfigEntry) -> str:
+        """The id of the entry's open sign-in dialog, else of a new re-authentication one.
+
+        Not Reconfigure: the frontend leaves a dialog it was led to open on the server when
+        the user closes it. Home Assistant lists an open re-authentication, but no open
+        Reconfigure, and starts no re-authentication beside either.
+        """
+        for flow in entry.async_get_active_flows(self.hass, {SOURCE_REAUTH, SOURCE_RECONFIGURE}):
+            return flow["flow_id"]
+        opened = await self.hass.config_entries.flow.async_init(
+            DOMAIN,
+            context=ConfigFlowContext(
+                source=SOURCE_REAUTH,
+                entry_id=entry.entry_id,
+                unique_id=entry.unique_id,
+                title_placeholders={"name": entry.title},
+            ),
+            data=dict(entry.data),
+        )
+        return opened["flow_id"]
 
 
 class KeyRejectedFix(RepairsFlow):
@@ -606,6 +676,8 @@ async def async_create_fix_flow(
     """The fix flow for one of this integration's fixable issues."""
     if issue_id.startswith(f"{ISSUE_SESSION_REPLACED}_") and data is not None:
         return SessionReplacedFix(str(data["entry_id"]))
+    if issue_id.startswith(f"{ISSUE_SESSION_REFUSED}_") and data is not None:
+        return SessionRefusedFix(str(data["entry_id"]))
     if issue_id.startswith(f"{ISSUE_KEY_REJECTED}_") and data is not None:
         return KeyRejectedFix(str(data["entry_id"]), str(data["device_id"]), data)
     if issue_id.startswith(f"{ISSUE_PENDING_INVITES}_") and data is not None:

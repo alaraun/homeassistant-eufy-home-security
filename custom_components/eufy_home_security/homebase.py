@@ -797,11 +797,13 @@ async def _async_refresh_cloud_copy(hass: HomeAssistant, entry: EufyConfigEntry)
     """One ``async_refresh_cloud_state``: a device-list request that wakes no device. A
     changed copy arrives as ``StationConfigChanged``.
 
-    Sends nothing while a sign-in scope the library knows it will ask has no usable session,
-    or during eufy's hold-off. The library can still sign in for this request: once when eufy
-    rejects a saved session, and to an extra country whose region it had not found before. A
-    failed request counts for the limit, an unexpected error included; one that was
-    cancelled or not sent does not. The router handles the account's cloud problems.
+    Never signs in. Sends nothing while a sign-in scope in use has no usable session, or
+    during eufy's hold-off. A session eufy no longer accepts is left for the next hourly
+    refresh: its scope keeps the copy it had, and without any other scope the request fails
+    (``NoCachedSessionError``, no reauth). The card then shows the held copy and gets no
+    error; the DEBUG log says what was not answered. A failed request counts for the limit,
+    an unexpected error included; one that was cancelled or not sent does not. The router
+    handles the account's cloud problems.
     """
     eufy = entry.runtime_data.eufy
     try:
@@ -809,7 +811,15 @@ async def _async_refresh_cloud_copy(hass: HomeAssistant, entry: EufyConfigEntry)
         if status.login_need is not LoginNeed.NONE or status.request_hold_off is not None:
             _LOGGER.debug("HomeBase card: cloud refresh not sent, no session or a hold-off")
             return
-        await eufy.async_refresh_cloud_state()
+        await eufy.async_refresh_cloud_state(login=False)
+        scopes = eufy.device_list_scopes
+        if eufy.device_list_source != "fetched":
+            _LOGGER.debug("HomeBase card: cloud refresh not answered, the saved list stays")
+        elif scopes is not None and not scopes.complete:
+            _LOGGER.debug(
+                "HomeBase card: cloud refresh answered in part, %d sign-in scope(s) left out",
+                len(scopes.failed) + len(scopes.not_asked),
+            )
     except EufySecurityError as err:
         _LOGGER.debug("HomeBase card: cloud refresh failed: %s", type(err).__name__)
     except Exception:

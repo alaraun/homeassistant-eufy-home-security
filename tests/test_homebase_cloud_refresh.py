@@ -22,6 +22,7 @@ from conftest import (
     wait_until,
 )
 from eufy_home_security import (
+    CommunicationError,
     EufySecurity,
     EufySecurityError,
     GuardMode,
@@ -46,6 +47,7 @@ from eufy_home_security.testing import (
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 
 from custom_components.eufy_home_security import homebase, runtime
@@ -560,7 +562,8 @@ async def test_an_unexpected_error_comes_out_and_counts_for_the_minute(
     client = await hass_ws_client(hass)
     requests: list[float] = []
 
-    async def broken(_self: EufySecurity) -> None:
+    async def broken(_self: EufySecurity, *, login: bool) -> None:
+        assert login is False
         requests.append(clock.now)
         raise ValueError("a bug")
 
@@ -652,6 +655,105 @@ async def test_a_card_signs_in_for_no_missing_session(
     await _open(client, camera_id)
     await _settle(entry)
     assert cloud_calls(fake_cloud) == ["devices"]
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+@pytest.mark.usefixtures("built_clients")
+async def test_a_card_does_not_renew_a_session_eufy_ended(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    seed_warm_cache: Callable[..., None],
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """No sign-in, no reauth dialog and no repair: the card keeps the held copy, one DEBUG line
+    says why, and the next open after the minute asks again."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    camera_id = _device_id(hass, entry)
+    client = await hass_ws_client(hass)
+    issues = set(ir.async_get(hass).issues)
+    fake_cloud.calls.clear()
+    fake_cloud.call_errors = [FakeCloud.refusal(401, 401, "ended")]
+
+    payload = await _open(client, camera_id)
+    await _settle(entry)
+    await hass.async_block_till_done()
+
+    assert cloud_calls(fake_cloud) == ["devices"]
+    assert _away(payload, camera_id) == {"record": True, "notification": True}
+    (line,) = _refresh_lines(caplog)
+    assert (line.levelno, "NoCachedSessionError" in line.getMessage()) == (logging.DEBUG, True)
+    assert hass.config_entries.flow.async_progress_by_handler(DOMAIN) == []
+    assert set(ir.async_get(hass).issues) == issues
+
+    _change_in_the_app(fake_cloud, fake_station)
+    clock.now += 60
+    await _open(client, camera_id)
+    for _subscription in range(2):
+        assert _away(await _event(client), camera_id)["notification"] is False
+    assert "login" not in fake_cloud.calls
+
+
+@pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
+@pytest.mark.usefixtures("built_clients")
+async def test_a_list_without_every_sign_in_scope_is_not_logged_as_a_whole_one(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The scope that answered brings its change; the other one keeps its devices."""
+    chime = "T8023P0000000011"
+    fake_cloud.region_devices["us"] = [
+        {"device_sn": chime, "device_type": 0, "device_name": "Hall"}
+    ]
+    entry = await set_up_warm(hass, seed_warm_cache)
+    camera_id = _device_id(hass, entry)
+    entries = EufyCloudApi._house_entries
+
+    async def us_ended(self: EufyCloudApi, region: str, *args: Any, **kwargs: Any) -> Any:
+        if region == "us":
+            fake_cloud.call_errors = [FakeCloud.refusal(401, 401, "ended")]
+        return await entries(self, region, *args, **kwargs)
+
+    monkeypatch.setattr(EufyCloudApi, "_house_entries", us_ended)
+    fake_cloud.calls.clear()
+    _change_in_the_app(fake_cloud, fake_station)
+    client = await hass_ws_client(hass)
+
+    await _open(client, camera_id)
+    assert _away(await _event(client), camera_id)["notification"] is False
+    await _settle(entry)
+
+    assert not [call for call in fake_cloud.calls if call.startswith("login")]
+    (line,) = _refresh_lines(caplog)
+    assert line.levelno == logging.DEBUG
+    assert "answered in part, 1 sign-in scope(s) left out" in line.getMessage()
+    assert chime in entry.runtime_data.eufy.listed_devices
+
+
+@pytest.mark.usefixtures("built_clients")
+async def test_a_saved_list_that_stands_in_is_not_logged_as_an_answer(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_cloud: FakeCloud,
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    entry = await set_up_warm(hass, seed_warm_cache)
+    client = await hass_ws_client(hass)
+    fake_cloud.call_errors = [CommunicationError("down")]
+
+    await _open(client, _device_id(hass, entry))
+    await _settle(entry)
+
+    (line,) = _refresh_lines(caplog)
+    assert (line.levelno, "not answered" in line.getMessage()) == (logging.DEBUG, True)
 
 
 # ── the entry's lifetime ─────────────────────────────────────────────────────
