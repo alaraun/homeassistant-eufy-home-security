@@ -26,6 +26,23 @@ warning `eufy sign-in did not complete: <error>` from `custom_components.eufy_ho
 naming the cause; attach it to an issue. No entry exists yet, so turn on debug logging
 in `configuration.yaml` (above) for the full request trail.
 
+"eufy accepted the sign-in but then refused to list the devices": the dialog keeps the
+sign-in while it stays open. Wait a few minutes, then submit the same e-mail, password
+and country: until 6 hours after that sign-in this asks only for the devices again,
+without a sign-in or a new code. Any change, or closing the dialog, makes the next submit
+a new sign-in. If it happens twice, attach a debug log to an issue.
+
+"eufy refused the sign-in without saying that the password is wrong" can show here, on
+re-authentication and on **Reconfigure**: each submit is a new sign-in, so wait a few
+hours. If it happens twice, attach a debug log to an issue. An account that is already
+set up opens the re-authentication dialog at the first such refusal.
+
+When eufy accepts the sign-in of an account that is already set up but refuses the
+session, Home Assistant runs on from the saved account, without a dialog or a repair.
+The log then has a warning `cloud state refresh failed` with `right after its login` at
+each hourly refresh; see [network.md](network.md#eufy-account) for when Home Assistant
+signs in again.
+
 When eufy asks for a captcha, the dialog shows its picture. If the picture is missing
 or hard to read, turn on **Show another picture** and submit: that is not a sign-in,
 while each answer is. When the dialog says it could not show the picture, the debug log

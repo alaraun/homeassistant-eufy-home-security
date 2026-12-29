@@ -155,7 +155,10 @@ location /api/hls/ {
   check, or a command or card action that needs eufy, such as a station's or a lock's
   key). The session check and the fetch when a [HomeBase card](homebase-card.md#limits)
   opens are skipped while a session has run out. When eufy no longer accepts the session
-  it signs in once more for that request, never in a retry loop. It sends no sign-in
+  it signs in once more for that request, never in a retry loop. When eufy refuses a
+  session right after the sign-in that gave it, Home Assistant keeps the session, runs on
+  from the saved account and asks again with it at each refresh; the next sign-in by
+  itself comes 6 hours after that one at the earliest. It sends no sign-in
   while eufy is refusing them or after 3 in 6 hours on one eufy cloud
   ([repairs](troubleshooting.md#repair-login-budget)), and none by itself after another
   client ended its session or eufy rejected the saved password.
@@ -202,10 +205,11 @@ location /api/hls/ {
   for devices under every sign-in country on each refresh** is on and **Refresh device
   list** is pressed.
 - With that option on, every device list Home Assistant fetches asks every scope:
-  **Refresh device list**, the session check, the hourly refresh, the fetch when the
-  [HomeBase card](homebase-card.md#limits) of some cameras without a HomeBase opens, and
-  the fetch at each start of an account with a station reached on demand or a lock no
-  station serves. A scope whose session has run out costs a sign-in, except at the
+  **Refresh device list**, the session check, the hourly refresh, the fetch when a
+  [HomeBase card](homebase-card.md#limits) that shows a mode from eufy's copy opens
+  (some cameras without a HomeBase, and a HomeBase 3 that does not report each mode),
+  and the fetch at each start of an account with a station reached on demand or a lock
+  no station serves. A scope whose session has run out costs a sign-in, except at the
   session check and a card's fetch, which are then skipped.
 - When no scope lists any device, the repair issue **No eufy devices found** shows;
   see [troubleshooting.md](troubleshooting.md#repair-issues).
