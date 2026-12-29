@@ -26,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final
+from typing import Any, Final
 
 from homeassistant.components.alarm_control_panel.const import AlarmControlPanelState
 from homeassistant.util import dt as dt_util
@@ -70,13 +70,16 @@ from eufy_home_security.devices import (
 from .const import (
     ATTR_PERSON_NAME,
     ATTR_TRIGGERED_AT,
+    CONF_LENS_VIEWS,
     CRYING_DETECTED_KEY,
+    DEFAULT_LENS_VIEWS,
     DOMAIN,
     MOTION_DETECTED_KEY,
     PERSON_DETECTED_KEY,
     PET_DETECTED_KEY,
     SOUND_DETECTED_KEY,
     VEHICLE_DETECTED_KEY,
+    LensViewsMode,
 )
 
 # The device kinds that get detection entities. A doorbell is also a camera that
@@ -427,6 +430,41 @@ def has_live_stream(station: Station, serial: str) -> bool:
     station's kind). A pure lookup, safe on the event loop. Never a serial prefix.
     """
     return station.live_support(serial).support is not Support.UNKNOWN
+
+
+def _live_grid_size(station: Station) -> int:
+    """How many cameras one live grid of ``station`` shows (``Station.live_grid_cameras``);
+    0 where it composes none, or with a library that has no grid."""
+    size = getattr(station, "live_grid_cameras", 0)
+    return size if isinstance(size, int) else 0
+
+
+def grid_cameras(station: Station) -> tuple[str, ...]:
+    """The cameras of the station's live grid, in ``Station.devices`` order; none where
+    the station composes no grid, has a single camera with a live stream, or more of them
+    than its grid holds: a picture named All cameras shows all of them."""
+    serials = tuple(
+        serial
+        for serial, kind in paired_device_kinds(station).items()
+        if has_detection_entities(kind) and has_live_stream(station, serial)
+    )
+    return serials if 1 < len(serials) <= _live_grid_size(station) else ()
+
+
+def has_lens_views(station: Station, serial: str) -> bool:
+    """Whether the camera ``serial`` gets a live view per lens beside its combined one: it
+    lists a fixed and a moving lens, behind a station whose live views carry the layout
+    (one with a live grid) and on which it has a live stream."""
+    return (
+        _live_grid_size(station) > 0
+        and has_live_stream(station, serial)
+        and len(station.lenses(serial)) > 1
+    )
+
+
+def lens_views_mode(options: Mapping[str, Any]) -> LensViewsMode:
+    """The stored Two-lens cameras option; the default for an entry without it."""
+    return LensViewsMode(options.get(CONF_LENS_VIEWS, DEFAULT_LENS_VIEWS))
 
 
 def has_live_image(station: Station, serial: str) -> bool:

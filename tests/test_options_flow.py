@@ -1,4 +1,4 @@
-"""The entry's twenty-one options, driven through the real options flow.
+"""The entry's twenty-two options, driven through the real options flow.
 
 Each option but the recording length and the sessions per HomeBase is read once at
 setup, so the automatic reload is what applies a change.
@@ -46,6 +46,7 @@ from custom_components.eufy_home_security.const import (
     CONF_FAST_ACTIVITY_POLL,
     CONF_FAST_ACTIVITY_POLL_INTERVAL,
     CONF_FULL_RESOLUTION_CAPTURE,
+    CONF_LENS_VIEWS,
     CONF_LIVE_SNAPSHOT,
     CONF_MODE_HOLDS_DETECTIONS_REPAIR,
     CONF_RECORD_LENGTH,
@@ -159,6 +160,7 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
         CONF_FULL_RESOLUTION_CAPTURE,
         CONF_STATION_SESSIONS,
         CONF_RECORD_LENGTH,
+        CONF_LENS_VIEWS,
         CONF_EVENT_HISTORY_DAYS,
         CONF_EVENT_VIDEOS,
         CONF_COUNTRY,
@@ -167,7 +169,7 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
         CONF_EXTRA_COUNTRIES,
         CONF_SCAN_REGIONS,
         CONF_WEBRTC_STATIONS,
-    ], "the options form does not offer exactly its twenty-one options, in order"
+    ], "the options form does not offer exactly its twenty-two options, in order"
     (
         hold,
         timeout,
@@ -182,6 +184,7 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
         full_resolution,
         sessions,
         length,
+        lens_views,
         history_days,
         videos,
         country,
@@ -201,6 +204,7 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
     assert fast_interval.default() == DEFAULT_FAST_ACTIVITY_POLL_SECONDS == 10
     assert camera_image.default() == "hd", "the camera image does not default to HD"
     assert refresh_keyframe.default() == DEFAULT_REFRESH_KEYFRAME == 1
+    assert lens_views.default() == "combined", "two-lens cameras stay one camera by default"
     assert live.default() is False, "the live snapshot wakes battery cameras: opt-in only"
     assert full_resolution.default() is False, (
         "a full-resolution capture keeps a battery camera awake longer: opt-in only"
@@ -337,14 +341,14 @@ async def test_a_repeated_alarm_test_length_outside_1_to_180_s_is_refused(
     await hass.async_block_till_done()
 
 
-async def test_the_saved_options_are_exactly_the_twenty_one_offered(
+async def test_the_saved_options_are_exactly_the_twenty_two_offered(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The save is rebuilt from the twenty-one keys, ten bools, eight ints, a choice, a
+    """The save is rebuilt from the twenty-two keys, ten bools, eight ints, two choices, a
     country and a country list; it reloads."""
 
     async def no_push(_eufy: EufySecurity) -> None:
@@ -377,6 +381,7 @@ async def test_the_saved_options_are_exactly_the_twenty_one_offered(
             CONF_EVENT_HISTORY_DAYS: 29.6,
             CONF_EVENT_VIDEOS: True,
             CONF_RECORD_LENGTH: 44.5,
+            CONF_LENS_VIEWS: "split",
             CONF_STATION_SESSIONS: 3.4,
             CONF_WEBRTC_STATIONS: True,
         },
@@ -402,6 +407,7 @@ async def test_the_saved_options_are_exactly_the_twenty_one_offered(
         CONF_EVENT_HISTORY_DAYS: 30,
         CONF_EVENT_VIDEOS: True,
         CONF_RECORD_LENGTH: 45,
+        CONF_LENS_VIEWS: "split",
         CONF_STATION_SESSIONS: 3,
         CONF_WEBRTC_STATIONS: True,
     }
@@ -416,6 +422,7 @@ async def test_the_saved_options_are_exactly_the_twenty_one_offered(
     assert type(entry.options[CONF_EVENT_HISTORY_DAYS]) is int
     assert type(entry.options[CONF_STATION_SESSIONS]) is int
     assert type(entry.options[CONF_CAMERA_IMAGE]) is str
+    assert type(entry.options[CONF_LENS_VIEWS]) is str
     assert type(entry.options[CONF_REFRESH_KEYFRAME]) is int
     assert type(entry.options[CONF_LIVE_SNAPSHOT]) is bool
     assert type(entry.options[CONF_FULL_RESOLUTION_CAPTURE]) is bool

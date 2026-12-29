@@ -20,6 +20,7 @@ sit in nine collapsible sections.
 | | Capture live image at full resolution | Off | **Capture live image** waits until the stream reaches the camera's full resolution and shows that picture, not the first, smaller one a woken camera sends (a T8170 starts at 1280×720). Takes longer, at most 30 s more, and keeps a battery camera awake that long. Image fetches for other cameras on the same HomeBase wait meanwhile |
 | Live view and recording | Sessions per HomeBase | 6 | 2–9. Connections Home Assistant holds to each HomeBase; each live view beyond the first needs one |
 | | Recording length (seconds) | 30 | 5–300. Length of a **Record clip** action that names no duration |
+| | Two-lens cameras | Combined | For a camera with a fixed and a moving lens behind a Network Video Recorder S4: one camera, a camera per lens (**Split**), or **Both**. See [All cameras and single lenses](#all-cameras-and-single-lenses) |
 | Event history | Event history (days) | 7 | 0–365. Days of camera images and videos kept in the media folder; 0 keeps none |
 | | Save event videos | Off | Copies each HomeBase recording from then on into the event history; see [Event videos](#event-videos) |
 | eufy account | eufy sign-in country | Home Assistant's country | The country your eufy app signs in with; eufy lists a device only under the country it was set up or shared under. A change asks eufy once more for the devices. See [network.md](network.md#eufy-sign-in-country) |
@@ -733,8 +734,10 @@ interval, an automation with a time pattern trigger can press **Capture live ima
 each press wakes a battery camera. For the camera's full picture size, turn on the option
 **Capture live image at full resolution**.
 
-**Attributes:** `image_source`, `triggered_at` (the event's time) and
-`image_updated` (changes with every new image, so a card can refetch).
+**Attributes:** `image_source`, `triggered_at` (the event's time),
+`image_updated` (changes with every new image, so a card can refetch) and
+`live_taken_over_at` (when another camera's live view last ended this one's, see
+[WebRTC stations](#webrtc-stations)).
 `image_source` is one of:
 
 | Value | Image | `triggered_at` |
@@ -1162,11 +1165,27 @@ models. Sound and Talk over WebRTC are not tested on hardware.
   HomeBase](#live-view-over-webrtc-behind-a-homebase): the same sound and Talk, not
   authenticated, only partly encrypted, with the same waits. A call refused with 480 also
   ends the station's own link, which comes back by itself.
-- One camera per station is live at a time. While one camera's view is open, another
-  camera's view gets no picture, its clip recording is refused with a message, and its
+- One camera per station is live at a time, and the camera a viewer opened last wins:
+  opening another camera ends the view that is open. The camera card then stops and says
+  so; a player that reconnects by itself does not take the station back; open the camera
+  again for that. A view is not ended while a clip is recorded from it or somebody talks
+  through it, nor by Home Assistant's own `camera.record` of another camera. While one
+  camera's view is open, another camera's clip recording is refused with a message, and its
   **Capture live image** keeps the image shown. Several viewers of one camera share its
   view. A view asked while another camera's live image is being taken waits for that
   image. Right after a view closes, the station can refuse the next one for a moment.
+- <a id="all-cameras-and-single-lenses"></a>**All cameras and single lenses**, behind an NVR
+  S4 (T8N00). **All cameras** on the recorder shows up to 16 cameras in one picture the
+  recorder composes, without sound. A HomeBase Professional S1, an NVR E5 or a MindBase gets
+  both too, All cameras only with two or three cameras; nobody has tested them there. A
+  two-lens camera shows its fixed lens in All cameras. With **Two-lens cameras** on **Split** or **Both**, a camera with a fixed and a moving lens
+  also gets **Fixed lens** and **Moving lens**. Split hides the combined camera, which keeps
+  its detections, images and recordings.
+  - Each of these is one live view of the recorder when watched: opening one ends the view
+    that is open, as opening another camera does.
+  - Their picture is a frame of their own live view, taken when someone opens it. Where no
+    camera in the view has a battery, it is also taken hourly while nobody watches a camera,
+    which opens the view for a few seconds.
 - A camera, doorbell or video lock on its own that the eufy app reaches only over WebRTC
   gets live view and **Capture live image** the same way, not tested on hardware. Its
   link stays up while the view is open; the keep-alive time above counts from the view's

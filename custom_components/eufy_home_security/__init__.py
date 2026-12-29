@@ -475,6 +475,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
                 coordinator.station, device_sn
             ):
                 stream_manager.async_add_camera(coordinator.station, device_sn)
+        if grid := detections.grid_cameras(coordinator.station):
+            stream_manager.async_add_grid(
+                coordinator.station, streaming.grid_key(coordinator.station), grid
+            )
     # Each camera's still, one media worker per station. Stopped at unload,
     # before the client closes (unload callbacks run last-in first-out). Both take the
     # stream manager's yield hook as a callable, so a capture can end the live view on

@@ -433,6 +433,12 @@ def _audio(
 
 
 @callback
+def is_talking(hass: HomeAssistant, broadcast: StreamBroadcast) -> bool:
+    """Whether a card's microphone is in use on ``broadcast``'s live view."""
+    return any(s.target.broadcast is broadcast for s in hass.data.get(_SESSIONS, {}).values())
+
+
+@callback
 def async_setup(hass: HomeAssistant) -> None:
     """Register the card's microphone commands."""
     hass.data[_SESSIONS] = {}
