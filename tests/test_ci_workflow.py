@@ -27,7 +27,7 @@ def test_every_test_job_runs_its_own_share() -> None:
     assert pytest_step["env"]["TEST_SHARD"] == (
         "${{ strategy.job-index }}/${{ strategy.job-total }}"
     )
-    assert pytest_step["run"] == "pytest -q"
+    assert pytest_step["run"] == "pytest -q -n 8"
 
 
 def test_the_shares_are_even_and_stay_the_same() -> None:
