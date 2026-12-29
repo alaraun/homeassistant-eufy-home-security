@@ -70,6 +70,11 @@ from custom_components.eufy_home_security.const import (
 from custom_components.eufy_home_security.recording_match import RecordingMatcher
 from custom_components.eufy_home_security.snapshots import SnapshotManager
 
+# The library's real values, read at import, before ``short_match`` shortens them.
+_REAL_QUIET: Final[float] = vars(recording_match)["RECORDING_QUIET"]
+_REAL_RETRY: Final = station_module.RECORDING_MATCH_RETRY
+_REAL_GIVE_UP: Final = station_module.RECORDING_MATCH_GIVE_UP
+
 # Home Assistant's zone and the host's are one unless a test sets them apart.
 pytestmark = pytest.mark.usefixtures("one_zone")
 
@@ -103,7 +108,15 @@ def short_match(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(session_module, "SD_INFO_TIMEOUT", 0.1)
 
 
-def _start(seconds_ahead: float = 1.0) -> datetime:
+# Before now, a clip of ``CLIP_SECONDS`` is still running: its wait always has to sleep.
+_RUNNING: Final = -1.0
+# After now: not listed yet, and its wait stays open for 3 s, enough for a live capture.
+_AHEAD: Final = 1.0
+# Long enough before now to be settled: for the tests whose ``_Gates`` hold the waits.
+_SETTLED: Final = -4.0
+
+
+def _start(seconds_ahead: float = _RUNNING) -> datetime:
     """A whole second ``seconds_ahead`` from now: rows keep no fractions."""
     return datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=seconds_ahead)
 
@@ -320,7 +333,7 @@ async def test_a_homebase_2_detection_shows_its_trigger_frame_and_copies_its_cli
     thumbnails = _count_thumbnails(monkeypatch)
     downloads = _count_downloads(monkeypatch)
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON)
-    started = _start()
+    started = _start(_AHEAD)
     record_id = fake_station.add_detection_recording(
         SYNTHETIC.camera_sn, started, CLIP_SECONDS, listed_after=0.5
     )
@@ -329,6 +342,7 @@ async def test_a_homebase_2_detection_shows_its_trigger_frame_and_copies_its_cli
     assert _matcher(entry).waiting == 1
     await _settled(hass, entry)
 
+    assert datetime.now(UTC) >= started + timedelta(seconds=CLIP_SECONDS + QUIET)
     snapshots = _snapshots(entry)
     assert snapshots.source_for(SYNTHETIC.camera_sn) == "trigger_frame"
     assert snapshots.event_time_for(SYNTHETIC.camera_sn) == round(started.timestamp() * 1000)
@@ -426,7 +440,7 @@ async def test_a_press_after_the_push_is_not_replaced_by_the_late_trigger_frame(
     entry = await _set_up(hass, seed_warm_cache, {})
     snapshots = _snapshots(entry)
     station = entry.runtime_data.coordinators[HOMEBASE_2_SN].station
-    started = _start()
+    started = _start(_AHEAD)
     fake_station.add_detection_recording(SYNTHETIC.camera_sn, started, CLIP_SECONDS)
 
     entry.runtime_data.router.handle(_push(started))
@@ -926,7 +940,7 @@ async def test_a_later_detection_with_a_picture_in_the_clip_ends_on_the_trigger_
     downloads = _count_downloads(monkeypatch)
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON)
     snapshots = _snapshots(entry)
-    started = _start()
+    started = _start(_SETTLED)
     record_id = fake_station.add_detection_recording(SYNTHETIC.camera_sn, started, CLIP_SECONDS)
     second = started + timedelta(seconds=1)
 
@@ -961,7 +975,7 @@ async def test_a_press_between_two_detections_of_one_clip_is_replaced_by_its_fra
     entry = await _set_up(hass, seed_warm_cache, {})
     snapshots = _snapshots(entry)
     station = entry.runtime_data.coordinators[HOMEBASE_2_SN].station
-    started = _start()
+    started = _start(_SETTLED)
     record_id = fake_station.add_detection_recording(SYNTHETIC.camera_sn, started, CLIP_SECONDS)
 
     entry.runtime_data.router.handle(_push(started, session_id="d1"))
@@ -988,7 +1002,7 @@ async def test_two_waits_of_one_clip_finishing_together_fetch_its_frame_once(
     frames = _count_frames(monkeypatch)
     downloads = _count_downloads(monkeypatch)
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON)
-    started = _start()
+    started = _start(_SETTLED)
     record_id = fake_station.add_detection_recording(SYNTHETIC.camera_sn, started, CLIP_SECONDS)
 
     entry.runtime_data.router.handle(_push(started, session_id="d1"))
@@ -1016,7 +1030,7 @@ async def test_an_enriching_copy_of_a_waiting_detection_starts_no_second_wait(
     entry = await _set_up(hass, seed_warm_cache, {})
     snapshots = _snapshots(entry)
     station = entry.runtime_data.coordinators[HOMEBASE_2_SN].station
-    started = _start()
+    started = _start(_AHEAD)
     fake_station.add_detection_recording(SYNTHETIC.camera_sn, started, CLIP_SECONDS)
 
     entry.runtime_data.router.handle(_push(started, session_id="d1"))
@@ -1170,7 +1184,7 @@ async def test_a_later_detection_behind_a_held_frame_of_its_recording_goes_on(
     downloads = _count_downloads(monkeypatch)
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON)
     matcher = _matcher(entry)
-    started = _start()
+    started = _start(_SETTLED)
     record_id = fake_station.add_detection_recording(SYNTHETIC.camera_sn, started, CLIP_SECONDS)
 
     entry.runtime_data.router.handle(_push(started, session_id="d1"))
@@ -1215,7 +1229,7 @@ async def test_a_second_detection_does_not_retry_a_failed_copy_of_its_recording_
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON)
     manager = entry.runtime_data.recordings
     assert manager is not None
-    started = _start()
+    started = _start(_SETTLED)
     record_id = fake_station.add_detection_recording(SYNTHETIC.camera_sn, started, CLIP_SECONDS)
 
     entry.runtime_data.router.handle(_push(started, session_id="d1"))
@@ -1241,6 +1255,15 @@ def test_the_copy_waits_for_the_whole_frame_job() -> None:
     )
 
 
+def test_the_real_waits_cover_the_longest_clip() -> None:
+    """The settle time passed on is the library's, longer than one re-list, and the bound
+    covers the longest clip the eufy app offers (120 s), its settle time and one more
+    re-list (the tests patch all three short)."""
+    assert _REAL_QUIET == station_module.RECORDING_QUIET
+    assert 0 < _REAL_RETRY < _REAL_QUIET
+    assert 120 + _REAL_QUIET + _REAL_RETRY <= _REAL_GIVE_UP
+
+
 @pytest.mark.parametrize("order", ORDERS, ids=["d1_first", "d2_first"])
 async def test_the_clip_of_two_detections_is_named_after_the_frame_shown(
     hass: HomeAssistant,
@@ -1258,7 +1281,7 @@ async def test_the_clip_of_two_detections_is_named_after_the_frame_shown(
     downloads = _count_downloads(monkeypatch)
     entry = await _set_up(hass, seed_warm_cache, VIDEOS_ON)
     snapshots = _snapshots(entry)
-    started = _start()
+    started = _start(_SETTLED)
     record_id = fake_station.add_detection_recording(SYNTHETIC.camera_sn, started, CLIP_SECONDS)
 
     entry.runtime_data.router.handle(_push(started, session_id="d1"))
@@ -1297,7 +1320,7 @@ async def test_a_later_detection_asks_again_when_another_recordings_frame_is_sho
     earlier = fake_station.add_detection_recording(
         SYNTHETIC.camera_sn, now - timedelta(seconds=60), CLIP_SECONDS
     )
-    started = _start()
+    started = _start(_SETTLED)
     record_id = fake_station.add_detection_recording(SYNTHETIC.camera_sn, started, CLIP_SECONDS)
 
     async def fail_once(self: Station, event: SecurityEvent, **kwargs: Any) -> bytes:
@@ -1642,7 +1665,7 @@ async def test_activity_and_detection_share_one_recording_frame(
         {CONF_CAMERA_IMAGE: CameraImageMode.HD_ONLY.value, CONF_REFRESH_KEYFRAME: keyframe},
     )
     try:
-        started = _start()
+        started = _start(_AHEAD)
         record_id = fake_station.add_detection_recording(
             SYNTHETIC.camera_sn, started, CLIP_SECONDS, listed_after=0.5
         )
@@ -1699,7 +1722,7 @@ async def test_capture_after_activity_is_not_replaced_by_late_recording(
     station = entry.runtime_data.coordinators[HOMEBASE_2_SN].station
     try:
         fake_station.add_detection_recording(
-            SYNTHETIC.camera_sn, _start(), CLIP_SECONDS, listed_after=0.5
+            SYNTHETIC.camera_sn, _start(_AHEAD), CLIP_SECONDS, listed_after=0.5
         )
         _recorded_activity(entry)
         snapshots.async_request_capture(station, SYNTHETIC.camera_sn)
@@ -1953,6 +1976,9 @@ async def test_late_detection_reuses_activity_frame(
         return await real(self, path, *args, **kwargs)
 
     monkeypatch.setattr(Station, "async_trigger_frame", counting)
+    # Longer than the whole second a running row's end is rounded to.
+    quiet = 2.0
+    monkeypatch.setattr(recording_match, "RECORDING_QUIET", quiet)
 
     entry = await _set_up(
         hass,
@@ -1969,6 +1995,7 @@ async def test_late_detection_reuses_activity_frame(
         _recorded_activity(entry)
         await _settled(hass, entry, timeout=12)
 
+        assert datetime.now(UTC) >= started + timedelta(seconds=CLIP_SECONDS + quiet)
         assert snapshots.shows_frame_of(device_sn, record_id)
         assert len(calls) == 1
         assert calls[0][1] == keyframe
