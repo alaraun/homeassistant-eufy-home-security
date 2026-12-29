@@ -103,6 +103,9 @@ from custom_components.eufy_home_security.const import (
     SIREN_KEY,
 )
 
+# The paired accessories have no block in the fake station's dump.
+pytestmark = pytest.mark.usefixtures("short_param_settle")
+
 _SET_TONE_FILE: Final = 1201
 _SET_DEVS_TONE_FILE: Final = 1202
 # The device-alarm types the T8160 on a HomeBase 3 is sent: sound, sound and light.
