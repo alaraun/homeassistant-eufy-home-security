@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import urlparse
 
 import pytest
-from conftest import entity_id_for, set_guard_mode, set_up_warm, wait_until
+from conftest import entity_id_for, now_ms, set_guard_mode, set_up_warm, wait_until
 from eufy_home_security import EufySecurity, GuardMode, ImageSource, LiveAudio, VideoCodec
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from eufy_home_security.testing.cloud import station_device
@@ -27,11 +28,13 @@ from homeassistant.components.camera import CameraEntityFeature, async_get_strea
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
+from test_standalone import _cloud_push, _person_push
 
 from custom_components.eufy_home_security import runtime
 from custom_components.eufy_home_security.const import (
     CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
+    CONF_CAMERA_IMAGE,
     CONF_LIVE_SNAPSHOT,
     CONF_WEBRTC_STATIONS,
 )
@@ -209,4 +212,36 @@ async def test_the_card_talks_to_a_doorbell_on_its_own(
             assert broadcast.running
     finally:
         await live.aclose()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(("mode", "opens"), [("hd", 1), ("hd_only", 1), ("thumbnail", 0)])
+async def test_a_detection_takes_one_live_picture_unless_thumbnail_only(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    live_device: FakeLiveDevice,
+    door: Door,
+    mode: str,
+    opens: int,
+) -> None:
+    """A detection wakes the doorbell for one live call, whose picture it shows."""
+    entry = await set_up_warm(
+        hass,
+        seed_warm_cache,
+        options={
+            CONF_WEBRTC_STATIONS: True,
+            CONF_LIVE_SNAPSHOT: False,
+            CONF_CAMERA_IMAGE: mode,
+        },
+    )
+    data = entry.runtime_data
+    push = data.eufy.deduplicator.admit(_cloud_push(_person_push(now_ms(), "a" * 32)))
+    assert push is not None
+    data.router.handle(
+        dataclasses.replace(push, station_sn=door.serial, device_sn=door.serial, channel=CHANNEL)
+    )
+    async with asyncio.timeout(20):
+        await wait_until(lambda: not data.snapshots.busy)
+    assert _opens(live_device) == opens
     assert await hass.config_entries.async_unload(entry.entry_id)

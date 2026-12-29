@@ -73,6 +73,7 @@ class _SessionProbe:
         self.refuse: Exception | None = None
         self.leave: asyncio.Event | None = None
         self.leave_error: Exception | None = None
+        self.setup = 0.0
         self.entered = 0
 
     @property
@@ -88,6 +89,7 @@ class _SessionProbe:
         assert descriptor is self.descriptor
         if self.refuse is not None:
             raise self.refuse
+        await asyncio.sleep(self.setup)
         self.entered += 1
         self.exited.clear()
         self.active = True
@@ -929,3 +931,31 @@ def test_the_card_waits_longer_than_a_talk_can_take_to_start() -> None:
         + rtc_talkback.REPLY_TIMEOUT
     )
     assert 0 < int(match.group(1)) / 1000 - longest <= 10
+
+
+@pytest.mark.parametrize("live_audio", [LiveAudio.AAC_LC, LiveAudio.AAC_ELD])
+async def test_a_long_setup_does_not_count_for_the_talk_limit(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    live_audio: LiveAudio,
+) -> None:
+    """The limit runs from the talk's start: one that ended early after a slow setup did not
+    reach it, and says so when the camera's sound ended it."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=1.0, route=TalkbackRoute.WEBRTC)
+    probe.setup = 1.0
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    ready = (await client.receive_json())["event"]
+
+    def end() -> None:
+        probe.live_audio = live_audio
+        probe.active = False
+
+    hass.loop.call_later(0.1, end)
+    error = talkback.WEBRTC_AUDIO_AAC_ELD if live_audio is LiveAudio.AAC_ELD else None
+    assert await _talk_until_stopped(client, ready, 2) == {"state": "stopped", "error": error}

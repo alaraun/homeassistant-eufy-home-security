@@ -27,9 +27,10 @@
   Assistant's own network. It needs a working eufy session and the internet. The same kind
   of connection carries the live view, live image and Talk of these devices and of the
   cameras behind them, and of a camera the eufy app streams over WebRTC behind a HomeBase
-  3 or HomeBase Mini, with that option on. Users report a HomeBase Professional S1 and an
-  NVR S4 Max (T8N00) working this way, live view included, and got a picture from two
-  doorbell models behind a HomeBase 3; the others are not tested on hardware.
+  3 or HomeBase Mini, with that option on. Users report a HomeBase Professional S1 working
+  this way, live view included, one user live view behind a Network Video Recorder S4
+  (T8N00), and users got a picture from two doorbell models behind a HomeBase 3; the
+  others are not tested on hardware.
   Such a live view is not authenticated and only partly encrypted, as in the eufy app:
   someone on the network path, eufy's relay included, can watch parts of it, disturb it
   or replace its picture ([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).

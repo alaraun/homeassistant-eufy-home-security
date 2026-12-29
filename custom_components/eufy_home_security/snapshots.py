@@ -338,7 +338,8 @@ def over_webrtc(station: Station, device_sn: str) -> bool:
     """Whether the library carries the live stream of ``device_sn`` on a WebRTC live call
     (``Station.live_route``), so its live image comes from that call. Such an image is asked
     from ``Station.async_camera_image`` and capped with the call's bound
-    (``RTC_LIVE_IMAGE_TIMEOUT_SECONDS``), never with the P2P snapshot cap."""
+    (``RTC_LIVE_IMAGE_TIMEOUT_SECONDS``), never with the P2P snapshot cap. A detection's
+    picture of a standalone camera is the exception (``_async_standalone_live``)."""
     return station.live_route(device_sn) is LiveRoute.RTC_CALL
 
 
@@ -2132,6 +2133,8 @@ class SnapshotManager:
 
         async def fetch(_wait: bool) -> CameraImage:
             # A standalone camera: async_open_media passes wait=True, what this call does.
+            # The P2P cap also over WebRTC: a later picture no longer shows the detection,
+            # and the event thumbnail waits for this job.
             async with asyncio.timeout(capture_timeout(True)):
                 return await station.async_event_image(
                     event, ImageSource.LIVE, full_resolution=True

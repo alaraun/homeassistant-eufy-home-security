@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, and live view, one camera per station at a time; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. Users report live view behind a HomeBase Professional S1 and an NVR S4 Max working; the rest is not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, and live view, one camera per station at a time; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. Users report live view behind a HomeBase Professional S1 working, one user behind an NVR S4; the rest is not tested on hardware. See [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -182,7 +182,8 @@ does not reload it automatically.
   own (below).
 - Lock and unlock where the library sends the lock's command over the route the eufy app
   uses for it: through the lock's HomeBase or its own station session (T8501, T8502,
-  T8503, T8506, T8520, T8530, and T8531, T8532, T85M0, T85M1, T85V0 behind a HomeBase),
+  T8503, T8506, T8520, T8530, and T8500, T8510, T8531, T8532, T85M0, T85M1, T85V0 behind
+  a HomeBase or another station),
   or over eufy's MQTT broker (a T8531, T8532, T85M0, T85M1 or T85V0 that is its own
   station, at every firmware, and a Wi-Fi lock that gets an entity: T85D0, T85D2, T85F0,
   T85F1, T85L0, T85L1, T85P0, T85P1). From firmware 2.0.0.0 the library builds the
@@ -193,7 +194,8 @@ does not reload it automatically.
   unlock over eufy's MQTT broker, as in the eufy app, unless its device is disabled in
   Home Assistant; the rest of its station (its camera, settings and events) stays out.
   The library also sends to a T85F2 or T85F3, which get no lock entity yet (the library
-  reads no lock state for them). Declared from the eufy app, not tested on hardware.
+  reads no lock state for them). A user reported lock and unlock of a T8510 behind a
+  T8021 working; the rest is declared from the eufy app, not tested on hardware.
 - The MQTT broker connection is opened only for an account with such a lock: one per
   account entry, following each **Refresh device list**, closed when the entry unloads.
   The integration's requirement includes the library's MQTT client
@@ -234,9 +236,10 @@ does not reload it automatically.
   message that the lock did not report the asked state in time, a repeated one too,
   until the lock is heard again.
 - Refused before anything is sent, with a message that says why:
-  - a lock whose command the library does not send (T8504: no command route; a T8506
-    whose serial's 7th character is 8: its route is eufy's broker, which serves no
-    connection for it), with the library's reason;
+  - a lock whose command the library does not send (T8504: no command route; a T8500 or
+    T8510 on its own: it takes Bluetooth frames that a station passes on; a T8506 whose
+    serial's 7th character is 8: its route is eufy's broker, which serves no connection
+    for it), with the library's reason;
   - an account that is a guest of the lock (the eufy app gives guests no lock control),
     or whose device list names no member record for the lock;
   - a lock that takes its commands over eufy's MQTT broker while the account has no
@@ -1100,10 +1103,11 @@ hardware.
 ## WebRTC stations
 
 Experimental: declared from the eufy app. Users report a HomeBase Professional S1 working
-(camera state, detections, settings and live view) and live view behind an NVR S4 Max
-(T8N00); the other stations and devices are not tested on hardware. The [live view behind
-a HomeBase 3 or Mini](#live-view-over-webrtc-behind-a-homebase) is confirmed by users of
-two doorbell models. Sound and Talk over WebRTC are not tested on hardware.
+(camera state, detections, settings and live view), and one user live view behind a
+Network Video Recorder S4 (T8N00); the other stations and devices are not tested on
+hardware. The [live view behind a HomeBase 3 or
+Mini](#live-view-over-webrtc-behind-a-homebase) is confirmed by users of two doorbell
+models. Sound and Talk over WebRTC are not tested on hardware.
 
 - The eufy app reaches some stations only over WebRTC: the HomeBase Professional S1
   (T9000), the Network Video Recorder S4 (T8N00) and E5 (T7000) and the MindBase
@@ -1148,9 +1152,14 @@ two doorbell models. Sound and Talk over WebRTC are not tested on hardware.
   gets live view and **Capture live image** the same way, not tested on hardware. Its
   link stays up while the view is open; the keep-alive time above counts from the view's
   end.
-- No recordings or event videos, and no HD event images (those come from the recording).
-  **Refresh event image** shows the newest event's thumbnail whatever **Event image** is
-  set to; with **Event image** on "HD only" a detection shows no image.
+- No recordings or event videos. Behind such a station there are no HD event images
+  either (those come from the recording): with **Event image** on "HD only" a detection
+  shows no image, and **Refresh event image** shows the newest event's thumbnail whatever
+  **Event image** is set to.
+- On such a camera, doorbell or video lock on its own each detection wakes the device for
+  a live picture, which costs battery, as on [any camera without a
+  HomeBase](#camera-images). **Event image** on "Thumbnail only" takes no live picture.
+  Over WebRTC the picture is the first one the live call gives, not the full size.
 - Detections of its cameras need [Cloud push](#cloud-push): the library has no proof
   the station sends them locally, and the repair **eufy detections need cloud push**
   says so.

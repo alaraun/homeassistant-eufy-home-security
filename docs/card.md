@@ -181,7 +181,8 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     the dashboard over HTTPS and allow microphone access when the browser asks. The Home Assistant
     Companion app also needs microphone permission in the device's system settings. Microphone audio
     goes over the browser's authenticated connection to Home Assistant, which forwards it to the
-    camera's station on your network without saving it.
+    camera's station without saving it: on your network, or on a live view over WebRTC through eufy's
+    relay where no direct path works ([network.md](network.md#lan)).
     - Full duplex (a toggle): press the microphone button to start; the camera audio unmutes while you
       talk. Press **Stop talking** to end the session. It needs the camera's live audio in AAC-LC,
       except over WebRTC.

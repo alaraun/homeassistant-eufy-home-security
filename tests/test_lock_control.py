@@ -50,6 +50,7 @@ from eufy_home_security.p2p.session import core as session_core
 from eufy_home_security.p2p.xzyh import FrameType
 from eufy_home_security.station import lock_control as lock_control_module
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeLock, FakeStation, camera_device
+from eufy_home_security.testing.cloud import station_device
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockState as HALockState
 from homeassistant.config_entries import ConfigEntryState
@@ -230,6 +231,29 @@ async def test_a_bluetooth_lock_takes_its_command_through_the_homebase(
         (COMMAND_1911, service)
     ]
     assert state_of(hass, entity_id) == shown
+
+
+@pytest.mark.parametrize("serial", ["T8500P0000000002", "T8510P0000000002"])
+async def test_a_bluetooth_lock_on_its_own_is_refused(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    fake_lock: FakeLock,
+    seed_warm_cache: Callable[..., None],
+    serial: str,
+) -> None:
+    """No station passes its frames on, and the message carries the library's reason."""
+    fake_cloud.devices.append(station_device(serial, name="Solo", standalone=True))
+    fake_cloud.owner_ids[serial] = SYNTHETIC.account_id
+    await set_up_warm(hass, seed_warm_cache)
+    with pytest.raises(ServiceValidationError, match="Nothing was sent") as raised:
+        await hass.services.async_call(
+            LOCK_DOMAIN,
+            "lock",
+            {ATTR_ENTITY_ID: entity_id_for(hass, LOCK_DOMAIN, serial, LOCK_KEY)},
+            blocking=True,
+        )
+    assert "Bluetooth frames" in str(raised.value)
+    assert fake_lock.received == []
 
 
 @pytest.mark.usefixtures("short_lock_waits")

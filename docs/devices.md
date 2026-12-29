@@ -91,7 +91,7 @@ are offered, but none is tested:
 | T90S0 | eufy Smoke Sensor E10, on a HomeBase | **Smoke** (on in an alarm), **Problem**, **End of life**, **Low battery**, **Alarm muted** and **Testing** binary sensors, from its status; the eufy app's card shows all but **Testing**, the library's reading of the test flags. The HomeBase reports a change at once; also an **Alarm test** siren ([usage.md](usage.md#sirens)) |
 | T8931 | Smoke Alarm Listener, on a HomeBase | the T90S0's binary sensors; no **Alarm test** siren |
 | T9000 | HomeBase Professional S1 | only with the experimental option [WebRTC stations](usage.md#webrtc-stations): guard mode, settings, storage and events of it and its devices, and live view and **Capture live image** of most camera models behind it, one camera at a time. Users report it working (camera state, detections, settings and live view). The diagnostics download shows how far each connect got and how its link ended ([troubleshooting.md](troubleshooting.md#diagnostics)) |
-| T8N00 | Network Video Recorder S4 | as the T9000; live view behind an NVR S4 Max reported working by users, the rest not tested on hardware |
+| T8N00 | Network Video Recorder S4 | as the T9000; live view behind it reported working by one user, the rest not tested on hardware |
 | T7000 | Network Video Recorder E5 | as the T9000, none of it tested on hardware; a T8115 behind it gets no live view |
 | T8040 | MindBase | as the T9000, none of it tested on hardware; a T8115 behind it gets no live view |
 | T8213 | Video Doorbell Dual S330 | **Detection radar mode** (Standard or Advanced) and nine radar distance selects, 1-5 each: **Detection radar sensitivity standard** (every angle at once) in Standard, **Detection radar sensitivity advanced angle a** to **h** (one per angle) in Advanced, each unavailable in the other mode; a mode change resets the distances, as in the eufy app. **Watch view mode** (the two cameras' live-view layout: picture-in-picture in a corner, split view or mirror) replaces **View mode**: an existing **View mode** entity becomes **Watch view mode** at the next start, with its entity id, history and automations; every option it had keeps its name, **Mirror Mode** is added |
@@ -145,8 +145,9 @@ live view for this model`. The diagnostics download names each camera's grade an
 `live_support`.
 Behind a HomeBase Professional S1, NVR or MindBase, most camera models get live view with
 that option, one camera per station at a time ([usage.md](usage.md#webrtc-stations));
-reported working by users behind a HomeBase Professional S1 and an NVR S4 Max (T8N00),
-declared from the eufy app and not tested behind the others.
+reported working by users behind a HomeBase Professional S1 and by one user behind a
+Network Video Recorder S4 (T8N00), declared from the eufy app and not tested behind the
+others.
 Behind a HomeBase 3 or HomeBase Mini, a camera the eufy app streams over WebRTC gets
 live view with the experimental [WebRTC stations](usage.md#live-view-over-webrtc-behind-a-homebase)
 option where the library opens it on the WebRTC live call (for example a Video Doorbell

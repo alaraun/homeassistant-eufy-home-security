@@ -64,7 +64,9 @@ WEBRTC_AUDIO_AAC_ELD = (
 WEBRTC_SPEAKER_BUSY = (
     "Talkback is in use on another live view of this camera. Try again when it ends."
 )
-WEBRTC_CALL_REFUSED = "The station refused Talk. Open the live view again, then press Talk."
+WEBRTC_CALL_REFUSED = (
+    "The station refused Talk. Press Talk again; if it is refused again, open the live view again."
+)
 
 
 def _talking(speaker: TalkbackSpeaker | RtcTalkbackSpeaker) -> bool:
@@ -254,8 +256,9 @@ class _Session:
                 raise
         try:
             await self._until_ready()
-            pressed = asyncio.get_running_loop().time()
             async with broadcast.async_talkback(descriptor) as speaker:
+                # The library's limit starts here, after the talk's setup.
+                started = asyncio.get_running_loop().time()
                 speaker_format = speaker.format
                 frame_samples = round(
                     self.rate * speaker_format.samples_per_frame / speaker_format.sample_rate
@@ -295,7 +298,7 @@ class _Session:
                                 raise
                             break
             limit = descriptor.talk_limit
-            if limit is not None and asyncio.get_running_loop().time() - pressed >= limit:
+            if limit is not None and asyncio.get_running_loop().time() - started >= limit:
                 self.error = talk_limit_reached(limit)
             elif self._ended_by_live_audio():
                 self.error = WEBRTC_AUDIO_AAC_ELD
