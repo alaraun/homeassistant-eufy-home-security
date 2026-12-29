@@ -199,9 +199,11 @@ location /api/hls/ {
   for devices under every sign-in country on each refresh** is on and **Refresh device
   list** is pressed.
 - With that option on, every device list Home Assistant fetches asks every scope:
-  **Refresh device list**, the session check, the hourly refresh, and the fetch at each
-  start of an account with a station reached on demand or a lock no station serves. A
-  scope whose session has run out costs a sign-in.
+  **Refresh device list**, the session check, the hourly refresh, the fetch when a
+  [HomeBase card](homebase-card.md#limits) opens, and the fetch at each start of an
+  account with a station reached on demand or a lock no station serves. A scope whose
+  session has run out costs a sign-in, except at the session check and a card's fetch,
+  which are then skipped.
 - When no scope lists any device, the repair issue **No eufy devices found** shows;
   see [troubleshooting.md](troubleshooting.md#repair-issues).
 

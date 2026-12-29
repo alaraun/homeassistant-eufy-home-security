@@ -590,9 +590,10 @@ actions:
   and T8210, and most T8170 from firmware 3.4.0.0). It is also refused when the mode
   sounds a siren accessory.
 - Some of these cameras report no per-mode actions over their local connection; only
-  eufy's cloud lists them. Home Assistant then shows the cloud's values and fetches them
-  again right before a change. The change is refused, and nothing is sent, when that
-  fetch fails or when the list lacks a delay or siren trigger the mode had on.
+  eufy's cloud lists them. Home Assistant then shows the cloud's values, read hourly and
+  when the [HomeBase card](homebase-card.md#limits) is opened, and fetches them again
+  right before a change. The change is refused, and nothing is sent, when that fetch
+  fails or when the list lacks a delay or siren trigger the mode had on.
 - The library's table write is verified on a HomeBase 3 and declared from the eufy app
   on the other stations and on a camera without a HomeBase; this action is not tested on
   hardware.
