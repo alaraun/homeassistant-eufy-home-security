@@ -43,14 +43,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, override
 
 import probatio as vol
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.components.stream import Stream
-from homeassistant.components.stream.const import RECORDER_PROVIDER
+from homeassistant.components.stream.const import OUTPUT_STARTUP_TIMEOUT, RECORDER_PROVIDER
+from homeassistant.components.stream.core import StreamOutput
 from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
@@ -95,6 +96,7 @@ from .const import (
     CLIP_REMUX_TIMEOUT_SECONDS,
     CONF_RECORD_LENGTH,
     DEFAULT_RECORD_LENGTH_SECONDS,
+    DOMAIN,
     MAX_RECORD_LENGTH_SECONDS,
     MIN_RECORD_LENGTH_SECONDS,
     PRESET_MAX_INDEX,
@@ -215,6 +217,16 @@ _DIRECTIONS: dict[str, PanTilt] = {
     "up": PanTilt.UP,
     "down": PanTilt.DOWN,
 }
+
+
+async def _async_end_requests(outputs: Iterable[StreamOutput]) -> None:
+    """Answer the playlist requests that wait on stopped ``outputs`` when Home Assistant's
+    start-up timer would have: ``Stream.stop`` leaves them open, and the browser with them."""
+    try:
+        await asyncio.sleep(OUTPUT_STARTUP_TIMEOUT)
+    finally:
+        for output in outputs:
+            output.cleanup()
 
 
 class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImageSource, Camera):
@@ -458,18 +470,32 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
                 self.hass, streaming.taken_over_signal(self._serial), self._async_on_taken_over
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, streaming.refused_signal(self._serial), self._async_stop_stream
+            )
+        )
 
     async def _async_on_taken_over(self) -> None:
-        """Another camera's view ends this one: say so to the card, stop the HLS worker.
-
-        Else the worker redials after its backoff, and a viewer who comes back meanwhile
-        waits that backoff out. The next request starts it again. A running
-        ``camera.record`` keeps it: the stop would lose the file.
-        """
+        """Another camera of the station was opened: say so to the card, stop the HLS worker."""
         self._taken_over_at = dt_util.utcnow()
         self.async_write_ha_state()
-        if self.stream is not None and RECORDER_PROVIDER not in self.stream.outputs():
-            await self.stream.stop()
+        await self._async_stop_stream()
+
+    async def _async_stop_stream(self) -> None:
+        """Stop the HLS worker; the next request starts it again.
+
+        Else it redials after its backoff, also for a viewer who has left, and one who
+        comes back meanwhile waits that backoff out. A running ``camera.record`` keeps it:
+        the stop would lose the file.
+        """
+        if self.stream is None or RECORDER_PROVIDER in (outputs := self.stream.outputs()):
+            return
+        if outputs:
+            self.coordinator.config_entry.async_create_background_task(
+                self.hass, _async_end_requests(outputs.values()), f"{DOMAIN} end HLS requests"
+            )
+        await self.stream.stop()
 
     @callback
     def _async_on_streaming(self) -> None:

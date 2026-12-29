@@ -683,7 +683,8 @@ ATTR_VIDEO_CODEC: Final = "video_codec"
 CAMERA_STILL_NAME: Final = "camera"
 # When the shown image was stored, as an ISO timestamp: differs for every stored image.
 ATTR_IMAGE_UPDATED: Final = "image_updated"
-# When another camera of the station last ended this camera's live view.
+# When another camera of the station was last opened while this one was live, waited for or
+# just closed (``STREAM_ASK_SECONDS``).
 ATTR_LIVE_TAKEN_OVER_AT: Final = "live_taken_over_at"
 # Safety bounds on one media operation, so a station worker never hangs. The
 # library bounds each step itself; these only cap the whole.

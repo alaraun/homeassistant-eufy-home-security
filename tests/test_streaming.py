@@ -51,6 +51,7 @@ from cryptography.x509.oid import NameOID
 from eufy_home_security import (
     MIN_STATION_SESSIONS,
     DetectionType,
+    DeviceTimeoutError,
     EufySecurity,
     LiveCallBusyError,
     Station,
@@ -85,6 +86,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.eufy_home_security import detections, errors, runtime, streaming
 from custom_components.eufy_home_security.const import (
+    ATTR_LIVE_TAKEN_OVER_AT,
     CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
     CONF_LIVE_SNAPSHOT,
@@ -659,6 +661,40 @@ async def test_a_view_another_camera_ended_stops_its_stream_worker(
     assert (await _read_ts(r2))[0] == TS_SYNC
     await hass.async_block_till_done()
     stopped.assert_awaited_once_with()
+
+    r1.close()
+    r2.close()
+    await _unload(hass, entry)
+
+
+async def test_a_viewer_waits_on_beside_another_camera_of_a_homebase(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A HomeBase streams several cameras at once: opening one ends no wait for another."""
+    entry = await _set_up_with_other_camera(hass, fake_station, fake_cloud, seed_warm_cache)
+    client = await hass_client_no_auth()
+    first = await _ask(hass, _camera_id(hass))
+
+    async def no_answer(_self: Station, _device_sn: str, **_kwargs: Any) -> Any:
+        raise DeviceTimeoutError("no answer")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Station, "async_open_live", no_answer)
+        r1 = await client.get(first)
+        assert await r1.read() == b""
+    r2 = await client.get(await _ask(hass, _camera_id(hass, OTHER_CAMERA_SN)))
+    assert (await _read_ts(r2))[0] == TS_SYNC
+    await hass.async_block_till_done()
+    state = hass.states.get(_camera_id(hass))
+    assert state is not None
+    assert ATTR_LIVE_TAKEN_OVER_AT not in state.attributes
+    assert SYNTHETIC.camera_sn in streaming.stream_registry(hass).asked
 
     r1.close()
     r2.close()
