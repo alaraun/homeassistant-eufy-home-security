@@ -147,6 +147,9 @@ SESSION_PROBE_FIRST_DELAY_SECONDS: Final = 60
 # Four reads a day, next to the library's own 24 hourly ones. Not user-tunable: nobody
 # is invited to a one-minute probe.
 SESSION_PROBE_INTERVAL_SECONDS: Final = 6 * 60 * 60
+# How often the devices' MAC addresses are taken from the library's device list, which it
+# fetches hourly (mac_address.py). Asks nothing of the cloud.
+MAC_SYNC_INTERVAL_SECONDS: Final = 5 * 60
 # The options flow's only step. Deliberately not named ``STEP_*``: every ``STEP_``
 # constant is looked up under ``config.step`` by tests/test_packaging.py, and this
 # step lives under ``options.step``.
@@ -301,8 +304,12 @@ ERROR_INVALID_VERIFY_CODE: Final = "invalid_verify_code"
 # eufy refused the code answer outright and dropped the pending sign-in; a new sign-in
 # e-mails a new code.
 ERROR_VERIFICATION_REFUSED: Final = "verification_refused"
-# eufy accepted the sign-in, then refused the session even after one more sign-in.
+# eufy refused the sign-in as it refuses a session, without rejecting the password; the
+# next submit is a new sign-in.
 ERROR_SESSION_REJECTED: Final = "session_rejected"
+# eufy accepted a new account's sign-in and refused its session; the flow holds the client,
+# and the same credentials ask only for the device list again.
+ERROR_SESSION_REJECTED_KEPT: Final = "session_rejected_kept"
 # eufy did not take the captcha answer (code 100033) and sent a new picture.
 ERROR_INVALID_CAPTCHA: Final = "invalid_captcha"
 # The captcha form was submitted with no characters and no request for a new picture.

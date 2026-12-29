@@ -16,6 +16,9 @@ export const MIC_PENDING = "Answer the browser's microphone prompt first.";
 export const MIC_NOT_ALLOWED = 'The microphone was not allowed. Tap to try again.';
 // Without the Permissions API, a request still pending this long at the release was a prompt
 const PROMPT_MS = 1000;
+// Longer than a talk takes to start at most: the previous talk's end, the live view, over WebRTC a call to the
+// station, and the camera's answer
+const SETUP_MS = 40000;
 
 function microphoneError(error) {
   if (error?.name === 'NotAllowedError') return 'Allow microphone access to talk.';
@@ -111,7 +114,7 @@ export class Talkback {
     document.addEventListener('visibilitychange', this.onHidden);
     window.addEventListener('pagehide', this.onLeaving);
     this.connection.addEventListener('disconnected', this.onDisconnect);
-    session.timeout = setTimeout(() => this.stop('Talkback setup timed out.'), 22000);
+    session.timeout = setTimeout(() => this.stop('Talkback setup timed out.'), SETUP_MS);
     try {
       const Context = window.AudioContext || window.webkitAudioContext;
       if (!Context) throw new Error('This browser cannot capture audio for talkback.');

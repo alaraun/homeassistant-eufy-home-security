@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, asynccontextmanager
 from types import SimpleNamespace
@@ -18,12 +19,20 @@ from eufy_home_security import (
     LiveAudio,
     TalkbackBlocker,
     TalkbackBusyError,
+    TalkbackRoute,
 )
 from eufy_home_security.devices.support import Support
-from eufy_home_security.exceptions import UnsupportedConnInitError, UnsupportedError
+from eufy_home_security.exceptions import (
+    CallRefusedError,
+    CommunicationError,
+    DeviceTimeoutError,
+    UnsupportedConnInitError,
+    UnsupportedError,
+)
 from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.media import parse_audio_frame
 from eufy_home_security.p2p.xzyh import FrameType
+from eufy_home_security.rtc import talkback as rtc_talkback
 from eufy_home_security.station import Station
 from eufy_home_security.testing import FakeCloud, FakeStation
 from eufy_home_security.testing.cloud import camera_device
@@ -31,21 +40,31 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.eufy_home_security import runtime, talkback
+from custom_components.eufy_home_security import card, runtime, talkback
 from custom_components.eufy_home_security.camera_target import get_camera_target
 from custom_components.eufy_home_security.const import CAMERA_KEY
 
 _API = "eufy_home_security/talkback"
 _ENTITY = "camera.test_doorbell"
+_NOT_CONTINUED = "The camera could not continue talkback."
+_NO_VIDEO = "Talkback timed out. Wait for live video and try again."
 
 
 class _SessionProbe:
     """Record the integration's start, audio and cleanup at its talkback boundary."""
 
-    def __init__(self, *, push_to_talk: bool = False, talk_limit: float | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        push_to_talk: bool = False,
+        talk_limit: float | None = None,
+        route: TalkbackRoute = TalkbackRoute.P2P,
+    ) -> None:
         self.active = False
         self.format = SimpleNamespace(sample_rate=16_000, samples_per_frame=1024, bitrate=32_000)
-        self.descriptor = SimpleNamespace(push_to_talk=push_to_talk, talk_limit=talk_limit)
+        self.descriptor = SimpleNamespace(
+            push_to_talk=push_to_talk, talk_limit=talk_limit, route=route
+        )
         self.audio = asyncio.Event()
         self.reject_next = False
         self.exited = asyncio.Event()
@@ -53,6 +72,8 @@ class _SessionProbe:
         self.live_audio: LiveAudio | None = LiveAudio.AAC_LC
         self.refuse: Exception | None = None
         self.leave: asyncio.Event | None = None
+        self.leave_error: Exception | None = None
+        self.setup = 0.0
         self.entered = 0
 
     @property
@@ -68,6 +89,7 @@ class _SessionProbe:
         assert descriptor is self.descriptor
         if self.refuse is not None:
             raise self.refuse
+        await asyncio.sleep(self.setup)
         self.entered += 1
         self.exited.clear()
         self.active = True
@@ -86,6 +108,8 @@ class _SessionProbe:
                 await self.leave.wait()
             self.active = False
             self.exited.set()
+            if self.leave_error is not None:
+                raise self.leave_error
 
     async def send(self, aac: bytes) -> None:
         assert aac
@@ -382,16 +406,17 @@ async def test_push_to_talk_and_full_duplex_cameras_report_their_talk_mode(
 
 
 @pytest.mark.parametrize(
-    ("blockers", "full", "half"),
+    ("blockers", "full", "half", "webrtc"),
     [
-        ((TalkbackBlocker.MICROPHONE_OFF,), "microphone_off", None),
-        ((TalkbackBlocker.SPEAKER_OFF,), "speaker_off", "speaker_off"),
+        ((TalkbackBlocker.MICROPHONE_OFF,), "microphone_off", None, None),
+        ((TalkbackBlocker.SPEAKER_OFF,), "speaker_off", "speaker_off", "speaker_off"),
         (
             (TalkbackBlocker.MICROPHONE_OFF, TalkbackBlocker.SPEAKER_OFF),
             "speaker_off",
             "speaker_off",
+            "speaker_off",
         ),
-        ((), None, None),
+        ((), None, None, None),
     ],
     ids=["microphone-off", "speaker-off", "both-off", "none"],
 )
@@ -402,14 +427,22 @@ async def test_status_names_the_switch_that_keeps_talk_from_working_in_its_mode(
     blockers: tuple[TalkbackBlocker, ...],
     full: str | None,
     half: str | None,
+    webrtc: str | None,
 ) -> None:
-    """Full duplex needs the camera's speaker and its live audio; hold-to-talk only the speaker."""
+    """Full duplex over P2P needs the camera's speaker and its live audio; hold-to-talk, and
+    either mode over WebRTC, only the speaker."""
     assert await async_setup_component(hass, "websocket_api", {})
     talkback.async_setup(hass)
     client = await hass_ws_client(hass)
     replies = []
-    for msg_id, push_to_talk in enumerate((False, True), start=1):
-        descriptor = SimpleNamespace(push_to_talk=push_to_talk, talk_limit=None)
+    modes = (
+        (False, TalkbackRoute.P2P),
+        (True, TalkbackRoute.P2P),
+        (False, TalkbackRoute.WEBRTC),
+        (True, TalkbackRoute.WEBRTC),
+    )
+    for msg_id, (push_to_talk, route) in enumerate(modes, start=1):
+        descriptor = SimpleNamespace(push_to_talk=push_to_talk, talk_limit=None, route=route)
         monkeypatch.setattr(
             talkback,
             "_target",
@@ -417,7 +450,7 @@ async def test_status_names_the_switch_that_keeps_talk_from_working_in_its_mode(
         )
         await client.send_json({"id": msg_id, "type": f"{_API}/status", "entity_id": _ENTITY})
         replies.append((await client.receive_json())["result"]["blocked"])
-    assert replies == [full, half]
+    assert replies == [full, half, webrtc, webrtc]
 
 
 @pytest.mark.parametrize("live_audio", [None, LiveAudio.OTHER], ids=["no-audio", "other-audio"])
@@ -446,25 +479,28 @@ async def test_hold_to_talk_starts_without_live_audio_once_the_view_is_ready(
 
 
 @pytest.mark.parametrize(
-    ("push_to_talk", "live_audio", "error"),
+    ("push_to_talk", "route", "live_audio", "error"),
     [
-        (True, LiveAudio.AAC_ELD, talkback.LIVE_AUDIO_AAC_ELD),
-        (False, LiveAudio.AAC_ELD, talkback.LIVE_AUDIO_AAC_ELD),
-        (False, LiveAudio.OTHER, talkback.LIVE_AUDIO_OTHER),
+        (True, TalkbackRoute.P2P, LiveAudio.AAC_ELD, talkback.LIVE_AUDIO_AAC_ELD),
+        (False, TalkbackRoute.P2P, LiveAudio.AAC_ELD, talkback.LIVE_AUDIO_AAC_ELD),
+        (False, TalkbackRoute.P2P, LiveAudio.OTHER, talkback.LIVE_AUDIO_OTHER),
+        (True, TalkbackRoute.WEBRTC, LiveAudio.AAC_ELD, talkback.WEBRTC_AUDIO_AAC_ELD),
+        (False, TalkbackRoute.WEBRTC, LiveAudio.AAC_ELD, talkback.WEBRTC_AUDIO_AAC_ELD),
     ],
-    ids=["half-eld", "full-eld", "full-other"],
+    ids=["half-eld", "full-eld", "full-other", "webrtc-half-eld", "webrtc-full-eld"],
 )
 async def test_live_audio_talkback_cannot_answer_fails_at_once(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     monkeypatch: pytest.MonkeyPatch,
     push_to_talk: bool,
+    route: TalkbackRoute,
     live_audio: LiveAudio,
     error: str,
 ) -> None:
     """A camera whose live audio talkback cannot pair with says so instead of timing out."""
     assert await async_setup_component(hass, "websocket_api", {})
-    probe = _SessionProbe(push_to_talk=push_to_talk)
+    probe = _SessionProbe(push_to_talk=push_to_talk, route=route)
     probe.live_audio = live_audio
     probe.unready = "not ready"
     _use(monkeypatch, probe)
@@ -478,25 +514,30 @@ async def test_live_audio_talkback_cannot_answer_fails_at_once(
 
 
 @pytest.mark.parametrize(
-    ("push_to_talk", "error"),
+    ("push_to_talk", "route", "live_audio", "error"),
     [
-        (False, talkback.NO_LIVE_AUDIO),
-        (True, "Talkback timed out. Wait for live video and try again."),
+        (False, TalkbackRoute.P2P, None, talkback.NO_LIVE_AUDIO),
+        (True, TalkbackRoute.P2P, None, _NO_VIDEO),
+        (False, TalkbackRoute.WEBRTC, None, _NO_VIDEO),
+        (False, TalkbackRoute.WEBRTC, LiveAudio.OTHER, _NO_VIDEO),
     ],
-    ids=["full", "half"],
+    ids=["full", "half", "webrtc-full", "webrtc-full-other-audio"],
 )
 async def test_a_view_without_live_audio_times_out_with_the_reason_for_its_mode(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     monkeypatch: pytest.MonkeyPatch,
     push_to_talk: bool,
+    route: TalkbackRoute,
+    live_audio: LiveAudio | None,
     error: str,
 ) -> None:
-    """Only full duplex needs live audio, so only it names the camera's microphone."""
+    """Only full duplex over P2P needs live audio, so only it names the camera's microphone;
+    over WebRTC no audio but AAC-ELD ends the wait early."""
     assert await async_setup_component(hass, "websocket_api", {})
     monkeypatch.setattr(talkback, "_READY_TIMEOUT", 0.2)
-    probe = _SessionProbe(push_to_talk=push_to_talk)
-    probe.live_audio = None
+    probe = _SessionProbe(push_to_talk=push_to_talk, route=route)
+    probe.live_audio = live_audio
     probe.unready = "not ready"
     _use(monkeypatch, probe)
     talkback.async_setup(hass)
@@ -627,23 +668,40 @@ async def test_a_press_whose_live_view_ends_before_the_limit_stops_without_an_er
 
 
 @pytest.mark.parametrize(
-    ("refusal", "error"),
+    ("route", "refusal", "error"),
     [
-        (TalkbackBusyError(1005, -114), talkback.OTHER_CLIENT_TALKING),
-        (DeviceBusyError("Talkback is already in use"), talkback.STATION_SPEAKER_BUSY),
+        (TalkbackRoute.P2P, TalkbackBusyError(1005, -114), talkback.OTHER_CLIENT_TALKING),
+        (TalkbackRoute.P2P, DeviceBusyError("in use"), talkback.STATION_SPEAKER_BUSY),
+        (TalkbackRoute.P2P, DeviceTimeoutError("no answer"), talkback.NOT_ANSWERED),
+        (TalkbackRoute.WEBRTC, TalkbackBusyError(1005, -114), talkback.OTHER_CLIENT_TALKING),
+        (TalkbackRoute.WEBRTC, DeviceBusyError("in use"), talkback.WEBRTC_SPEAKER_BUSY),
+        (TalkbackRoute.WEBRTC, DeviceTimeoutError("no data call"), talkback.NOT_ANSWERED),
+        (TalkbackRoute.WEBRTC, CallRefusedError("480"), talkback.WEBRTC_CALL_REFUSED),
+        (TalkbackRoute.WEBRTC, CommunicationError("lost"), _NOT_CONTINUED),
     ],
-    ids=["other-client", "station-session"],
+    ids=[
+        "other-client",
+        "station-session",
+        "timeout",
+        "webrtc-other-client",
+        "webrtc-other-view",
+        "webrtc-timeout",
+        "webrtc-480",
+        "webrtc-lost",
+    ],
 )
-async def test_a_refused_press_says_who_holds_the_speaker(
+async def test_a_refused_press_says_why_and_what_helps(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     monkeypatch: pytest.MonkeyPatch,
+    route: TalkbackRoute,
     refusal: Exception,
     error: str,
 ) -> None:
-    """Another client talking and another camera's press on the station read differently."""
+    """Another client talking, another press of ours, a silent camera and a refused call read
+    differently; the busy speaker is the station's over P2P, the camera's over WebRTC."""
     assert await async_setup_component(hass, "websocket_api", {})
-    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0)
+    probe = _SessionProbe(push_to_talk=True, talk_limit=60.0, route=route)
     probe.refuse = refusal
     _use(monkeypatch, probe)
     talkback.async_setup(hass)
@@ -796,3 +854,108 @@ async def test_a_second_press_from_another_card_is_refused_while_one_is_held(
     assert (await owner.receive_json())["event"]["state"] == "ready"
     await _start(owner, 2)
     assert (await owner.receive_json())["error"]["code"] == "talkback_busy"
+
+
+@pytest.mark.parametrize(
+    ("route", "error"),
+    [
+        (TalkbackRoute.P2P, None),
+        (TalkbackRoute.WEBRTC, talkback.WEBRTC_AUDIO_AAC_ELD),
+    ],
+    ids=["p2p", "webrtc"],
+)
+async def test_live_aac_eld_that_arrives_during_a_talk_is_named_over_webrtc(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    route: TalkbackRoute,
+    error: str | None,
+) -> None:
+    """The camera's first audio can come after the press and then ends the talk."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(route=route)
+    probe.live_audio = None
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    ready = (await client.receive_json())["event"]
+
+    def audio_arrives() -> None:
+        probe.live_audio = LiveAudio.AAC_ELD
+        probe.active = False
+
+    hass.loop.call_later(0.1, audio_arrives)
+    assert await _talk_until_stopped(client, ready, 2) == {"state": "stopped", "error": error}
+
+
+@pytest.mark.parametrize("where", ["start", "stop"])
+async def test_a_talk_that_fails_after_live_aac_eld_arrived_names_the_audio(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+) -> None:
+    """The library refuses the start, or loses the stop, of a talk that AAC-ELD ended."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(route=TalkbackRoute.WEBRTC)
+    probe.live_audio = LiveAudio.AAC_ELD
+    if where == "start":
+        probe.refuse = UnsupportedError("Talkback ended")
+    else:
+        probe.leave_error = CommunicationError("the data call is gone")
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    event = (await client.receive_json())["event"]
+    if where == "stop":
+        hass.loop.call_later(0.1, setattr, probe, "active", False)
+        event = await _talk_until_stopped(client, event, 2)
+    assert event == {"state": "stopped", "error": talkback.WEBRTC_AUDIO_AAC_ELD}
+
+
+def test_the_card_waits_longer_than_a_talk_can_take_to_start() -> None:
+    """The card's setup timer covers the previous talk's stop, the wait for the live view, the
+    station's data call and the camera's answer, with a small margin for the browser."""
+    source = card.CARD_FILE.with_name("eufy-talkback.js").read_text(encoding="utf-8")
+    match = re.search(r"^const SETUP_MS = (\d+);$", source, re.MULTILINE)
+    assert match is not None
+    assert source.count("SETUP_MS)") == 1
+    longest = (
+        rtc_talkback.REPLY_TIMEOUT
+        + talkback._READY_TIMEOUT
+        + rtc_talkback.TALK_DATA_CALL_TIMEOUT
+        + rtc_talkback.REPLY_TIMEOUT
+    )
+    assert 0 < int(match.group(1)) / 1000 - longest <= 10
+
+
+@pytest.mark.parametrize("live_audio", [LiveAudio.AAC_LC, LiveAudio.AAC_ELD])
+async def test_a_long_setup_does_not_count_for_the_talk_limit(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    live_audio: LiveAudio,
+) -> None:
+    """The limit runs from the talk's start: one that ended early after a slow setup did not
+    reach it, and says so when the camera's sound ended it."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    probe = _SessionProbe(push_to_talk=True, talk_limit=1.0, route=TalkbackRoute.WEBRTC)
+    probe.setup = 1.0
+    _use(monkeypatch, probe)
+    talkback.async_setup(hass)
+    client = await hass_ws_client(hass)
+    await _start(client)
+    assert (await client.receive_json())["success"]
+    ready = (await client.receive_json())["event"]
+
+    def end() -> None:
+        probe.live_audio = live_audio
+        probe.active = False
+
+    hass.loop.call_later(0.1, end)
+    error = talkback.WEBRTC_AUDIO_AAC_ELD if live_audio is LiveAudio.AAC_ELD else None
+    assert await _talk_until_stopped(client, ready, 2) == {"state": "stopped", "error": error}

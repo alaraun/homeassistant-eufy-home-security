@@ -285,8 +285,8 @@ class EufyStreamView(HomeAssistantView):
                     return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
                 if first is None and isinstance(error, LiveCallBusyError):
                     _LOGGER.info(
-                        "Live stream of %s: refused, a live view of its station is open or still "
-                        "closing and the station carries one at a time; 503",
+                        "Live stream of %s: refused, a live view of its station is open or "
+                        "opening and the station carries one at a time; 503",
                         serial,
                     )
                     return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)

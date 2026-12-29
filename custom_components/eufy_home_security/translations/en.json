@@ -85,7 +85,8 @@
       "invalid_auth": "eufy rejected the email or password; check both. Repeated failed sign-ins lock the account for 24 hours.",
       "login_limited": "eufy is temporarily refusing sign-ins for this account. Wait before trying again: each attempt restarts the wait, and repeated attempts can lock the account for 24 hours.",
       "session_replaced": "Another app, device or integration signed in with this account and eufy ended the earlier session. Close that other client or wait, then try again.",
-      "session_rejected": "eufy accepted the sign-in but then refused the session. Wait a few minutes, then try again.",
+      "session_rejected": "eufy refused the sign-in without saying that the password is wrong. Wait a few hours, then try again: each submit is a new sign-in, counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
+      "session_rejected_kept": "eufy accepted the sign-in but then refused to list the devices. Wait a few minutes, then submit the same email, password and country: until 6 hours after that sign-in this asks only for the devices again, without a new sign-in. A change, or closing the dialog, makes the next submit a new sign-in, which counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
       "cannot_connect": "Home Assistant could not reach eufy. Check the internet connection and try again."
     },
     "abort": {
@@ -217,17 +218,17 @@
             },
             "data_description": {
               "extra_countries": "Empty by default. eufy lists a home shared with this account only to a sign-in with the country of the account that shared it. Add that country when it differs from the sign-in country. A change asks eufy once for the devices under every country.",
-              "scan_regions": "Off by default. A sign-in country that listed no devices is not asked again. On: every device list asks each of them (Refresh device list, the session check, the hourly refresh), so a device added later shows up; asking one whose session has run out signs in to it."
+              "scan_regions": "Off by default. A sign-in country that listed no devices is not asked again. On: every device list asks each of them (Refresh device list, the session check, the hourly refresh, opening a HomeBase card that shows a mode from eufy's copy), so a device added later shows up. Asking one whose session has run out signs in to it; the session check and the card's fetch are skipped instead."
             }
           },
           "experimental": {
             "name": "WebRTC stations (experimental)",
-            "description": "Users confirmed the live view of two doorbell models behind a HomeBase 3, and that a HomeBase Professional S1 works (its live view is not tested); the rest is not tested on hardware.",
+            "description": "Users report the live view of two doorbell models behind a HomeBase 3, and a HomeBase Professional S1 with live view, working, one user live view behind an NVR S4; the rest, sound and Talk included, is not tested on hardware.",
             "data": {
               "webrtc_stations": "Stations and live view over WebRTC"
             },
             "data_description": {
-              "webrtc_stations": "Off by default. Two things the eufy app does over WebRTC. Stations: adds a HomeBase Professional S1, an NVR, another station, or a camera, doorbell or lock on its own (such as a eufyCam S4, eufyCam E52, SoloCam E50 or Video Doorbell S4) that the eufy app reaches only over WebRTC, with its devices; you get guard mode, settings, storage and events where the device has them. Most cameras behind a HomeBase Professional S1, NVR or MindBase also get live view and Capture live image, one camera per station at a time; a device on its own gets no live view. There are no recordings or HD event images. A Smart Lock E38 (T8532) or S4 Max (T85M1) on its own locks and unlocks over eufy's MQTT broker without this option, as in the eufy app; the option adds its camera, settings and events. Live view: opens the live view of most cameras the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini (such as some Video Doorbell S4, T8217, T8223 or T8224), with Capture live image from a live call, as the live view. Such a live view has no sound and, as in the eufy app, is not authenticated and only partly encrypted: someone on the network path can watch parts of it, disturb it or replace its picture, so do not rely on it for security. Stations and live view are both connected through eufy's servers: directly where that works, else over eufy's relay, also at home. Users got a picture from a T8215 and a T8223 behind a HomeBase 3, and users report a HomeBase Professional S1 working; the live view behind it and the other stations and cameras are not tested on hardware. Turn the option off if a station or the live view misbehaves."
+              "webrtc_stations": "Off by default. Two things the eufy app does over WebRTC. Stations: adds a HomeBase Professional S1, an NVR, another station, or a camera, doorbell or lock on its own (such as a eufyCam S4, eufyCam E52, SoloCam E50 or Video Doorbell S4) that the eufy app reaches only over WebRTC, with its devices; you get guard mode, settings, storage and events where the device has them. Most cameras behind a HomeBase Professional S1, NVR or MindBase also get live view and Capture live image, one camera per station at a time; so does a camera, doorbell or video lock on its own, where each detection then wakes the device for a picture (costs battery); with Event image on Thumbnail only it takes no live picture. There are no recordings, and no HD event images of cameras behind a station. A Smart Lock E38 (T8532) or S4 Max (T85M1) on its own locks and unlocks over eufy's MQTT broker without this option, as in the eufy app; the option adds its camera, settings and events. Live view: opens the live view of most cameras the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini (such as some Video Doorbell S4, T8217, T8223 or T8224), with Capture live image from a live call, as the live view. Every such live view, on a station or on its own, has sound where the camera sends it as AAC-LC, and Talk in the camera card where the eufy app has it. As in the eufy app it is not authenticated and only partly encrypted: someone on the network path can watch parts of it, disturb it or replace its picture, so do not rely on it for security. Stations and live view are both connected through eufy's servers: directly where that works, else over eufy's relay, also at home. Users got a picture from a T8215 and a T8223 behind a HomeBase 3, and report live view behind a HomeBase Professional S1 working, one user behind an NVR S4 (T8N00); the other stations and cameras, sound and Talk are not tested on hardware. Turn the option off if a station or the live view misbehaves."
             }
           }
         }
@@ -338,7 +339,7 @@
               "confirm_no_key_opens": "Fetch eufy's key once more",
               "confirm_other_key_opens": "Fetch eufy's key once more",
               "confirm_earlier_key_opens": "Fetch eufy's key once more",
-              "use_matching_key": "Look for a key the device accepts (not tested on a real device)"
+              "use_matching_key": "Look for a key the device accepts"
             }
           },
           "confirm": {
@@ -359,7 +360,7 @@
           },
           "use_matching_key": {
             "title": "Use a matching key for {station}",
-            "description": "eufy serves a key that {station} does not accept. Home Assistant can look for another key of the same owner that opens the device's answer, and use it for this device only. The eufy app offers no such choice, and this has not been tested on a real device.\n\nSubmit to look: Home Assistant checks the keys it holds and sends at most one request to eufy. If a key fits, Home Assistant keeps it and reloads the eufy account. The device then stays on that key while it works, even after eufy corrects its own key, until you remove the choice. You can remove it at any time in the integration's options (Configure).\n\nOn a shared (member) eufy account, the kept key belongs to the device's owner and may also open the owner's other devices.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+            "description": "eufy serves a key that {station} does not accept. Home Assistant can look for another key of the same owner that opens the device's answer, and use it for this device only. The eufy app offers no such choice. A user reported it working on a SoloCam S340.\n\nSubmit to look: Home Assistant checks the keys it holds and sends at most one request to eufy. If a key fits, Home Assistant keeps it and reloads the eufy account. The device then stays on that key while it works, even after eufy corrects its own key, until you remove the choice. You can remove it at any time in the integration's options (Configure).\n\nOn a shared (member) eufy account, the kept key belongs to the device's owner and may also open the owner's other devices.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {
@@ -515,7 +516,7 @@
     },
     "station_webrtc_option": {
       "title": "eufy device needs an experimental option for {account}",
-      "description": "The eufy account {account_markdown} lists a camera, doorbell, lock or station the eufy app reaches only over WebRTC: {devices} (with any devices paired to it). Home Assistant leaves them out, except a Wi-Fi lock paired to a station, which it serves over eufy's MQTT broker, and the lock and unlock of a Smart Lock E38 (T8532) or S4 Max (T85M1) on its own, which keep working over that broker; such a lock needs the option only for its camera, settings and events. To add them, turn on the option Stations and live view over WebRTC (the integration → Configure). They then get guard mode, settings and events where the device has them, and most cameras behind a HomeBase Professional S1, NVR or MindBase live view, but no recordings. The option is experimental: users report a HomeBase Professional S1 working, its live view not tested; the other devices are not tested on hardware."
+      "description": "The eufy account {account_markdown} lists a camera, doorbell, lock or station the eufy app reaches only over WebRTC: {devices} (with any devices paired to it). Home Assistant leaves them out, except a Wi-Fi lock paired to a station, which it serves over eufy's MQTT broker, and the lock and unlock of a Smart Lock E38 (T8532) or S4 Max (T85M1) on its own, which keep working over that broker; such a lock needs the option only for its camera, settings and events. To add them, turn on the option Stations and live view over WebRTC (the integration → Configure). They then get guard mode, settings and events where the device has them, and most cameras live view, but no recordings. The option is experimental: users report a HomeBase Professional S1 working, live view included, and one user live view behind an NVR S4 (T8N00); the other devices are not tested on hardware."
     },
     "station_webrtc_unavailable": {
       "title": "eufy WebRTC device still missing for {account}",
@@ -676,7 +677,7 @@
       "message": "The HomeBase has no session free for another live stream: the sessions per HomeBase option allows {limit} at once and none ended in time. Close another live view of this HomeBase, or raise the option, then try again."
     },
     "live_call_busy": {
-      "message": "A live view of this station is open or still closing, and the station carries one camera's live view at a time. Close it, or wait a moment, then try again."
+      "message": "A live view of this station is open or opening, and the station carries one camera's live view at a time. Close it, then try again."
     },
     "camera_unavailable": {
       "message": "The camera sent no picture, so no clip was saved. A battery camera sleeps between uses and takes a few seconds to wake; check that it is charged and within Wi-Fi range, then try again."

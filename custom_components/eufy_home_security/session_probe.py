@@ -19,7 +19,8 @@ afternoon, a 24 h lock after about four failures):
   shown instead). While no usable cached session exists nothing is sent either,
   because the library would sign in with the cached password to answer, and that is a
   decision for a setup or a user, never a timer. Only when eufy answers the sent
-  session as expired does the library sign in, once, as on every call.
+  session as expired does the library sign in, once, as on every call; for a session
+  eufy never accepted since its sign-in, not before 6 h after that.
 - One call per tick, the library's ``EufySecurity.async_probe_cloud_session()``, and
   never a retry inside a tick. A failure is routed once through
   ``errors.route_cloud_error``.
@@ -115,7 +116,7 @@ async def async_probe_session(hass: HomeAssistant, entry: EufyConfigEntry) -> No
       case.
     - Otherwise one ``eufy.async_probe_cloud_session()``. Any library error is
       routed once through ``errors.route_cloud_error`` (a kick-out becomes the
-      fixable issue, a throttle the login-limited issue, a rejected session one
+      fixable issue, a throttle the login-limited issue, a rejected password one
       reauth flow, anything else a DEBUG line); never a retry. The library reports
       the same failure as a ``CloudProblem`` too, and routing is idempotent. Success
       deletes the session-replaced issue and only that.
