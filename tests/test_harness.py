@@ -5,13 +5,20 @@ from __future__ import annotations
 import ast
 import asyncio
 import importlib
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
+from conftest import SYNTHETIC, add_motion_sensor, set_up_warm
+from eufy_home_security import EufySecurity
+from eufy_home_security.p2p import session as session_module
+from eufy_home_security.testing import FakeCloud, FakeStation
 from eufy_home_security.testing.timeouts import SHORT_TIMEOUTS
+from homeassistant.core import HomeAssistant
 
 # Read at import, before any fixture shortens them.
 _REAL_WAITS = {
@@ -73,6 +80,50 @@ def test_the_library_runs_with_its_short_test_waits() -> None:
 @pytest.mark.real_library_waits
 def test_the_marker_keeps_the_librarys_real_waits() -> None:
     assert _waits() == _REAL_WAITS
+
+
+@pytest.mark.real_library_waits
+def test_the_real_parameter_settle_is_the_shortest_wait_of_a_read() -> None:
+    """``short_param_settle`` shortens it for whole files; the real one ends before a read
+    is sent again, and so before the read gives up."""
+    assert (
+        0
+        < session_module.PARAM_SETTLE
+        < session_module.PARAM_QUERY_RESEND_AFTER
+        < session_module.PARAM_QUERY_TIMEOUT
+    )
+
+
+async def test_a_read_waits_the_settle_out_for_a_device_without_a_block(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    request: pytest.FixtureRequest,
+) -> None:
+    """A paired sensor the station reports nothing about holds a read for the library's
+    real settle, and with ``short_param_settle`` for a small part of it."""
+    real = session_module.PARAM_SETTLE
+    add_motion_sensor(fake_station, fake_cloud)
+    del fake_station.params[1]
+    request.getfixturevalue("short_param_settle")
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station = entry.runtime_data.coordinators[SYNTHETIC.station_sn].station
+
+    async def read() -> float:
+        start = time.monotonic()
+        await station.async_update()
+        return time.monotonic() - start
+
+    short = min([await read() for _ in range(3)])
+    assert session_module.PARAM_SETTLE <= short < real / 2
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(session_module, "PARAM_SETTLE", real)
+        assert await read() >= real
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
 
 
 def _unmarked_wait_readers(source: str) -> list[str]:
