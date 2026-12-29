@@ -1905,8 +1905,10 @@ class SnapshotManager:
                 _elapsed(start),
             )
             return
-        zone = await station.async_device_zone() or dt_util.get_default_time_zone()
-        recorded_time = _station_local_time(image.recorded_at, zone)
+        recorded_time = image.started_at
+        if station.is_standalone and await station.async_device_zone() is None:
+            # A still's time has no offset, and the library then reads it in the host's zone.
+            recorded_time = _local_time(image.recorded_at, dt_util.get_default_time_zone())
         still = StillSource(image.source.value)
         if image.is_jpeg:
             seq = camera.refresh_seq
@@ -2541,11 +2543,9 @@ def _ignored(device_sn: str, reason: str) -> None:
     _LOGGER.debug("Snapshot request for %s ignored: %s", redact_serial(device_sn), reason)
 
 
-def _station_local_time(value: str | None, zone: tzinfo) -> datetime | None:
-    """A history record's ``start_time`` as an aware time; None when it does not parse.
-
-    The station writes it in its own local time, ``zone``, with no offset. The value is
-    never logged.
+def _local_time(value: str | None, zone: tzinfo) -> datetime | None:
+    """A standalone camera's still time, local to ``zone``, as an aware time; None when it
+    does not parse. The value is never logged.
     """
     if value is None:
         return None

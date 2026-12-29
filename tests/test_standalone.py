@@ -5,7 +5,7 @@ import base64
 import json
 import logging
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from typing import Any
 from urllib.parse import urlparse
 
@@ -892,9 +892,24 @@ async def test_a_confirmed_arm_survives_the_next_poll(
     assert state_of(hass, panel) == "armed_away"
 
 
+@pytest.mark.parametrize("station_zone", ["Etc/GMT-5", None])
 async def test_refresh_event_image_on_a_standalone_camera_shows_its_newest_still(
-    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud,
+    seed_warm_cache,
+    built_clients,
+    fake_station,
+    station_zone: str | None,
 ):
+    """The still's time is read in the camera's zone, in Home Assistant's (not the host's)
+    when the camera names none."""
+    named = dt_util.get_time_zone(station_zone) if station_zone else None
+
+    async def device_zone(self: Station) -> tzinfo | None:
+        return named
+
+    monkeypatch.setattr(Station, "async_device_zone", device_zone)
     entry = await set_up_warm(hass, seed_warm_cache)
     path = "/media/mmcblk0p1/Camera00/event/202609/20260917/20260917223859_snapshot.jpg"
     fake_station.event_summaries = {
@@ -919,7 +934,7 @@ async def test_refresh_event_image_on_a_standalone_camera_shows_its_newest_still
     state = hass.states.get(camera_id)
     assert state is not None
     assert state.attributes.get("triggered_at") == dt_util.as_utc(
-        datetime(2026, 9, 17, 22, 38, 59, tzinfo=dt_util.get_default_time_zone())
+        datetime(2026, 9, 17, 22, 38, 59, tzinfo=named or dt_util.get_default_time_zone())
     ).isoformat(timespec="milliseconds")
 
     assert fake_station.event_count_queries >= 1
