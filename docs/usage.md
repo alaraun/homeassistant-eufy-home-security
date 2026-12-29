@@ -593,7 +593,10 @@ actions:
   eufy's cloud lists them. Home Assistant then shows the cloud's values, read hourly and
   when the [HomeBase card](homebase-card.md#limits) is opened, and fetches them again
   right before a change. The change is refused, and nothing is sent, when that fetch
-  fails or when the list lacks a delay or siren trigger the mode had on.
+  fails or when the list lacks a delay or siren trigger the mode had on. The actions of a
+  [battery camera or doorbell reached on
+  demand](#standalone-battery-cameras-and-doorbells) are shown from the cloud too, read
+  at the same times and at each start.
 - The library's table write is verified on a HomeBase 3 and declared from the eufy app
   on the other stations and on a camera without a HomeBase; this action is not tested on
   hardware.
@@ -1087,7 +1090,9 @@ hardware.
   come from eufy's cloud: read at each start or reload of the integration (one
   device-list read for the account with its saved session, a sign-in only when that
   session has run out or eufy no longer accepts it, as for the hourly refresh) and then
-  hourly, so they can be up to an hour old.
+  hourly, so they can be up to an hour old. Opening its [HomeBase
+  card](homebase-card.md#limits) reads them again, at most once a minute, when eufy lists
+  its per-mode actions; that read is skipped while the saved session has run out.
 - Arming, every button, every capture and each detection's picture wake it (about
   10 s) and cost battery.
 - Its local storage is not read, since each read would wake it: no storage entities.

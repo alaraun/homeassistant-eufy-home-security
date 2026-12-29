@@ -150,7 +150,7 @@ name: House                                  # optional: the header name (defaul
 | command | use |
 |---|---|
 | `eufy_home_security/homebase` `{device_id}` | the HomeBase: modes with names and select options, support per part (with what affects the alarm), action flags, delay choices, devices, mode tables, schedule, cross-camera tracking (picks, groups, `eligible` devices, `min_cameras`), alarm state and last alarm, status, revision |
-| `eufy_home_security/homebase/subscribe` `{device_id}` | the same payload on every change; the card unsubscribes when it leaves the page. Where a mode table comes from eufy's cloud (`sources`), subscribing also fetches that copy again in the background (§ Limits) |
+| `eufy_home_security/homebase/subscribe` `{device_id}` | the same payload on every change; the card unsubscribes when it leaves the page. Where a camera's mode tables follow eufy's cloud (§ Limits), subscribing also fetches that copy again in the background |
 | `eufy_home_security/settings_layout` `{device_id}` | Settings tabs: section ids, headings, order, entity ids, which of them affect the alarm |
 | `eufy_home_security/arming_groups/list` / `logs` | the groups, their members and candidates; a group's last activations |
 
@@ -160,10 +160,12 @@ devices of its own.
 ## Limits
 
 - Mode-table changes made in the eufy app reach the card with the HomeBase's next report.
-- Some cameras without a HomeBase report no per-mode actions themselves; only eufy's cloud lists them
-  ([usage.md](usage.md#setting-a-modes-actions)). For these a change made in the eufy app shows a moment after the
-  card is opened, else within the hour. Opening cards asks eufy at most once a minute per account and wakes no
-  camera; nothing is asked while the saved eufy session has run out or eufy is holding back requests.
+- For some cameras without a HomeBase the card shows the per-mode actions from eufy's cloud: those that do not
+  report them ([usage.md](usage.md#setting-a-modes-actions)), and [battery cameras and doorbells reached on
+  demand](usage.md#standalone-battery-cameras-and-doorbells). For these a change made in the eufy app shows a
+  moment after the card is opened, else within the hour. Opening the card wakes no camera. It asks eufy at most
+  once a minute per account, not counting a request that a reload of the integration cut off, and asks nothing
+  while the saved eufy session has run out or eufy is holding back requests.
 - The card needs an admin user for its websocket writes (the integration's rule).
 - A new custom mode gets the HomeBase's own starting table (cameras record and notify, sensors notify); change it
   in Devices after Set.

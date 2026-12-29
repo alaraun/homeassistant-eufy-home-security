@@ -16,8 +16,8 @@ serial: devices are named by HA device id and name, a device HA does not know by
   router makes on ``StationConfigChanged``, ``GuardModeChanged`` and every state) and
   every state change of its alarm panel (``AlarmChanged``), at most one per
   ``_DEBOUNCE_S``. Follows the entry across a reload. After the first event, there and
-  after a reload, one device-list request fetches eufy's copy again when the station
-  takes a mode table from it (``_refresh_cloud_copy``); a changed copy is an event.
+  after a reload, one device-list request fetches eufy's copy again when a mode table of
+  the station comes from it (``shows_cloud_tables``); a changed copy is an event.
 - ``eufy_home_security/homebase/mode_table/set`` (admin) ``{device_id, mode, actions,
   entry_s?, entry_devices?, exit_s?, exit_devices?, expect_revision}``: one mode's
   device actions and delays in one write (``Station.async_set_mode_actions``); answers
@@ -165,8 +165,6 @@ CLOUD_REFRESH_SECONDS: Final = 60
 # ``runtime_data``: a list that names another firmware reloads the entry, and an open card
 # would then ask again at once.
 _CLOUD_REFRESHED: HassKey[dict[str, float]] = HassKey(f"{DOMAIN}_homebase_cloud_refreshed")
-# ``StationConfig.sources`` names a mode table's source ``mode_tables.<mode>``.
-_MODE_TABLE_SOURCE: Final = "mode_tables."
 # A mode id for a guard-mode code ``GuardMode`` does not name: ``code_<n>``.
 _CODE_PREFIX: Final = "code_"
 
@@ -749,20 +747,38 @@ def _loop_time(hass: HomeAssistant) -> float:
     return hass.loop.time()
 
 
+def shows_cloud_tables(config: StationConfig | None, *, on_demand: bool) -> bool:
+    """Whether a mode table of ``config`` follows eufy's copy instead of the station's reports.
+
+    ``on_demand``: the station is reached on demand (a battery camera on its own). Its state
+    is the cloud's snapshot, though its tables read as reported and ``p2p``. On a held
+    connection a table counts when the camera never reported it (not ``reported``, also
+    after an own write, whose source is ``p2p`` until eufy lists it) or when a HomeBase's
+    stored table is only in eufy's copy (source ``cloud``). False without a table, and for a
+    HomeBase that reports its tables.
+    """
+    return config is not None and any(
+        table is not None
+        and (
+            on_demand
+            or not table.reported
+            or config.sources.get(f"mode_tables.{mode_id(mode)}") is ValueSource.CLOUD
+        )
+        for mode, table in config.mode_tables.items()
+    )
+
+
 @callback
 def _refresh_cloud_copy(hass: HomeAssistant, target: ResolvedDevice) -> None:
-    """Fetch eufy's copy of the settings in the background when ``target``'s station takes
-    a mode table from it; nothing for a station that reports its own or has no
-    configuration yet.
+    """Fetch eufy's copy of the settings in the background when ``target``'s station shows a
+    mode table from it (``shows_cloud_tables``).
 
     At most one request per entry at a time, and none within ``CLOUD_REFRESH_SECONDS`` of the
-    last one's end, whichever card asked. The entry's unload cancels it.
+    last one's end, whichever card asked. The entry's unload cancels it; a request cut that
+    way does not count, so a card left open over a reload asks again.
     """
-    config = target.station.config
-    if config is None or not any(
-        field.startswith(_MODE_TABLE_SOURCE) and source is ValueSource.CLOUD
-        for field, source in config.sources.items()
-    ):
+    station = target.station
+    if not shows_cloud_tables(station.config, on_demand=station.connects_on_demand):
         return
     entry = target.entry
     running = entry.runtime_data.card_refresh
@@ -780,9 +796,11 @@ async def _async_refresh_cloud_copy(hass: HomeAssistant, entry: EufyConfigEntry)
     """One ``async_refresh_cloud_state``: a device-list request that wakes no device. A
     changed copy arrives as ``StationConfigChanged``.
 
-    Sends nothing without a usable session (the library would sign in) or during eufy's
-    hold-off. A failed request counts for the limit; one that was cancelled or not sent
-    does not. The router handles the account's cloud problems.
+    Sends nothing while a sign-in scope the library knows it will ask has no usable session,
+    or during eufy's hold-off. The library can still sign in for this request: once when eufy
+    rejects a saved session, and to an extra country whose region it had not found before. A
+    failed request counts for the limit, an unexpected error included; one that was
+    cancelled or not sent does not. The router handles the account's cloud problems.
     """
     eufy = entry.runtime_data.eufy
     try:
@@ -793,6 +811,15 @@ async def _async_refresh_cloud_copy(hass: HomeAssistant, entry: EufyConfigEntry)
         await eufy.async_refresh_cloud_state()
     except EufySecurityError as err:
         _LOGGER.debug("HomeBase card: cloud refresh failed: %s", type(err).__name__)
+    except Exception:
+        _count_cloud_refresh(hass, entry)
+        raise
+    _count_cloud_refresh(hass, entry)
+
+
+@callback
+def _count_cloud_refresh(hass: HomeAssistant, entry: EufyConfigEntry) -> None:
+    """Start the ``CLOUD_REFRESH_SECONDS`` without another request."""
     hass.data.setdefault(_CLOUD_REFRESHED, {})[entry.entry_id] = _loop_time(hass)
 
 
