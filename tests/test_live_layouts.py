@@ -12,7 +12,7 @@ import io
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Final
+from typing import Any, Final, cast
 from urllib.parse import urlparse
 
 import pytest
@@ -31,14 +31,16 @@ from eufy_home_security.testing.rtc import LICENSE, FakeRtcStation
 from eufy_home_security.testing.rtc_media import FakeLiveDevice
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.camera import async_get_image, async_get_stream_source
+from homeassistant.components.camera.helper import get_camera_from_entity_id
+from homeassistant.components.stream import HLS_PROVIDER
+from homeassistant.components.stream.const import RECORDER_PROVIDER
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from PIL import Image
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.eufy_home_security import camera as camera_platform
-from custom_components.eufy_home_security import detections, streaming
+from custom_components.eufy_home_security import detections, live_layouts, streaming
 from custom_components.eufy_home_security.const import (
     CAMERA_GRID_KEY,
     CAMERA_KEY,
@@ -98,7 +100,7 @@ def two_lenses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         Station, "lenses", lambda self, sn: ("fixed", "moving") if sn == CAMERA_SN else ()
     )
-    monkeypatch.setattr(camera_platform._ExtraLiveView, "_wired", lambda self: False)
+    monkeypatch.setattr(live_layouts._ExtraLiveView, "_wired", lambda self: False)
 
 
 def _row(hass: HomeAssistant, serial: str, key: str) -> er.RegistryEntry | None:
@@ -191,7 +193,8 @@ async def test_each_view_opens_its_own_layout(
     """A lens camera asks for its lens, All cameras for the recorder's cameras in order.
     (An earlier view that had to yield may ask again.)"""
     asked: list[Any] = []
-    open_live, open_grid = Station.async_open_live, Station.async_open_live_grid
+    # The grid call by name: the pinned library may not have it yet.
+    open_live, open_grid = Station.async_open_live, cast(Any, Station).async_open_live_grid
 
     async def live(self: Station, sn: str, **kwargs: Any) -> Any:
         asked.append((sn, kwargs.get("lens_view")))
@@ -233,6 +236,43 @@ async def test_each_view_opens_its_own_layout(
     await _unload(hass, entry)
 
 
+async def test_a_recording_of_a_view_is_no_viewer_and_keeps_its_file(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """As on a camera: ``camera.record`` may not take the station, nor lose its file when
+    another view does; setting the cameras up asks for none."""
+    entry = await set_up_warm(hass, seed_warm_cache, options=_options(LensViewsMode.SPLIT))
+    await wait_until(lambda: _row(hass, CAMERA_SN, LENS_KEYS[1]) is not None)
+    registry = streaming.stream_registry(hass)
+    for serial, key in ((CAMERA_SN, LENS_KEYS[0]), (NVR_SN, CAMERA_GRID_KEY)):
+        camera = get_camera_from_entity_id(hass, entity_id_for(hass, CAMERA_DOMAIN, serial, key))
+        assert isinstance(camera, live_layouts._ExtraLiveView)
+        assert camera._key not in registry.asked
+        stream = await camera.async_create_stream()
+        assert stream is not None
+        stops: list[bool] = []
+
+        async def stop(stops: list[bool] = stops) -> None:
+            stops.append(True)
+
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(stream, "stop", stop)
+            recorder = stream.add_provider(RECORDER_PROVIDER)
+            assert not registry.recently_asked(camera._key)
+            await camera._async_on_taken_over()
+            assert not stops
+            await stream.remove_provider(recorder)
+            hls = stream.add_provider(HLS_PROVIDER)
+            assert registry.recently_asked(camera._key)
+            await camera._async_on_taken_over()
+            assert stops
+            await stream.remove_provider(hls)
+        await stream.stop()
+    await _unload(hass, entry)
+
+
 async def test_the_other_actions_belong_to_the_cameras_own_entity(
     hass: HomeAssistant,
     built_clients: list[EufySecurity],
@@ -268,7 +308,7 @@ async def test_a_view_shows_its_own_still_once_it_took_one(
         took.append(url)
         return b"own still"
 
-    monkeypatch.setattr(camera_platform, "_async_stream_frame", frame)
+    monkeypatch.setattr(live_layouts, "_async_stream_frame", frame)
     entry = await set_up_warm(hass, seed_warm_cache, options=_options(LensViewsMode.SPLIT))
     await wait_until(lambda: _row(hass, CAMERA_SN, LENS_KEYS[1]) is not None)
     entity_id = entity_id_for(hass, CAMERA_DOMAIN, CAMERA_SN, LENS_KEYS[1])
@@ -276,7 +316,7 @@ async def test_a_view_shows_its_own_still_once_it_took_one(
     await wait_until(lambda: view.available)
 
     registry = streaming.stream_registry(hass)
-    monkeypatch.setattr(camera_platform, "_STILL_CLOSE_POLLS", 1)
+    monkeypatch.setattr(live_layouts, "_STILL_CLOSE_POLLS", 1)
     with monkeypatch.context() as patched:
         patched.setitem(registry.watching, CAMERA_SN, 1)
         await view._async_take_still()
@@ -302,7 +342,7 @@ def test_a_still_is_taken_unasked_only_without_a_battery(
         def has_battery(self, serial: str) -> bool | None:
             return False if serial == OTHER_SN else battery
 
-    view = object.__new__(camera_platform.EufyGridCamera)
+    view = object.__new__(live_layouts.EufyGridCamera)
     view._station = _Station()  # type: ignore[assignment]
     view._shows = (OTHER_SN, CAMERA_SN)
     assert view._wired() is wired
@@ -315,14 +355,14 @@ async def test_a_frame_comes_from_the_decoder_and_a_missing_one_is_none(
     hangs is ended."""
     decoder = tmp_path / "decoder"
     decoder.touch(mode=0o755)
-    monkeypatch.setattr(camera_platform, "ffmpeg_command", lambda _hass: [str(decoder)])
+    monkeypatch.setattr(live_layouts, "ffmpeg_command", lambda _hass: [str(decoder)])
     for script, image in (("printf still", b"still"), ("true", None)):
         decoder.write_text(f"#!/bin/sh\n{script}\n")
-        assert await camera_platform._async_stream_frame(hass, "http://x/y") == image
+        assert await live_layouts._async_stream_frame(hass, "http://x/y") == image
     decoder.write_text("#!/bin/sh\nexec sleep 20\n")
-    monkeypatch.setattr(camera_platform, "_STILL_TIMEOUT", 0.2)
+    monkeypatch.setattr(live_layouts, "_STILL_TIMEOUT", 0.2)
     with pytest.raises(TimeoutError):
-        await camera_platform._async_stream_frame(hass, "http://x/y")
+        await live_layouts._async_stream_frame(hass, "http://x/y")
 
 
 def _jpeg(size: tuple[int, int], *halves: str) -> bytes:
@@ -357,15 +397,15 @@ def test_all_cameras_needs_a_grid_that_holds_every_camera(
 def test_a_stacked_still_is_cut_to_the_lens() -> None:
     """The fixed lens is the upper half; a still of one lens, or no picture, stays."""
     stacked = _jpeg((160, 180), "red", "blue")
-    assert _colour(camera_platform._lens_still(stacked, LensView.MAIN), (80, 45)) == "red"
-    assert _colour(camera_platform._lens_still(stacked, LensView.SUB), (80, 45)) == "blue"
+    assert _colour(live_layouts._lens_still(stacked, LensView.MAIN), (80, 45)) == "red"
+    assert _colour(live_layouts._lens_still(stacked, LensView.SUB), (80, 45)) == "blue"
     for other in (_jpeg((160, 90), "red"), b"no picture"):
-        assert camera_platform._lens_still(other, LensView.SUB) == other
+        assert live_layouts._lens_still(other, LensView.SUB) == other
 
 
 def test_the_grid_still_places_the_cameras_in_order() -> None:
     red, blue = _jpeg((160, 90), "red"), _jpeg((160, 180), "blue", "red")
-    still = camera_platform._grid_still([red, None, blue, b"no picture"])
+    still = live_layouts._grid_still([red, None, blue, b"no picture"])
     assert [_colour(still, at) for at in ((320, 180), (960, 180), (320, 540), (960, 540))] == [
         "red",
         "black",

@@ -121,6 +121,8 @@ class LensViewsMode(StrEnum):
 
 
 DEFAULT_LENS_VIEWS: Final = LensViewsMode.COMBINED
+# The key of an NVR's camera that shows all its cameras in one live view.
+CAMERA_GRID_KEY: Final = "all_cameras"
 # eufy's cloud push (FCM), off by default: the only path a detection takes from a
 # device whose ``Station.local_detections_for`` is not verified (a camera without a
 # HomeBase, a HomeBase 2). Started after the platforms, in the background; a change reloads the
@@ -786,8 +788,6 @@ STREAM_CONTENT_TYPE: Final = "video/mp2t"
 # Not a library timeout: the library bounds its own steps, and this only stops a slow
 # close holding up a time-critical detection still.
 STREAM_YIELD_TIMEOUT_SECONDS: Final = 5
-# The key of an NVR's camera that shows all its cameras in one live view.
-CAMERA_GRID_KEY: Final = "all_cameras"
 # How long a viewer's request for a camera may end another camera's live view. A player dials
 # the URL at once, but go2rtc serves a viewer who joins a stream it lost at its next redial,
 # up to 60 s later.
