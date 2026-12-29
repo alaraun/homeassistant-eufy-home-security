@@ -304,8 +304,12 @@ ERROR_INVALID_VERIFY_CODE: Final = "invalid_verify_code"
 # eufy refused the code answer outright and dropped the pending sign-in; a new sign-in
 # e-mails a new code.
 ERROR_VERIFICATION_REFUSED: Final = "verification_refused"
-# eufy accepted the sign-in, then refused the session even after one more sign-in.
+# eufy refused the sign-in as it refuses a session, without rejecting the password; the
+# next submit is a new sign-in.
 ERROR_SESSION_REJECTED: Final = "session_rejected"
+# eufy accepted a new account's sign-in and refused its session; the flow holds the client,
+# and the same credentials ask only for the device list again.
+ERROR_SESSION_REJECTED_KEPT: Final = "session_rejected_kept"
 # eufy did not take the captcha answer (code 100033) and sent a new picture.
 ERROR_INVALID_CAPTCHA: Final = "invalid_captcha"
 # The captcha form was submitted with no characters and no request for a new picture.
