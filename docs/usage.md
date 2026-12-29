@@ -77,9 +77,9 @@ does not reload it automatically.
 
 A device's page in Home Assistant shows the MAC address eufy's device list gives for it.
 
-- It appears within about an hour of adding the account or the device. **Refresh device
-  list** on the **eufy account** device shows it at once for a device Home Assistant
-  already has.
+- It appears within about an hour, for a device just added to the eufy account within
+  about two. **Refresh device list** on the **eufy account** device shows it at once for a
+  device Home Assistant already has.
 - Some devices have none: eufy's list names no usable address for them, or the same one
   for several devices.
 - When another integration, such as your router's, has a device with the same address,

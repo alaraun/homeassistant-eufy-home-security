@@ -3,7 +3,8 @@
 Set up end to end on the library's fakes. A row carries its own device's address and never
 one that several devices name; no address ever joins two rows, renames one or moves one,
 and none reaches the diagnostics download or the log. The library's cached device list
-holds no address, so most tests have setup fetch the list.
+holds no address, so most tests have setup fetch the list, and a list fetched later is
+looked at on a timer, at the refresh button and at the unload.
 """
 
 from __future__ import annotations
@@ -20,14 +21,16 @@ from conftest import (
     add_entry,
     add_motion_sensor,
     advance_to_poll,
+    cloud_calls,
     entity_id_for,
     set_up_warm,
     setup_entry,
 )
 from eufy_home_security import CloudDevice, EufySecurity
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation, camera_device
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -35,7 +38,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 from pytest_homeassistant.components.diagnostics import _get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.eufy_home_security import runtime
+from custom_components.eufy_home_security import mac_address, runtime
 from custom_components.eufy_home_security.const import (
     DOMAIN,
     MAC_SYNC_INTERVAL_SECONDS,
@@ -52,6 +55,8 @@ CAMERA_MAC: Final = (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:a0:02")
 SENSOR_MAC: Final = (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:a0:03")
 CHIME_SN: Final = "T8023P0000000011"
 NEW_SENSOR_SN: Final = "T8910P0000000002"
+# Any of them, in any written form.
+_ADDRESS: Final = re.compile(r"02[:.-]?00[:.-]?00[:.-]?00[:.-]?a0[:.-]?0[123]", re.IGNORECASE)
 
 
 def _list_macs(cloud: FakeCloud, macs: dict[str, object]) -> None:
@@ -109,6 +114,37 @@ async def _set_up_again(
 async def _unload(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def _press_refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    button = entity_id_for(hass, "button", entry.entry_id, REFRESH_DEVICE_LIST_KEY)
+    await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+
+
+def _refuse_station_writes(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the registry refuse every write of the station's connections, as for a
+    connection another row holds: the error names the address and the whole row."""
+    registry = dr.async_get(hass)
+    write = registry.async_update_device
+
+    def refuse(device_id: str, **changes: Any) -> dr.DeviceEntry | None:
+        row = registry.async_get(device_id)
+        assert isinstance(row, dr.DeviceEntry)
+        if "new_connections" in changes and (DOMAIN, SYNTHETIC.station_sn) in row.identifiers:
+            raise dr.DeviceConnectionCollisionError({STATION_MAC}, row)
+        return write(device_id, **changes)
+
+    monkeypatch.setattr(registry, "async_update_device", refuse)
+
+
+def _assert_quiet(caplog: pytest.LogCaptureFixture, *, passes: int) -> None:
+    """One debug line per pass with the error's type; no address, no serial, no traceback."""
+    ours = [r for r in caplog.records if r.name == mac_address.__name__]
+    assert [r.levelno for r in ours] == [logging.DEBUG] * passes
+    assert all("DeviceConnectionCollisionError" in r.getMessage() for r in ours)
+    assert not _ADDRESS.search(caplog.text)
+    assert SYNTHETIC.station_sn not in caplog.text
+    assert "Traceback" not in caplog.text
 
 
 def _connection_writes(events: list[Event[Any]], row: dr.DeviceEntry) -> int:
@@ -298,6 +334,7 @@ async def test_a_routers_device_with_the_address_stays_a_device_of_its_own(
     def add_client() -> dr.DeviceEntry:
         return registry.async_get_or_create(
             config_entry_id=router.entry_id,
+            identifiers={("router", "client-17")},
             connections={CAMERA_MAC},
             name="client-17",
             manufacturer="Router",
@@ -312,7 +349,8 @@ async def test_a_routers_device_with_the_address_stays_a_device_of_its_own(
 
     assert ours.connections == client.connections == {CAMERA_MAC}
     assert registry.async_get(client.id) == client
-    assert (client.name, client.manufacturer, client.identifiers) == ("client-17", "Router", set())
+    assert (client.name, client.manufacturer) == ("client-17", "Router")
+    assert client.identifiers == {("router", "client-17")}
     assert _row(hass, entry, SYNTHETIC.camera_sn) == ours
     assert (ours.name, ours.manufacturer, ours.config_entry_id) == ("Front", "eufy", entry.entry_id)
     station = _row(hass, entry, SYNTHETIC.station_sn)
@@ -434,6 +472,51 @@ async def test_a_list_that_names_no_address_leaves_the_rows_as_they_are(
     await _unload(hass, entry)
 
 
+async def test_a_disabled_devices_old_address_goes_to_the_device_that_names_it_now(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A row the user disabled is kept current too, so it holds up no other one's address."""
+    add_motion_sensor(fake_station, fake_cloud)
+    _list_macs(fake_cloud, {SENSOR_SN: SENSOR_RAW})
+    entry = await _set_up_fetched(hass, seed_warm_cache)
+    dr.async_get(hass).async_update_device(
+        _row(hass, entry, SENSOR_SN).id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+
+    _list_macs(fake_cloud, {SYNTHETIC.camera_sn: SENSOR_RAW})
+    await _set_up_again(hass, entry, seed_warm_cache)
+    disabled = _row(hass, entry, SENSOR_SN)
+    assert (disabled.disabled_by, disabled.connections) == (dr.DeviceEntryDisabler.USER, set())
+    assert _row(hass, entry, SYNTHETIC.camera_sn).connections == {SENSOR_MAC}
+    await _unload(hass, entry)
+
+
+async def test_a_serial_is_read_from_this_integrations_identifier_only(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    _list_macs(fake_cloud, {SYNTHETIC.camera_sn: CAMERA_RAW})
+    seed_warm_cache()
+    entry = add_entry(hass)
+    other = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("other", SYNTHETIC.camera_sn)}
+    )
+    runtime.request_rescan_at_setup(hass, entry.entry_id)
+    assert await setup_entry(hass, entry)
+
+    kept = dr.async_get(hass).async_get(other.id)
+    assert isinstance(kept, dr.DeviceEntry)
+    assert kept.connections == set()
+    assert _row(hass, entry, SYNTHETIC.camera_sn).connections == {CAMERA_MAC}
+    await _unload(hass, entry)
+
+
 # ── when ─────────────────────────────────────────────────────────────────────
 
 
@@ -447,8 +530,7 @@ async def test_the_refresh_button_shows_the_addresses_at_once(
     entry = await set_up_warm(hass, seed_warm_cache)
     assert _row(hass, entry, SYNTHETIC.camera_sn).connections == set()
 
-    button = entity_id_for(hass, "button", entry.entry_id, REFRESH_DEVICE_LIST_KEY)
-    await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+    await _press_refresh(hass, entry)
     assert _row(hass, entry, SYNTHETIC.camera_sn).connections == {CAMERA_MAC}
     await _unload(hass, entry)
 
@@ -477,6 +559,268 @@ async def test_the_librarys_own_list_refresh_shows_the_addresses_soon_after(
     assert _row(hass, entry, SYNTHETIC.camera_sn).connections == set()
 
 
+def test_the_librarys_list_is_looked_at_often() -> None:
+    """docs/usage.md § MAC address counts on it: the hourly fetch plus a few minutes."""
+    assert MAC_SYNC_INTERVAL_SECONDS <= 10 * 60
+
+
+async def test_a_press_that_reloads_the_entry_shows_the_known_devices_addresses(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The press finds a new device; the reload builds from the cached list, without
+    addresses, so the new one has none yet."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    add_motion_sensor(fake_station, fake_cloud)
+    _list_macs(fake_cloud, {SYNTHETIC.camera_sn: CAMERA_RAW, SENSOR_SN: SENSOR_RAW})
+    written_in: list[ConfigEntryState] = []
+
+    @callback
+    def note_state(event: Event[Any]) -> None:
+        if "connections" in event.data.get("changes", {}):
+            written_in.append(entry.state)
+
+    unsub = hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, note_state)
+    await _press_refresh(hass, entry)
+    await hass.async_block_till_done()
+    unsub()
+    # By the press itself, not by the unload of the reload.
+    assert written_in == [ConfigEntryState.LOADED]
+    assert entry.runtime_data.eufy is built_clients[1]
+    assert _row(hass, entry, SYNTHETIC.camera_sn).connections == {CAMERA_MAC}
+    assert _row(hass, entry, SENSOR_SN).connections == set()
+    await _press_refresh(hass, entry)
+    assert _row(hass, entry, SENSOR_SN).connections == {SENSOR_MAC}
+    await _unload(hass, entry)
+
+
+async def test_a_list_refresh_that_reloads_the_entry_shows_its_addresses(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """The next client starts from the cached list: the unload takes the addresses, and
+    asks for no reload of its own."""
+    _list_macs(fake_cloud, {SYNTHETIC.camera_sn: CAMERA_RAW})
+    entry = await set_up_warm(hass, seed_warm_cache)
+    camera = next(d for d in fake_cloud.devices if d["device_sn"] == SYNTHETIC.camera_sn)
+    camera["main_sw_version"] = "9.9.9"
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    await hass.async_block_till_done()
+
+    assert len(built_clients) == 2
+    assert entry.runtime_data.eufy is built_clients[1]
+    assert entry.runtime_data.eufy.device_list_source == "cache"
+    assert _row(hass, entry, SYNTHETIC.camera_sn).connections == {CAMERA_MAC}
+    await _unload(hass, entry)
+
+
+async def test_the_unload_of_a_disabled_entry_shows_the_addresses_and_ends_it(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _list_macs(fake_cloud, {SYNTHETIC.camera_sn: CAMERA_RAW})
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    caplog.clear()
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    row = _row(hass, entry, SYNTHETIC.camera_sn)
+    assert row.disabled_by is dr.DeviceEntryDisabler.CONFIG_ENTRY
+    assert row.connections == {CAMERA_MAC}
+    assert len(built_clients) == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_the_unload_of_a_removed_entry_brings_no_device_back(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _list_macs(fake_cloud, {SYNTHETIC.camera_sn: CAMERA_RAW})
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    caplog.clear()
+    assert await hass.config_entries.async_remove(entry.entry_id) == {"require_restart": False}
+    await hass.async_block_till_done()
+
+    assert dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id) == []
+    assert len(built_clients) == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_a_device_removed_before_the_unload_stays_removed(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The others still get their addresses."""
+    _list_macs(fake_cloud, {SYNTHETIC.station_sn: STATION_RAW, SYNTHETIC.camera_sn: CAMERA_RAW})
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    registry = dr.async_get(hass)
+    registry.async_remove_device(_row(hass, entry, SYNTHETIC.camera_sn).id)
+    caplog.clear()
+    await _unload(hass, entry)
+
+    camera = (DOMAIN, SYNTHETIC.camera_sn)
+    assert registry.async_get_device_by_identifier(camera, entry.entry_id) is None
+    assert _row(hass, entry, SYNTHETIC.station_sn).connections == {STATION_MAC}
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_a_stop_of_home_assistant_writes_no_row(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Home Assistant unloads no entry when it stops; the next run's list has the address."""
+    _list_macs(fake_cloud, {SYNTHETIC.camera_sn: CAMERA_RAW})
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    row = _row(hass, entry, SYNTHETIC.camera_sn)
+    writes: list[Event[Any]] = async_capture_events(hass, dr.EVENT_DEVICE_REGISTRY_UPDATED)
+    caplog.clear()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert _connection_writes(writes, row) == 0
+
+    await _unload(hass, entry)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+# ── a write the registry refuses ─────────────────────────────────────────────
+
+
+async def test_a_refused_write_leaves_the_setup_whole(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The next row gets its address, and the timer, started after, tries again."""
+    caplog.set_level(logging.DEBUG)
+    _list_macs(fake_cloud, {SYNTHETIC.station_sn: STATION_RAW, SYNTHETIC.camera_sn: CAMERA_RAW})
+    with monkeypatch.context() as patch:
+        _refuse_station_writes(hass, patch)
+        entry = await _set_up_fetched(hass, seed_warm_cache)
+        assert entry.state is ConfigEntryState.LOADED
+        assert _row(hass, entry, SYNTHETIC.camera_sn).connections == {CAMERA_MAC}
+        assert _row(hass, entry, SYNTHETIC.station_sn).connections == set()
+        _assert_quiet(caplog, passes=1)
+
+    await advance_to_poll(hass, MAC_SYNC_INTERVAL_SECONDS + 1)
+    assert _row(hass, entry, SYNTHETIC.station_sn).connections == {STATION_MAC}
+    await _unload(hass, entry)
+
+
+async def test_a_refused_write_leaves_the_press_whole(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The press goes on to its last step, the read of the pending invitations."""
+    caplog.set_level(logging.DEBUG)
+    _list_macs(fake_cloud, {SYNTHETIC.station_sn: STATION_RAW, SYNTHETIC.camera_sn: CAMERA_RAW})
+    entry = await set_up_warm(hass, seed_warm_cache)
+    caplog.clear()
+    calls = len(cloud_calls(fake_cloud))
+    with monkeypatch.context() as patch:
+        _refuse_station_writes(hass, patch)
+        await _press_refresh(hass, entry)
+    assert _row(hass, entry, SYNTHETIC.camera_sn).connections == {CAMERA_MAC}
+    assert any("invites" in call for call in cloud_calls(fake_cloud)[calls:])
+    _assert_quiet(caplog, passes=1)
+    await _unload(hass, entry)
+
+
+async def test_a_refused_write_leaves_the_timer_and_the_unload_whole(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Also when the refused row has an old address to lose first."""
+    caplog.set_level(logging.DEBUG)
+    _list_macs(fake_cloud, {SYNTHETIC.station_sn: SENSOR_RAW})
+    entry = await _set_up_fetched(hass, seed_warm_cache)
+    _list_macs(fake_cloud, {SYNTHETIC.station_sn: STATION_RAW, SYNTHETIC.camera_sn: CAMERA_RAW})
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    caplog.clear()
+    with monkeypatch.context() as patch:
+        _refuse_station_writes(hass, patch)
+        await advance_to_poll(hass, MAC_SYNC_INTERVAL_SECONDS + 1)
+        assert _row(hass, entry, SYNTHETIC.camera_sn).connections == {CAMERA_MAC}
+        await advance_to_poll(hass, 2 * MAC_SYNC_INTERVAL_SECONDS + 2)
+        _assert_quiet(caplog, passes=2)
+        await _unload(hass, entry)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    _assert_quiet(caplog, passes=3)
+    assert _row(hass, entry, SYNTHETIC.station_sn).connections == {SENSOR_MAC}
+
+
+async def test_a_row_that_goes_during_the_look_does_not_end_it(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A listener of the registry's events removes a row this look still has to write."""
+    caplog.set_level(logging.DEBUG)
+    add_motion_sensor(fake_station, fake_cloud)
+    _list_macs(
+        fake_cloud,
+        {
+            SYNTHETIC.station_sn: STATION_RAW,
+            SYNTHETIC.camera_sn: CAMERA_RAW,
+            SENSOR_SN: SENSOR_RAW,
+        },
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    registry = dr.async_get(hass)
+    camera_id = _row(hass, entry, SYNTHETIC.camera_sn).id
+
+    @callback
+    def remove_camera(event: Event[Any]) -> None:
+        if "connections" in event.data.get("changes", {}) and registry.async_get(camera_id):
+            registry.async_remove_device(camera_id)
+
+    unsub = hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, remove_camera)
+    caplog.clear()
+    await _press_refresh(hass, entry)
+    unsub()
+    assert registry.async_get(camera_id) is None
+    assert _row(hass, entry, SENSOR_SN).connections == {SENSOR_MAC}
+    (line,) = [r for r in caplog.records if r.name == mac_address.__name__]
+    assert (line.levelno, "KeyError" in line.getMessage()) == (logging.DEBUG, True)
+    assert camera_id not in line.getMessage()
+    await _unload(hass, entry)
+
+
 # ── privacy ──────────────────────────────────────────────────────────────────
 
 
@@ -490,7 +834,8 @@ async def test_no_address_reaches_the_download_or_the_log(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Shown, shared by two devices, or of a device nothing serves: in no written form, in
-    the whole download file and in every line logged up to it, debug included."""
+    the whole download file and in what this integration and the library log up to it,
+    debug included. Home Assistant's own debug line of each event it fires is off here."""
     caplog.set_level(logging.DEBUG)
     add_motion_sensor(fake_station, fake_cloud)
     fake_cloud.devices.append({"device_sn": CHIME_SN, "device_type": 0, "device_name": "Hall"})
@@ -510,8 +855,8 @@ async def test_no_address_reaches_the_download_or_the_log(
     log = caplog.text
     assert SYNTHETIC.camera_sn[:5] in download
     assert "Device list from" in log
-    address = re.compile(r"02[:.-]?00[:.-]?00[:.-]?00[:.-]?a0[:.-]?0[123]", re.IGNORECASE)
-    assert address.search(CAMERA_RAW)
-    assert not address.search(download)
-    assert not address.search(log)
+    assert not [r for r in caplog.records if r.name == mac_address.__name__]
+    assert _ADDRESS.search(CAMERA_RAW)
+    assert not _ADDRESS.search(download)
+    assert not _ADDRESS.search(log)
     await _unload(hass, entry)
