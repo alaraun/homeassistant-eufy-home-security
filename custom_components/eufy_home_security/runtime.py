@@ -667,7 +667,8 @@ class EufyRuntimeData:
     serials of the locks no station of the entry serves that it serves over MQTT
     (:func:`station_less_locks`), as setup found them. ``recording_matches`` waits for the
     recording of each detection whose push names none. ``chimes`` are the doorbells' chimes
-    setup built entities for (:func:`.chimes.account_chimes`).
+    setup built entities for (:func:`.chimes.account_chimes`). ``card_refresh`` is the last
+    device-list request a HomeBase card started (:mod:`.homebase`), None before one.
     """
 
     eufy: EufySecurity
@@ -684,6 +685,7 @@ class EufyRuntimeData:
     recording_matches: RecordingMatcher | None = None
     mqtt_locks: tuple[str, ...] = ()
     chimes: frozenset[ChimeSpec] = frozenset()
+    card_refresh: asyncio.Task[None] | None = None
 
 
 type EufyConfigEntry = ConfigEntry[EufyRuntimeData]

@@ -73,6 +73,19 @@ connection.
 Re-enable the device to use it again. Reload the integration if Home Assistant
 does not reload it automatically.
 
+## MAC address
+
+A device's page in Home Assistant shows the MAC address eufy's device list gives for it.
+
+- It appears within about an hour after the device shows up in Home Assistant. **Refresh
+  device list** on the **eufy account** device shows it at once for a device Home
+  Assistant already has.
+- Some devices have none: eufy's list names no usable address for them, or the same one
+  for several devices.
+- When another integration, such as your router's, has a device with the same address,
+  each device page lists the other under **Linked devices**. They stay two devices, each
+  with its own name, area and entities.
+
 ## Alarm panel
 
 - Arm Home, arm Away and disarm go to the HomeBase directly, over its P2P session; the
@@ -592,9 +605,13 @@ actions:
   and T8210, and most T8170 from firmware 3.4.0.0). It is also refused when the mode
   sounds a siren accessory.
 - Some of these cameras report no per-mode actions over their local connection; only
-  eufy's cloud lists them. Home Assistant then shows the cloud's values and fetches them
-  again right before a change. The change is refused, and nothing is sent, when that
-  fetch fails or when the list lacks a delay or siren trigger the mode had on.
+  eufy's cloud lists them. Home Assistant then shows the cloud's values, read hourly and
+  when the [HomeBase card](homebase-card.md#limits) is opened, and fetches them again
+  right before a change. The change is refused, and nothing is sent, when that fetch
+  fails or when the list lacks a delay or siren trigger the mode had on. The actions of a
+  [battery camera or doorbell reached on
+  demand](#standalone-battery-cameras-and-doorbells) are shown from the cloud too, read
+  at the same times and at each start.
 - The library's table write is verified on a HomeBase 3 and declared from the eufy app
   on the other stations and on a camera without a HomeBase; this action is not tested on
   hardware.
@@ -1088,7 +1105,9 @@ hardware.
   come from eufy's cloud: read at each start or reload of the integration (one
   device-list read for the account with its saved session, a sign-in only when that
   session has run out or eufy no longer accepts it, as for the hourly refresh) and then
-  hourly, so they can be up to an hour old.
+  hourly, so they can be up to an hour old. Opening its [HomeBase
+  card](homebase-card.md#limits) reads them again, at most once a minute, when eufy lists
+  its per-mode actions; that read is skipped while the saved session has run out.
 - Arming, every button, every capture and each detection's picture wake it (about
   10 s) and cost battery.
 - Its local storage is not read, since each read would wake it: no storage entities.

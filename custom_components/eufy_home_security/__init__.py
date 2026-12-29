@@ -46,6 +46,7 @@ from . import (
     errors,
     history,
     homebase,
+    mac_address,
     mode_actions,
     preset_upload,
     quick_responses,
@@ -176,6 +177,7 @@ def _async_register_devices(
     serial prefix (``CloudDevice.model_id``, set for every model). ``sw_version`` is the
     cloud list's for a new row only; :func:`_async_track_firmware` keeps it at the
     station's report, which a reload with the station down must not undo.
+    No row is registered with its MAC address: ``mac_address`` adds it to the rows after.
     """
     device_registry = dr.async_get(hass)
 
@@ -765,6 +767,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     # tick can read it, and a setup that failed part way arms no probe. The 60 s first
     # delay keeps the probe's read out of setup.
     session_probe.async_start_session_probe(hass, entry)
+    mac_address.async_follow_device_list(hass, entry)
 
     @callback
     def _async_device_disabled(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:

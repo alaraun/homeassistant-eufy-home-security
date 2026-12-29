@@ -52,6 +52,7 @@ from eufy_home_security import (
     setting_section,
 )
 from eufy_home_security.devices import mode_action_label
+from eufy_home_security.models import STATION_CHANNEL
 from eufy_home_security.p2p import FrameType
 from eufy_home_security.station import MIN_TRACKING_CAMERAS
 from eufy_home_security.testing import (
@@ -74,6 +75,7 @@ from pytest_homeassistant.typing import (
     MockHAClientWebSocket,
     WebSocketGenerator,
 )
+from stored_tables import AWAY_TABLE_PARAM, stored_away_table
 
 from custom_components.eufy_home_security import detections, homebase, select, settings_layout
 from custom_components.eufy_home_security.const import (
@@ -356,6 +358,48 @@ _NIGHT: Final = "Night watch"
 
 async def _payload(client: MockHAClientWebSocket, hass: HomeAssistant) -> dict[str, Any]:
     return await _ok(client, homebase.WS_HOMEBASE, device_id=_device_id(hass, SYNTHETIC.station_sn))
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["device_params", "stored_table"])
+@pytest.mark.parametrize(
+    "fake_station", [SYNTHETIC.station_sn, SYNTHETIC.homebase2_station_sn], indirect=True
+)
+@pytest.mark.usefixtures("built_clients")
+async def test_a_homebase_that_reports_its_mode_tables_asks_eufy_for_none(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    seed_warm_cache: Callable[..., None],
+    stored: bool,
+) -> None:
+    """Opening the card of a HomeBase 3 or 2 fetches nothing, also while eufy lists other
+    tables and a mode list for it."""
+    if stored:
+        fake_station.params[STATION_CHANNEL][AWAY_TABLE_PARAM] = stored_away_table(9)
+    else:
+        seed_setting(fake_station, _CAMERA_ACTION_AWAY, 9)
+    fake_cloud.set_station_params(
+        fake_station.serial,
+        {AWAY_TABLE_PARAM: stored_away_table(1)} | mode_list_params({GuardMode.CUSTOM_2: "Garden"}),
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    station_id = _device_id(hass, fake_station.serial)
+    fake_cloud.calls.clear()
+    client = await hass_ws_client(hass)
+
+    reply = await _ws(client, homebase.WS_HOMEBASE_SUBSCRIBE, device_id=station_id)
+    assert reply["success"], reply
+    payload = (await client.receive_json())["event"]
+
+    camera_id = _device_id(hass, SYNTHETIC.camera_sn)
+    away = payload["mode_tables"]["away"]["devices"][camera_id]["flags"]
+    assert (away["record"], away["notification"]) == (True, True)
+    assert payload["sources"]["mode_tables.away"] == "p2p"
+    assert payload["sources"]["modes"] == "cloud"
+    assert entry.runtime_data.card_refresh is None
+    assert fake_cloud.calls == []
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_the_homebase_payload_is_the_stations_configuration_by_device_id(
