@@ -173,15 +173,18 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     `No live view for this model` instead, and its menu has no live view, `Record a clip` or `New still`
     (unless the card sets `capture_entity`).
   - Live: a bar with Stop, ∞, Record, sound (starts muted) and presets.
-  - **Talk** appears in the live bar for cameras the library supports for P2P talkback, in one of two
-    modes, as the eufy app offers them for the model. Talk was reported working on a T8210 behind a
-    HomeBase 3 (T8030); other models, and hold-to-talk on every model, are declared from the eufy app,
-    not tested. Open the dashboard over HTTPS and allow microphone access when the browser asks. The
-    Home Assistant Companion app also needs microphone permission in the device's system settings.
-    Microphone audio goes over the browser's authenticated connection to Home Assistant, which forwards
-    it to the camera's station on your network without saving it.
+  - **Talk** appears in the live bar for cameras the library supports for talkback, in one of two modes,
+    as the eufy app offers them for the model. Talk was reported working on a T8210 behind a HomeBase 3
+    (T8030); other models, hold-to-talk on every model, and Talk on a live view over
+    [WebRTC](usage.md#live-view-over-webrtc-behind-a-homebase) are declared from the eufy app, not
+    tested. While Talk connects, its button shows a spinner; nothing is heard at the camera yet. Open
+    the dashboard over HTTPS and allow microphone access when the browser asks. The Home Assistant
+    Companion app also needs microphone permission in the device's system settings. Microphone audio
+    goes over the browser's authenticated connection to Home Assistant, which forwards it to the
+    camera's station on your network without saving it.
     - Full duplex (a toggle): press the microphone button to start; the camera audio unmutes while you
-      talk. Press **Stop talking** to end the session. It needs the camera's live audio in AAC-LC.
+      talk. Press **Stop talking** to end the session. It needs the camera's live audio in AAC-LC,
+      except over WebRTC.
     - Half duplex, push-to-talk (the models the eufy app gives a hold-to-talk button, such as the
       eufyCam 3, T8160): press and hold **Hold to talk** (or hold Space or Enter on it) and talk;
       release it to stop. The camera audio is muted while you hold it and comes back as it was. One
@@ -192,10 +195,11 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
       its microphone permission asks on the first press instead: answer it, then press and hold
       Talk again.
     - In full duplex, Talk shows disabled, with the reason, while the camera's speaker or microphone is
-      switched off. Hold-to-talk names a switched-off speaker on the button but still talks, as the eufy
-      app's hold-to-talk button does. Talk says so at once when the camera's live audio is in a format
-      talkback cannot answer (AAC-ELD), when someone else is talking to the camera, or when another
-      camera of the same station is talking.
+      switched off (over WebRTC only the speaker counts). Hold-to-talk names a switched-off speaker on
+      the button but still talks, as the eufy app's hold-to-talk button does. Talk says so at once when
+      the camera's live audio is in a format talkback cannot answer (AAC-ELD), when someone else is
+      talking to the camera, or when another camera of the same station is talking (over WebRTC: another
+      live view of the same camera).
     - Talk also ends when the live view closes or reaches its time limit, when you switch cameras, or
       when you hide the dashboard. Talk requires control permission for the camera.
   - Full screen: the button at the top right of the picture, idle or live (during live view also in the header

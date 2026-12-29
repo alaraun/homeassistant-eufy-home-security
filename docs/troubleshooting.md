@@ -149,9 +149,9 @@ choices:
 - **Look for a key the device accepts**: Home Assistant checks the keys of the device's
   owner that it holds, then asks eufy once for the owner's keys, and keeps the key that
   opens the device's answer, for that device only. It never signs in. Then it reloads,
-  and the device connects with that key. The eufy app offers no such choice, and it has
-  not been tested on a real device. On a shared (member) account the kept key belongs to
-  the owner and may also open the owner's other devices.
+  and the device connects with that key. The eufy app offers no such choice. A user
+  reported it working on a SoloCam S340. On a shared (member) account the kept key belongs
+  to the owner and may also open the owner's other devices.
 
 While the kept key works, the device stays on it, also after eufy corrects its own key.
 Home Assistant drops it by itself when eufy's key opens the device's answer again, when
@@ -252,8 +252,7 @@ connection to eufy's MQTT broker is down; see [usage.md](usage.md#locks-offline)
   second repair); see [usage.md](usage.md#camera-images).
 - **Stations, and cameras, doorbells and locks on their own, that the eufy app reaches
   only over WebRTC** (HomeBase Professional S1, NVR, a eufyCam S4 on its own): only with
-  an experimental option, without recordings; one camera per station is live at a time,
-  and a camera on its own has no live view; see
-  [usage.md](usage.md#webrtc-stations). For one that stays unavailable, attach the
+  an experimental option, without recordings; one camera per station is live at a time;
+  see [usage.md](usage.md#webrtc-stations). For one that stays unavailable, attach the
   diagnostics download: its station's `session.rtc` shows how far each connect got.
 - Not supported: firmware installation.

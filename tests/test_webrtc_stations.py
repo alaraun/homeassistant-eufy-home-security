@@ -370,7 +370,7 @@ async def test_one_camera_of_the_station_is_live_at_a_time(
         refused = await client.get(other_path)
         assert refused.status == 503
         assert await refused.read() == b""
-        (line,) = _lines(caplog, "a live view of its station is open or still closing")
+        (line,) = _lines(caplog, "a live view of its station is open or opening")
         assert line.levelno == logging.INFO
         assert redact_serial(OTHER_RTC_CAMERA_SN) in line.getMessage()
 
@@ -423,7 +423,7 @@ def _broadcast(entry: Any, serial: str) -> Any:
 @pytest.mark.parametrize(
     ("error", "said"),
     [
-        (LiveCallBusyError("busy"), "a live view of its station is open or still closing"),
+        (LiveCallBusyError("busy"), "a live view of its station is open or opening"),
         (DeviceBusyError("busy"), "camera busy with a preset capture"),
     ],
     ids=["live-call", "preset"],

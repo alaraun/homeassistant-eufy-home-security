@@ -38,6 +38,7 @@ from eufy_home_security import (
     UnsupportedError,
 )
 from eufy_home_security.lock_commands import control as lock_commands_control
+from eufy_home_security.lock_commands.ble import COMMAND_1911
 from eufy_home_security.lock_commands.control import (
     LOCK_ANSWER_TIMEOUT,
     LOCK_CONFIRM_TIMEOUT,
@@ -48,7 +49,7 @@ from eufy_home_security.p2p import session as session_module
 from eufy_home_security.p2p.session import core as session_core
 from eufy_home_security.p2p.xzyh import FrameType
 from eufy_home_security.station import lock_control as lock_control_module
-from eufy_home_security.testing import FakeCloud, FakeLock, FakeStation, camera_device
+from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeLock, FakeStation, camera_device
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockState as HALockState
 from homeassistant.config_entries import ConfigEntryState
@@ -106,7 +107,12 @@ def lock_sn() -> str:
 @pytest.fixture
 def fake_lock(lock_sn: str) -> FakeLock:
     """The lock on the fake HomeBase's channel 1, unlocked."""
-    return FakeLock(serial=lock_sn, channel=LOCK_CHANNEL)
+    return FakeLock(
+        serial=lock_sn,
+        channel=LOCK_CHANNEL,
+        station_sn=SYNTHETIC.station_sn,
+        admin_user_id=SYNTHETIC.account_id,
+    )
 
 
 @pytest.fixture
@@ -193,6 +199,37 @@ async def test_a_command_is_sent_and_shows_the_reported_state(
     assert [str(action.name).lower() for _, action, _ in fake_lock.received] == [service]
     assert _shown(states)[-1] == shown
     assert state_of(hass, _lock_id(hass)) == shown
+
+
+@pytest.mark.parametrize("lock_sn", ["T8500P0000000001", "T8510P0000000001"])
+@pytest.mark.parametrize(
+    ("service", "before", "after", "waiting", "shown"), _COMMANDS, ids=["lock", "unlock"]
+)
+async def test_a_bluetooth_lock_takes_its_command_through_the_homebase(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_lock: FakeLock,
+    seed_warm_cache: Callable[..., None],
+    service: str,
+    before: str,
+    after: str,
+    waiting: str,
+    shown: str,
+) -> None:
+    """The HomeBase passes the frame on to the lock, whose report the entity then shows."""
+    _seed(fake_station, fake_lock, before)
+    await set_up_warm(hass, seed_warm_cache)
+    entity_id = entity_id_for(hass, LOCK_DOMAIN, fake_lock.serial, LOCK_KEY)
+
+    async with asyncio.timeout(10):
+        await hass.services.async_call(
+            LOCK_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        )
+
+    assert [(command, str(action.name).lower()) for command, action, _ in fake_lock.received] == [
+        (COMMAND_1911, service)
+    ]
+    assert state_of(hass, entity_id) == shown
 
 
 @pytest.mark.usefixtures("short_lock_waits")

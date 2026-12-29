@@ -330,7 +330,7 @@ def _busy_reason(err: DeviceBusyError) -> str:
     """What a refused live image met, for the log: another camera's live view on a station
     that carries one live call at a time (``LiveCallBusyError``), else a preset capture."""
     if isinstance(err, LiveCallBusyError):
-        return "a live view of its station is open or still closing"
+        return "a live view of its station is open or opening"
     return "camera busy with a preset capture"
 
 
