@@ -734,8 +734,10 @@ interval, an automation with a time pattern trigger can press **Capture live ima
 each press wakes a battery camera. For the camera's full picture size, turn on the option
 **Capture live image at full resolution**.
 
-**Attributes:** `image_source`, `triggered_at` (the event's time) and
-`image_updated` (changes with every new image, so a card can refetch).
+**Attributes:** `image_source`, `triggered_at` (the event's time),
+`image_updated` (changes with every new image, so a card can refetch) and
+`live_taken_over_at` (when another camera's live view last ended this one's, see
+[WebRTC stations](#webrtc-stations)).
 `image_source` is one of:
 
 | Value | Image | `triggered_at` |
@@ -1163,8 +1165,12 @@ models. Sound and Talk over WebRTC are not tested on hardware.
   HomeBase](#live-view-over-webrtc-behind-a-homebase): the same sound and Talk, not
   authenticated, only partly encrypted, with the same waits. A call refused with 480 also
   ends the station's own link, which comes back by itself.
-- One camera per station is live at a time. While one camera's view is open, another
-  camera's view gets no picture, its clip recording is refused with a message, and its
+- One camera per station is live at a time, and the camera a viewer opened last wins:
+  opening another camera ends the view that is open. The camera card then stops and says
+  so; a player that reconnects by itself does not take the station back; open the camera
+  again for that. A view is not ended while a clip is recorded from it or somebody talks
+  through it, nor by Home Assistant's own `camera.record` of another camera. While one
+  camera's view is open, another camera's clip recording is refused with a message, and its
   **Capture live image** keeps the image shown. Several viewers of one camera share its
   view. A view asked while another camera's live image is being taken waits for that
   image. Right after a view closes, the station can refuse the next one for a moment.

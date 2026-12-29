@@ -683,6 +683,8 @@ ATTR_VIDEO_CODEC: Final = "video_codec"
 CAMERA_STILL_NAME: Final = "camera"
 # When the shown image was stored, as an ISO timestamp: differs for every stored image.
 ATTR_IMAGE_UPDATED: Final = "image_updated"
+# When another camera of the station last ended this camera's live view.
+ATTR_LIVE_TAKEN_OVER_AT: Final = "live_taken_over_at"
 # Safety bounds on one media operation, so a station worker never hangs. The
 # library bounds each step itself; these only cap the whole.
 TRIGGER_FRAME_TIMEOUT_SECONDS: Final = 45
@@ -773,6 +775,10 @@ STREAM_CONTENT_TYPE: Final = "video/mp2t"
 # Not a library timeout: the library bounds its own steps, and this only stops a slow
 # close holding up a time-critical detection still.
 STREAM_YIELD_TIMEOUT_SECONDS: Final = 5
+# How long a viewer's request for a camera may end another camera's live view. A player dials
+# the URL at once, but go2rtc serves a viewer who joins a stream it lost at its next redial,
+# up to 60 s later.
+STREAM_ASK_SECONDS: Final = 75
 
 # The setting and choice a setting takes effect under (``power_mode=custom``), present
 # only on a setting the library marks with ``applies_when``.
