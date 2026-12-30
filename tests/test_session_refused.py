@@ -924,7 +924,10 @@ async def test_a_setup_without_a_device_list_shows_the_repair_and_its_fix_signs_
     assert len(_repair_lines(caplog)) == 1
     assert (refusing.logins, _reauth_flows(hass)) == (2, [])
 
-    await _hours_later(hass, built_clients)
+    # As _hours_later, in the store: the failed setup closed its client.
+    cache = await _cached(hass)
+    cache.section("throttle").pop("logins", None)
+    await cache.async_save()
     result = await _confirm_fix(hass, entry)
     await _finish_with_code(hass, refusing, result["next_flow"][1], refuses=False)
     await wait_until(lambda: _state(entry) is ConfigEntryState.LOADED)
