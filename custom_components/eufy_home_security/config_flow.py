@@ -565,8 +565,12 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
                             ERROR_SESSION_REJECTED_KEPT if kept else errors.flow_error_key(err)
                         )
                     finally:
-                        if challenge is None and not kept:
+                        if self._removed or (challenge is None and not kept):
                             await eufy.async_close()
+                    if self._removed:
+                        # Closed while eufy answered: no entry and no later step follows.
+                        await runtime.async_forget_unused_account(self.hass, email)
+                        raise UnknownFlow
                     if challenge is not None or kept:
                         self._new_account = email
                         self._new_password = user_input[CONF_PASSWORD]
@@ -703,7 +707,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
                     await eufy.async_reauthenticate(password, take_over=take_over)
             except LoginChallengeError as err:
                 step = _challenge_step(err)
-                if step is None:
+                if step is None or self._removed:  # a closed dialog cannot be answered
                     return errors.flow_error_key(err)
                 held = True
                 self._pending = runtime.PendingVerification.for_challenge(

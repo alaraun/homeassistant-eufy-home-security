@@ -12,8 +12,8 @@ detection's own time, a refreshed recording's start, a live capture's arrival. `
 is the detection (``person``, ``motion``, ...), ``event`` for a refreshed or unclassified
 event, ``live`` or ``preset_<n>``. A detection's trigger frame overwrites its thumbnail.
 The ``eufy_home_security/history_folder`` websocket command answers a camera entity's
-``<camera name>`` (``camera_folder``), so the bundled card lists the folder written to; it needs read
-permission on the camera.
+``<camera name>`` (``camera_folder``), so the bundled card lists the folder written to; it
+needs read permission on the camera.
 
 Videos sit beside the stills under the same name with ``.mp4``: a HomeBase recording
 (``recordings.py``) takes the stamp and kind of its detection's still, so a browser
