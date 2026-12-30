@@ -2151,13 +2151,13 @@ async def test_an_unloaded_entry_leaves_no_online_listener(
     clouds: dict[str, FakeCloud],
     accounts: list[RecordingMqttAccount],
 ) -> None:
-    """The lock and its battery sensor listen on the online signal while loaded and not
-    after the unload."""
+    """The lock, its battery, Person name and Lock event listen on the online signal
+    while loaded and not after the unload."""
     del accounts
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
     entry = await set_up_account(hass, hass_storage, clouds, cloud)
     signal = detections.lock_online_signal(entry.entry_id, LOCK_SN)
-    assert len(hass.data.get(DATA_DISPATCHER, {}).get(signal, {})) == 2
+    assert len(hass.data.get(DATA_DISPATCHER, {}).get(signal, {})) == 4
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

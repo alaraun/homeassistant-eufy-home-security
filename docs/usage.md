@@ -272,6 +272,17 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   reply; trying again does not help.
 - Unloading or reloading the account entry stops a waiting command; the call then ends
   with an error, and whether the lock moved shows with its next report.
+- **Person name** of each lock: who last operated it. The sensor shows the library's
+  ``person_name`` from the lock or unlock push when one was lifted, else the source
+  (fingerprint, passcode, keypad, app, manual, auto lock, temporary passcode). A lock
+  push often names the user in ``nick_name``; the library lifts that field only for an
+  identified-person detection, so until it lifts the lock user the sensor shows the
+  source for those pushes.
+  Attributes: ``action`` (``locked`` or ``unlocked``), ``source`` when the event type
+  names one, ``person_name`` when the push has one, and ``triggered_at``. Unknown until
+  the first such push after a start. A **Lock** event fires ``locked`` or ``unlocked``
+  on the same push, with the same attributes. Declared from the eufy app and the lock
+  push, not tested on hardware.
 - Locked, unlocked, locking, unlocking and jammed as the lock reports them; passage mode
   shows unlocked, privacy mode locked, a bolt stopped between its positions jammed.
   Uncalibrated, calibrating and nothing reported yet show unknown. The attributes

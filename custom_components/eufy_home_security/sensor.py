@@ -7,7 +7,9 @@ number means, and this module owns only which Home Assistant entity shows it.
 A MiniBase Chime the library does not write (``chimes.py``) shows its ringtone (an enum
 of the ``tone_<n>`` options) and its volume here. A lock no station of the entry serves
 (``mqtt_locks``) shows its battery level from the library's client
-(``EufySecurity.lock_battery``).
+(``EufySecurity.lock_battery``). Each lock also shows who last operated it
+(``lock_ops.py``): the user name from the lock's push, or the source when the push
+names no user.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from eufy_home_security import (
     DeviceOnlineChanged,
     LockBatteryChanged,
     MediumState,
+    SecurityEvent,
     StationState,
     StorageMedium,
     SubDeviceState,
@@ -56,8 +59,12 @@ from eufy_home_security import (
 )
 from eufy_home_security.devices import SettingKind, Support
 
-from . import chimes, detections
+from . import chimes, detections, lock_ops
 from .const import (
+    ATTR_LOCK_ACTION,
+    ATTR_LOCK_SOURCE,
+    ATTR_PERSON_NAME,
+    ATTR_TRIGGERED_AT,
     ATTR_VALUE,
     BATTERY_KEY,
     BATTERY_TEMPERATURE_KEY,
@@ -80,6 +87,7 @@ from .const import (
     EMMC_WEAR_KEY,
     FIRMWARE_KEY,
     MODEL_KEY,
+    PERSON_NAME_KEY,
     RECORDED_EVENTS_KEY,
     SIGNAL_STRENGTH_KEY,
     SOLAR_INTENSITY_KEY,
@@ -88,6 +96,7 @@ from .const import (
 from .coordinator import StationCoordinator
 from .entity import (
     EufyDeviceEntity,
+    EufyPushAvailability,
     EufySettingEntity,
     async_add_when_reported,
     async_free_entities,
@@ -490,6 +499,10 @@ async def async_setup_entry(
                 (serial, EufyStationLessLockBattery(entry, serial))
                 for serial in entry.runtime_data.mqtt_locks
                 if eufy.has_battery(serial) is not False
+            ]
+            + [
+                (serial, EufyStationLessLockPersonName(entry, serial))
+                for serial in entry.runtime_data.mqtt_locks
             ],
         )
     )
@@ -521,6 +534,8 @@ async def async_setup_entry(
                 is not Support.UNKNOWN
             ):
                 entities.append(EufyBatteryVoltageSensor(coordinator, device_sn))
+            if detections.has_lock(device_sn, device.product_code):
+                entities.append(EufyLockPersonNameSensor(coordinator, device_sn))
         entities.extend(
             EufyDetectionDeliverySensor(coordinator, serial)
             for serial, kind in detections.paired_device_kinds(coordinator.station).items()
@@ -635,6 +650,137 @@ class EufyStationLessLockBattery(SensorEntity):
     def _async_on_battery(self, event: LockBatteryChanged) -> None:
         """Show the level the library took; ``EufySecurity.lock_battery`` already holds it."""
         del event
+        self.async_write_ha_state()
+
+
+def _lock_operation_attributes(event: SecurityEvent) -> dict[str, str]:
+    """The allow-listed attributes of one lock operation."""
+    attributes: dict[str, str] = {}
+    when = detections.triggered_at(event)
+    if when is not None:
+        attributes[ATTR_TRIGGERED_AT] = when
+    action = lock_ops.lock_action(event)
+    if action is not None:
+        attributes[ATTR_LOCK_ACTION] = action
+    source = lock_ops.lock_source(event)
+    if source is not None:
+        attributes[ATTR_LOCK_SOURCE] = source
+    name = lock_ops.lock_user_name(event)
+    if name is not None:
+        attributes[ATTR_PERSON_NAME] = name
+    return attributes
+
+
+class EufyLockPersonNameSensor(EufyPushAvailability, EufyDeviceEntity, SensorEntity):
+    """Who last operated a lock of a built station.
+
+    The state is the user name from the lock's push, or the source label when the
+    push names no user. Unknown until the first lock or unlock push. Attributes
+    carry the action, the source and the push's own time.
+    """
+
+    _attr_translation_key = PERSON_NAME_KEY
+    _attr_should_poll = False
+
+    def __init__(self, coordinator: StationCoordinator, serial: str) -> None:
+        super().__init__(
+            coordinator,
+            None if serial == coordinator.station.serial else serial,
+            PERSON_NAME_KEY,
+        )
+        self._serial = serial
+        self._attr_native_value: str | None = None
+        self._operation_attributes: dict[str, str] = {}
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        return self._attr_native_value
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, str] | None:
+        return self._operation_attributes or None
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.device_signal(self.coordinator.config_entry.entry_id, self._serial),
+                self._async_on_security_event,
+            )
+        )
+
+    @callback
+    def _async_on_security_event(self, event: SecurityEvent) -> None:
+        if not lock_ops.is_lock_operation(event):
+            return
+        self._attr_native_value = lock_ops.person_name_state(event)
+        self._operation_attributes = _lock_operation_attributes(event)
+        self.async_write_ha_state()
+
+
+class EufyStationLessLockPersonName(SensorEntity):
+    """Who last operated a lock no station of the entry serves."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = PERSON_NAME_KEY
+
+    def __init__(self, entry: EufyConfigEntry, serial: str) -> None:
+        self._config_entry = entry
+        self._serial = serial
+        self._attr_unique_id = entity_unique_id(serial, PERSON_NAME_KEY)
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+        self._attr_native_value: str | None = None
+        self._operation_attributes: dict[str, str] = {}
+
+    @property
+    @override
+    def available(self) -> bool:
+        return not listed_offline(self._config_entry, self._serial)
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        return self._attr_native_value
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, str] | None:
+        return self._operation_attributes or None
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_operation_signal(self._config_entry.entry_id, self._serial),
+                self._async_on_security_event,
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_online_signal(self._config_entry.entry_id, self._serial),
+                self._async_on_online,
+            )
+        )
+
+    @callback
+    def _async_on_online(self, event: DeviceOnlineChanged) -> None:
+        del event
+        self.async_write_ha_state()
+
+    @callback
+    def _async_on_security_event(self, event: SecurityEvent) -> None:
+        if not lock_ops.is_lock_operation(event):
+            return
+        self._attr_native_value = lock_ops.person_name_state(event)
+        self._operation_attributes = _lock_operation_attributes(event)
         self.async_write_ha_state()
 
 
