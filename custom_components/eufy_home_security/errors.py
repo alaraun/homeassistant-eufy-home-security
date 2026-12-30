@@ -554,7 +554,8 @@ def setting_device_unavailable(target: str) -> HomeAssistantError:
 
     ``Station.channel_for`` raises ``UnsupportedError`` when eufy's latest device list
     does not pair the device to this station (until the reload it schedules) or its
-    cloud record names no channel. The device keeps its entities (the catalog
+    cloud record names no channel; a write to a channel its command cannot carry raises
+    ``DeviceChannelError``. The device keeps its entities (the catalog
     resolves them from the serial), so a user can press one of its controls and gets
     this sentence, not a traceback. ``target`` is the entity's translated name, never
     a serial; the library's message is kept only as the cause.

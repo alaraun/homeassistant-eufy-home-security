@@ -896,6 +896,7 @@ async def test_a_table_refused_for_the_account_answers_account_rejected_with_the
 
 
 @pytest.mark.usefixtures("away_table")
+@pytest.mark.parametrize("missing", [SENSOR_SN, SYNTHETIC.camera_sn])
 async def test_a_table_refused_for_a_device_the_station_does_not_report_names_it(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -903,23 +904,30 @@ async def test_a_table_refused_for_a_device_the_station_does_not_report_names_it
     fake_cloud: FakeCloud,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    missing: str,
 ) -> None:
-    """The library's text has the sensor's channel only: the message starts with its HA
-    name, no serial; nothing is sent."""
+    """The library's text has a channel only: the message starts with the HA name of the
+    missing sensor, or of the changed camera whose own actions are not reported; no serial;
+    nothing is sent."""
     add_motion_sensor(fake_station, fake_cloud)
+    away = [_CAMERA_ACTION_AWAY, "alarm_delay_away", "leaving_delay_away"]
+    fake_station.params[1].update({setting_param(key): "0" for key in away})
     entry = await set_up_warm(hass, seed_warm_cache)
     client = await hass_ws_client(hass)
     revision = (await _payload(client, hass))["revision"]
-    sensor = dr.async_get(hass).async_get(_device_id(hass, SENSOR_SN))
-    assert sensor is not None
-    del fake_station.params[1]
+    device = dr.async_get(hass).async_get(_device_id(hass, missing))
+    assert device is not None
+    if missing == SENSOR_SN:
+        del fake_station.params[1]
+    else:
+        del fake_station.params[0][setting_param(_CAMERA_ACTION_AWAY)]
 
     reply = await _set_table(client, hass, revision)
 
     assert reply["error"]["code"] == "not_applied"
-    assert reply["error"]["message"].startswith(f"{sensor.name}: ")
-    assert SENSOR_SN not in json.dumps(reply)
-    assert redact_serial(SENSOR_SN) not in json.dumps(reply)
+    assert reply["error"]["message"].startswith(f"{device.name}: ")
+    assert missing not in json.dumps(reply)
+    assert redact_serial(missing) not in json.dumps(reply)
     assert fake_station.mode_tables_received == []
     assert await hass.config_entries.async_unload(entry.entry_id)
 

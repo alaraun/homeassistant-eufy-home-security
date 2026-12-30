@@ -975,15 +975,21 @@ async def _ws_mode_table_set(
                 return None
             return {serials.mode_serial(device_id): v for device_id, v in values.items()}
 
-        await target.station.async_set_mode_actions(
-            mode,
-            by_serial(msg[ATTR_ACTIONS]) or {},
-            entry_s=msg.get(ATTR_ENTRY_S),
-            exit_s=msg.get(ATTR_EXIT_S),
-            entry_devices=by_serial(msg.get(ATTR_ENTRY_DEVICES)),
-            exit_devices=by_serial(msg.get(ATTR_EXIT_DEVICES)),
-            expect_revision=msg[ATTR_EXPECT_REVISION],
-        )
+        actions = by_serial(msg[ATTR_ACTIONS]) or {}
+        try:
+            await target.station.async_set_mode_actions(
+                mode,
+                actions,
+                entry_s=msg.get(ATTR_ENTRY_S),
+                exit_s=msg.get(ATTR_EXIT_S),
+                entry_devices=by_serial(msg.get(ATTR_ENTRY_DEVICES)),
+                exit_devices=by_serial(msg.get(ATTR_EXIT_DEVICES)),
+                expect_revision=msg[ATTR_EXPECT_REVISION],
+            )
+        except CurrentValueUnknownError as err:
+            # Without serials it is about one of the devices being changed.
+            err.device_sns = err.device_sns or tuple(actions)
+            raise
         return payload(hass, target)
 
     await _answer(hass, connection, msg, handler)
