@@ -352,6 +352,9 @@ EXC_GUARD_MODE_COMMAND_UNSUPPORTED: Final = "guard_mode_command_unsupported"
 # A setting write the station answered but did not apply. The entity keeps
 # the last value it read, so nothing shows a value the station never took.
 EXC_SETTING_NOT_APPLIED: Final = "setting_not_applied"
+# A write that changes one part of a value whose current state the device does not report
+# (``CurrentValueUnknownError``); nothing was sent.
+EXC_SETTING_VALUE_UNKNOWN: Final = "setting_value_unknown"
 EXC_SETTING_REJECTED: Final = "setting_rejected"
 EXC_SETTING_COMMAND_UNSUPPORTED: Final = "setting_command_unsupported"
 # An arm or write the station refused for the account it was sent under (-104).
@@ -888,8 +891,10 @@ EXC_MODE_ACTIONS_UNSUPPORTED: Final = "mode_actions_unsupported"
 EXC_MODE_ACTIONS_STATION_UNSUPPORTED: Final = "mode_actions_station_unsupported"
 # Flags that clash in one write (``ValueError``: its reason); nothing was sent.
 EXC_MODE_ACTIONS_INVALID: Final = "mode_actions_invalid"
-# A fresh read or read-back that does not show the device or the write
-# (``CommandNotAppliedError``: its reason); sent or not.
+# A fresh read that lacks a device or its current actions (``CurrentValueUnknownError``:
+# its reason); nothing was sent.
+EXC_MODE_ACTIONS_VALUE_UNKNOWN: Final = "mode_actions_value_unknown"
+# A read-back that does not show the write (``CommandNotAppliedError``: its reason).
 EXC_MODE_ACTIONS_NOT_APPLIED: Final = "mode_actions_not_applied"
 # The station refused the table write (its code).
 EXC_MODE_ACTIONS_REJECTED: Final = "mode_actions_rejected"

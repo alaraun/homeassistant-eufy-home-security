@@ -635,6 +635,9 @@
     "setting_not_applied": {
       "message": "{station} took the change to {target} but did not apply it. The entity shows the value {station} last reported; check that the device is online and try again."
     },
+    "setting_value_unknown": {
+      "message": "Nothing was sent to {station} because the current value of {target} is not known, and the change has to keep part of it. Check that the device is online and try again."
+    },
     "setting_rejected": {
       "message": "{station} refused the change to {target}. The entity shows the value {station} last reported."
     },
@@ -910,6 +913,9 @@
     },
     "mode_actions_invalid": {
       "message": "These actions cannot be set together, so nothing was sent: {reason}"
+    },
+    "mode_actions_value_unknown": {
+      "message": "Nothing was sent to {station}: {reason}. Check that the device is online and try again."
     },
     "mode_actions_not_applied": {
       "message": "{station} does not show the change: {reason}. Check that the device is online and try again."

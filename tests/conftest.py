@@ -708,7 +708,10 @@ def station_event(
 
 
 def alarm_changed(
-    alarming: bool = True, stop_source: AlarmStopSource | None = None
+    alarming: bool = True,
+    stop_source: AlarmStopSource | None = None,
+    *,
+    authenticated: bool = True,
 ) -> AlarmChanged:
     """The library's ``AlarmChanged``, as the P2P tone frames make it.
 
@@ -724,6 +727,7 @@ def alarm_changed(
             channel=1,
             event_type=3,
             duration_s=30,
+            authenticated=authenticated,
         )
     return AlarmChanged(
         station_sn=SYNTHETIC.station_sn,
@@ -733,4 +737,5 @@ def alarm_changed(
         event_type=int(stop_source) if stop_source is not None else 0,
         duration_s=0,
         stop_source=stop_source,
+        authenticated=authenticated,
     )

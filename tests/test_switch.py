@@ -54,7 +54,7 @@ _AUDIO_RECORDING: Final = "audio_recording_on_off"
 
 _CAMERA_CHANNEL: Final = 0
 _STATION_CHANNEL: Final = 255
-_NOT_APPLIED: Final = "setting_not_applied"
+_VALUE_UNKNOWN: Final = "setting_value_unknown"
 _UNCONFIRMED: Final = "setting_unconfirmed"
 
 
@@ -411,7 +411,7 @@ async def test_a_flags_member_write_without_a_reported_mask_sends_nothing(
     with pytest.raises(HomeAssistantError) as raised:
         await set_switch(hass, pet_id, True)
 
-    assert raised.value.translation_key == _NOT_APPLIED
+    assert raised.value.translation_key == _VALUE_UNKNOWN
     assert all(r.get("cmd") != param for r in fake_station.received[sent:])
 
     assert await hass.config_entries.async_unload(entry.entry_id)

@@ -789,18 +789,24 @@ async def test_alarm_phases_map_to_alarm_event_types(
             ),
             "alarm_delay",
         ),
+        (lambda: alarm_changed(authenticated=False), "alarm_triggered"),
+        (lambda: alarm_changed(False, authenticated=False), "alarm_stopped"),
+        (
+            lambda: alarm_changed(False, AlarmStopSource.APP, authenticated=False),
+            "alarm_stopped",
+        ),
     ],
-    ids=["ecb_trigger", "ecb_delay"],
+    ids=["ecb_trigger", "ecb_delay", "alarm_start", "tone_end", "app_stop"],
 )
-async def test_an_unauthenticated_alarm_trigger_or_delay_fires_the_alarm_event_marked_unauthenticated(
+async def test_an_unauthenticated_alarm_event_fires_marked_unauthenticated(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
-    event: Callable[[], SecurityEvent],
+    event: Callable[[], SecurityEvent | AlarmChanged],
     event_type: str,
 ) -> None:
-    """An ECB trigger or delay fires the alarm event, marked so automations can refuse it."""
+    """It is marked so automations can tell; a start or an end is never left out."""
     entry = await set_up_warm(hass, seed_warm_cache)
     events = async_capture_events(hass, EVENT_EUFY_HOME_SECURITY)
 

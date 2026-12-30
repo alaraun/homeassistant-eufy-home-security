@@ -220,6 +220,7 @@ a standalone camera's, names the station once ("Porch Cam refused the change to 
 | Error | Meaning | Entity shows |
 |---|---|---|
 | "{station} took the change to {target} but did not apply it." | the station acknowledged the write and did not act on it; check that the device is online and try again | the value last reported |
+| "Nothing was sent to {station} because the current value of {target} is not known, ..." | the setting shares its value with others, and the device did not report the current one, so the change could have overwritten them; check that the device is online and try again | the value last reported |
 | "{station} refused the change to {target}." | the station refused the value | the value last reported |
 | "{station} answered that the device does not support changing {target}." | the station answered that the device does not support the change | the value last reported |
 | setting unconfirmed | no answer in time; the write may still apply | unknown until the next update (a control the device never reports back: until you set it again) |
