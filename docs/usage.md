@@ -867,7 +867,8 @@ can be played or saved:
 - **Play** streams the recording to the viewer and saves nothing. Home Assistant
   repackages the recording's video and sound into HLS in memory (no re-encoding,
   nothing written to disk), which the card plays with Home Assistant's own player and
-  Safari plays natively. The recording arrives as fast as the HomeBase sends it; the picture starts
+  Safari plays natively. A recording of up to 96 MB arrives as fast as the HomeBase
+  sends it, a larger one or one of unknown size at its own pace; the picture starts
   once its first piece (two to four seconds of video, up to the next keyframe) has
   arrived, from the beginning, and runs to the last frame. Seeking works within what
   has arrived; after the end the recording stays available for seeking back while

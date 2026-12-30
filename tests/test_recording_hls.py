@@ -962,6 +962,7 @@ def test_the_playlist_starts_at_the_beginning_and_ends_with_endlist() -> None:
         "#EXT-X-VERSION:7",
         "#EXT-X-TARGETDURATION:3",
         "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-SERVER-CONTROL:HOLD-BACK=86400",
         "#EXT-X-START:TIME-OFFSET=0,PRECISE=YES",
         "#EXT-X-INDEPENDENT-SEGMENTS",
         '#EXT-X-MAP:URI="init0.mp4"',

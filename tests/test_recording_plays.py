@@ -378,24 +378,37 @@ async def test_the_url_comes_with_the_first_segment_and_complete_after_the_last(
     assert _remux_threads() == []
 
 
-async def test_a_play_asks_the_library_to_wait_for_a_session_and_not_pace_the_recording(
+@pytest.mark.parametrize(
+    ("folder_size", "paced"),
+    [
+        (None, True),
+        (1, False),
+        (recording_plays.PLAY_MAX_BYTES, False),
+        (recording_plays.PLAY_MAX_BYTES + 1, True),
+    ],
+)
+async def test_a_play_asks_the_library_to_wait_for_a_session_and_pace_only_large_recordings(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
+    folder_size: int | None,
+    paced: bool,
 ) -> None:
-    """``wait`` on, ``realtime`` off and an ``on_section``, for the listed row; a clip
-    shorter than one segment still plays: one segment, then ``complete``."""
+    """``wait`` on, ``realtime`` only for a large recording or one of unknown size, and
+    an ``on_section``, for the listed row; a clip shorter than one segment still plays:
+    one segment, then ``complete``."""
     player = Player(chunks=_writes(_clip(1.4))).install(monkeypatch)
     entry = await _set_up(hass, seed_warm_cache, fake_station)
+    fake_station.rows[0]["folder_size"] = folder_size
     client = await hass_ws_client(hass)
 
     reply = await _play(client, _camera(hass), await _ref(client, _camera(hass)))
 
     assert reply["success"], reply
-    assert player.calls == [(fake_station.rows[0]["record_id"], True, False, True)]
+    assert player.calls == [(fake_station.rows[0]["record_id"], True, paced, True)]
     assert (await _next(client))["event"] == {"end": "complete", "duration": 1.4}
     await _unload(hass, entry)
 

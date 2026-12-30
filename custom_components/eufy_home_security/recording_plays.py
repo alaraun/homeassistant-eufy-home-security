@@ -82,13 +82,6 @@ PLAY_KEEP_SECONDS: Final = 1800.0
 PLAYLIST_WAIT_SECONDS: Final = 15.0
 # Media one play holds; past it the oldest segments go.
 PLAY_MAX_BYTES: Final = 96 * 1024 * 1024
-# The library writes the recording as fast as the station sends it (faster than it
-# plays), so the segments, and with them the picture, come sooner and the play ends
-# sooner. The playlist starts the viewer at its beginning
-# (EXT-X-START:TIME-OFFSET=0), and hls.js speeds a live playlist up only within about
-# one target duration of its live edge, so a viewer at the beginning plays at normal
-# speed while the playlist runs ahead.
-PLAY_REALTIME: Final = False
 RECORDING_URL: Final = "/api/eufy_home_security/recording/{token}/{name}"
 RECORDING_VIEW_NAME: Final = f"api:{DOMAIN}:recording_hls"
 _PLAYLIST: Final = "playlist.m3u8"
@@ -152,6 +145,13 @@ class _Served:
 
 
 _SERVED: HassKey[_Served] = HassKey(f"{DOMAIN}_recording_plays")
+
+
+def _paced(row: HistoryRecord) -> bool:
+    """Whether the library keeps the recording's own pace. One that fits in
+    ``PLAY_MAX_BYTES`` comes as fast as the station sends it; a larger one, or one of
+    unknown size, would lose segments its viewer has not reached."""
+    return row.size_bytes is None or row.size_bytes > PLAY_MAX_BYTES
 
 
 def _served(hass: HomeAssistant) -> _Served:
@@ -274,7 +274,7 @@ class RecordingPlays:
 
         try:
             clip = await camera.station.async_play_recording(
-                play.row, write, realtime=PLAY_REALTIME, on_section=on_section
+                play.row, write, realtime=_paced(play.row), on_section=on_section
             )
         except asyncio.CancelledError:
             if not play.cancelled:
