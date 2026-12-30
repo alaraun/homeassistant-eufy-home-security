@@ -117,7 +117,7 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
     The event history keeps 7 days, and the form's
     description names the folder it is written to. Event videos are off by default
     (storage); the recording length is 30 s, HA's own camera.record default. The
-    WebRTC stations are off by default: experimental, not tested on hardware.
+    WebRTC stations are off by default: parts of them are not tested on hardware.
     """
     entry = await set_up_warm(hass, seed_warm_cache)
 
@@ -218,7 +218,7 @@ async def test_the_options_form_offers_its_options_with_their_defaults(
     assert videos.default() is False, "event videos take storage: opt-in only"
     assert length.default() == DEFAULT_RECORD_LENGTH_SECONDS == 30
     assert sessions.default() == DEFAULT_STATION_SESSIONS
-    assert webrtc_stations.default() is False, "the WebRTC stations are experimental: opt-in only"
+    assert webrtc_stations.default() is False, "the WebRTC stations are opt-in only"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

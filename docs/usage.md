@@ -27,7 +27,7 @@ sit in nine collapsible sections.
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
 | Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
-| WebRTC stations (experimental) | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, and live view, one camera per station at a time; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. Users report live view behind a HomeBase Professional S1 working, one user behind an NVR S4; the rest is not tested on hardware. See [WebRTC stations](#webrtc-stations) |
+| WebRTC stations | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, and live view, one camera per station at a time; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. Users report a HomeBase Professional S1 working, live view included; what is still experimental is listed under [WebRTC stations](#webrtc-stations) |
 
 **Recording length** and **Sessions per HomeBase** apply at once. Any other change
 reloads the integration.
@@ -1134,12 +1134,22 @@ hardware.
 
 ## WebRTC stations
 
-Experimental: declared from the eufy app. Users report a HomeBase Professional S1 working
-(camera state, detections, settings and live view), and one user live view behind a
-Network Video Recorder S4 (T8N00); the other stations and devices are not tested on
-hardware. The [live view behind a HomeBase 3 or
-Mini](#live-view-over-webrtc-behind-a-homebase) is confirmed by users of two doorbell
-models. Sound and Talk over WebRTC are not tested on hardware.
+Reported working by users:
+
+- a HomeBase Professional S1: camera state, detections, settings, and live view of nine
+  camera models. One user's views often lagged, and some showed no picture.
+- the [live view behind a HomeBase 3](#live-view-over-webrtc-behind-a-homebase) of a Video
+  Doorbell S4 (T8215) and C31 (T8223).
+
+Still experimental, declared from the eufy app and not tested on hardware:
+
+- arming over WebRTC, sound and Talk;
+- a camera, doorbell or lock on its own;
+- an NVR (one user got live view from a Network Video Recorder S4, T8N00), the Network
+  Video Recorder E5 (T7000) and the MindBase (T8040);
+- live view behind a HomeBase Mini, and of other models behind a HomeBase 3.
+
+How it works:
 
 - The eufy app reaches some stations only over WebRTC: the HomeBase Professional S1
   (T9000), the Network Video Recorder S4 (T8N00) and E5 (T7000) and the MindBase
@@ -1150,7 +1160,7 @@ models. Sound and Talk over WebRTC are not tested on hardware.
   from firmware 3.4.0.0 unless the 7th character of its serial is 2, and the Smart Lock
   E38 (T8532) and S4 Max (T85M1) from firmware 2.0.0.0. With the option **Stations and
   live view over WebRTC** off (the default), such a device and the devices paired to it
-  are left out, and the repair **eufy device needs an experimental option** names them.
+  are left out, and the repair **eufy device needs the WebRTC option** names them.
   A Smart Lock E38 (T8532) or S4 Max (T85M1) on its own keeps lock and unlock over
   eufy's MQTT broker ([Locks](#locks)); only its camera, settings and events are left
   out.
