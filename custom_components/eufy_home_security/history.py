@@ -31,7 +31,10 @@ name's moment plus the section's offset into the recording.
   second.
 - **Retention.** History files dated before the kept days are deleted at setup and
   once a day, by the date in their name, and ``.part`` files left over a day; a camera
-  folder left empty is removed. Other files are never touched.
+  folder left empty is removed. Other files are never touched. All accounts write under
+  one folder: a camera folder's days are the longest of the accounts with a camera of that
+  name, loaded or not, and a folder no account claims goes by the longest of all
+  (``folder_days``).
 - **Persistence.** In a container ``/media`` is only kept when it is mounted from the
   host. ``media_is_persistent`` reads the container's mount table, and setup raises a
   repair issue naming the path when history is on and nothing is mounted there.
@@ -45,7 +48,7 @@ import logging
 import os
 import re
 import tempfile
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -53,10 +56,12 @@ from typing import IO, TYPE_CHECKING, Any, Final
 
 import probatio as vol
 from homeassistant.components import websocket_api
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
@@ -68,12 +73,19 @@ from eufy_home_security import (
     MediaClip,
     SectionCallback,
     VideoCodec,
+    entity_unique_id,
     redact_serial,
 )
 
 from . import snapshots
 from .camera_target import CameraTargetError, get_camera_target
-from .const import CLIP_REMUX_TIMEOUT_SECONDS, DOMAIN
+from .const import (
+    CAMERA_KEY,
+    CLIP_REMUX_TIMEOUT_SECONDS,
+    CONF_EVENT_HISTORY_DAYS,
+    DEFAULT_EVENT_HISTORY_DAYS,
+    DOMAIN,
+)
 
 if TYPE_CHECKING:
     from .runtime import EufyConfigEntry
@@ -206,6 +218,45 @@ def camera_name(hass: HomeAssistant, entry_id: str, device_sn: str) -> str:
     return device.name_by_user or device.name or _FALLBACK_NAME
 
 
+def _tailed(folder: str, device_sn: str) -> str:
+    """``folder`` with ``_<last 4 of serial>``, for a camera whose name collides."""
+    tail = safe_name(device_sn[-4:])
+    return f"{folder[: _NAME_MAX - len(tail) - 1].rstrip('_')}_{tail}"
+
+
+def kept_days(options: Mapping[str, Any]) -> int:
+    """How many days an entry with ``options`` keeps; 0 turns its history off."""
+    return int(options.get(CONF_EVENT_HISTORY_DAYS, DEFAULT_EVENT_HISTORY_DAYS))
+
+
+def folder_days(hass: HomeAssistant) -> tuple[dict[str, int], int]:
+    """The days each claimed camera folder is kept, and those of any other folder.
+
+    An entry with its history on claims, for each camera it has a device of, the folder
+    its name gives, plain and with the serial's tail; the longest days of a folder's
+    entries count. Any other folder (a renamed or removed camera's) goes by the longest
+    days of all entries. From the registries, so an entry that is not loaded counts. A
+    camera two entries have a device of has one camera entity, of the entry serving it.
+    """
+    devices, entities = dr.async_get(hass), er.async_get(hass)
+    claimed: dict[str, int] = {}
+    longest = 0
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if (days := kept_days(entry.options)) <= 0:
+            continue
+        longest = max(longest, days)
+        for device in dr.async_entries_for_config_entry(devices, entry.entry_id):
+            for domain, serial in device.identifiers:
+                if domain != DOMAIN or not entities.async_get_entity_id(
+                    CAMERA_DOMAIN, DOMAIN, entity_unique_id(serial, CAMERA_KEY)
+                ):
+                    continue
+                folder = safe_name(camera_name(hass, entry.entry_id, serial))
+                for name in (folder, _tailed(folder, serial)):
+                    claimed[name] = max(claimed.get(name, 0), days)
+    return claimed, longest
+
+
 class EventHistory:
     """One config entry's still and clip files, written through and pruned by age."""
 
@@ -258,8 +309,7 @@ class EventHistory:
             for serial in self._cameras
         ):
             return folder
-        tail = safe_name(device_sn[-4:])
-        return f"{folder[: _NAME_MAX - len(tail) - 1].rstrip('_')}_{tail}"
+        return _tailed(folder, device_sn)
 
     def oldest_kept(self) -> date:
         """The first day the retention keeps."""
@@ -439,14 +489,18 @@ class EventHistory:
 
     @callback
     def _async_schedule_prune(self) -> None:
-        oldest = dt_util.now().date() - timedelta(days=self._days - 1)
+        claimed, longest = folder_days(self._hass)
+        tomorrow = dt_util.now().date() + timedelta(days=1)
+        folders = {name: tomorrow - timedelta(days=days) for name, days in claimed.items()}
         self._entry.async_create_background_task(
-            self._hass, self._async_prune(oldest), name=f"{DOMAIN} history prune"
+            self._hass,
+            self._async_prune(tomorrow - timedelta(days=longest), folders),
+            name=f"{DOMAIN} history prune",
         )
 
-    async def _async_prune(self, oldest: date) -> None:
+    async def _async_prune(self, oldest: date, folders: Mapping[str, date]) -> None:
         try:
-            await self._hass.async_add_executor_job(prune, self._root, oldest)
+            await self._hass.async_add_executor_job(prune, self._root, oldest, folders)
         except OSError as err:
             _LOGGER.warning("Could not prune the event history under %s: %s", self._root, err)
 
@@ -578,11 +632,12 @@ def _write(path: Path, image: bytes) -> None:
         raise
 
 
-def prune(root: Path, oldest: date) -> int:
-    """Delete history files dated before ``oldest``; returns how many.
+def prune(root: Path, oldest: date, folders: Mapping[str, date] | None = None) -> int:
+    """Delete history files dated before the first day kept: the one ``folders`` gives
+    their camera folder, else ``oldest``; returns how many.
 
     Only ``<stamp>_<name>_<kind>.jpg|.mp4`` files go, by the date in their name, temp
-    files last changed before ``oldest`` and clip ``.part`` files over a day old; a
+    files last changed before that day and clip ``.part`` files over a day old; a
     camera folder is removed once empty.
     """
     removed = 0
@@ -591,14 +646,15 @@ def prune(root: Path, oldest: date) -> int:
     for camera in root.iterdir():
         if not camera.is_dir():
             continue
+        first_kept = (folders or {}).get(camera.name, oldest)
         for item in camera.iterdir():
-            if item.is_file() and _expired(item, oldest):
+            if item.is_file() and _expired(item, first_kept):
                 item.unlink(missing_ok=True)
                 removed += 1
         with contextlib.suppress(OSError):
             camera.rmdir()
     if removed:
-        _LOGGER.debug("Event history: %d file(s) older than %s removed", removed, oldest)
+        _LOGGER.debug("Event history: %d file(s) past their kept days removed", removed)
     return removed
 
 

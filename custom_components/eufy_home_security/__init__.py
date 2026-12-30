@@ -73,14 +73,12 @@ from .const import (
     CHARGING_KEY,
     CONF_CAMERA_IMAGE,
     CONF_CLOUD_PUSH,
-    CONF_EVENT_HISTORY_DAYS,
     CONF_EVENT_VIDEOS,
     CONF_FULL_RESOLUTION_CAPTURE,
     CONF_LIVE_SNAPSHOT,
     CONF_REFRESH_KEYFRAME,
     CONF_SCAN_REGIONS,
     CONF_WEBRTC_STATIONS,
-    DEFAULT_EVENT_HISTORY_DAYS,
     DEFAULT_PRESET_KEY,
     DEFAULT_REFRESH_KEYFRAME,
     DOMAIN,
@@ -515,7 +513,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     event_history = history.EventHistory(
         hass,
         entry,
-        days=int(entry.options.get(CONF_EVENT_HISTORY_DAYS, DEFAULT_EVENT_HISTORY_DAYS)),
+        days=history.kept_days(entry.options),
         # The devices camera.py adds a camera entity for.
         cameras=(
             device_sn

@@ -777,14 +777,18 @@ media → eufy_home_security**, and so are event videos and recorded clips:
 - `<camera>`: the camera's name in Home Assistant, made file-safe. Two cameras of one
   account whose names come out the same each get `_` and the last 4 characters of
   their serial (`Front_1234`); the camera card asks for that folder (websocket
-  `eufy_home_security/history_folder`, `{entity_id}`, answers `{folder}`).
+  `eufy_home_security/history_folder`, `{entity_id}`, answers `{folder}`). Cameras of two
+  accounts with the same name share one folder.
 - `<kind>`: `motion`, `person`, `identified_person`, `stranger`, `pet`, `vehicle`,
   `event`, `live` or `preset_<n>`.
 - A detection keeps one image, its best: the HD image replaces the thumbnail. A camera
   without a HomeBase also keeps its event thumbnail beside the live picture, as
   `<kind>_thumbnail` (for example `person_thumbnail`): the two show different moments.
 - About 1 MB per image; 100 detections a day for 7 days is about 700 MB per camera.
-- Files older than the kept days are deleted once a day, images and videos alike.
+- Files older than the kept days are deleted once a day, images and videos alike. With
+  several accounts each camera's folder goes by its own account's days, a shared folder
+  by the longer of the two. The folder of a renamed or removed camera goes by the longest
+  days of all accounts.
 - **Home Assistant Container** keeps `/media` only when a host directory is mounted
   there. Without one a repair issue says so. Mount one and recreate the container:
 
