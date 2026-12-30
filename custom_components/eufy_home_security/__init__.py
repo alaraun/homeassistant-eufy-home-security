@@ -341,7 +341,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
 
     async def _async_close() -> None:
         """End the push start first, so no listener starts after the close; stop the
-        locks' MQTT account; then close."""
+        locks' MQTT account; then close.
+
+        Home Assistant waits ten seconds for this and removes the entry regardless, so a
+        slower close forgets the account again after its save."""
         for task in push_start:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -349,6 +352,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         while lock_mqtt:
             await runtime.async_stop_lock_mqtt(lock_mqtt.pop())
         await eufy.async_close()
+        await runtime.async_forget_unused_account(hass, entry.data[CONF_EMAIL])
 
     # Unload callbacks also run when setup fails part way.
     entry.async_on_unload(_async_close)
