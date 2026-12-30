@@ -5,7 +5,7 @@
 // every write is staged under one ✕ / Set in the title line, and alarm-affecting writes (as the payload marks them)
 // are listed for a confirm first. While the alarm sounds, Disarm and Stop alarm act at once.
 
-const CARD_VERSION = '2026.12.18-1';
+const CARD_VERSION = '2026.12.30-1';
 
 const DOMAIN = 'eufy_home_security';
 const WS = {
@@ -195,8 +195,8 @@ class EufyHomebaseCard extends HTMLElement {
     this._hass = h;
     if (!prev) { this._render(); this._load(); return; }
     if (this._hb && prev.entities !== h.entities && this._entKey() !== this._ek) this._loadLayout();
-    this._settle();
-    if (this._stateKey() !== this._sk || this._pend.size) this._render();
+    const settled = this._settle();
+    if (settled || this._stateKey() !== this._sk) this._render();
   }
   get hass() { return this._hass; }
 
@@ -613,10 +613,11 @@ class EufyHomebaseCard extends HTMLElement {
       this._stg.set(k, e);
     }
   }
+  // Settles the sent writes the HomeBase reports and fails those past PENDING_MS; true when one changed
   _settle() {
-    if (!this._hb || !this._hass) return;
+    if (!this._hb || !this._hass) return false;
     const now = Date.now();
-    let next = Infinity;
+    let next = Infinity, changed = false;
     for (const [k, p] of [...this._pend]) {
       if (p.status !== 'pending') continue;
       const e = p.entry;
@@ -633,12 +634,13 @@ class EufyHomebaseCard extends HTMLElement {
       else if (e.kind === 'xcams') done = JSON.stringify(this._xcLive().cams) === JSON.stringify(e.value);
       else if (e.kind === 'xgroups') done = JSON.stringify(this._xcLive().groups) === JSON.stringify(e.value.map(g => g.filter(Boolean)).filter(g => g.length));
       else continue; // group writes, the alarm and restart settle on their answer
-      if (done) this._pend.delete(k);
-      else if (now - p.t >= PENDING_MS) { p.status = 'failed'; p.msg = null; }
+      if (done) { this._pend.delete(k); changed = true; }
+      else if (now - p.t >= PENDING_MS) { p.status = 'failed'; p.msg = null; changed = true; }
       else next = Math.min(next, p.t + PENDING_MS);
     }
     clearTimeout(this._pt);
     if (next < Infinity) this._pt = setTimeout(() => { this._settle(); this._render(); }, Math.max(50, next - now + 20));
+    return changed;
   }
 
   // ---------- events ----------
