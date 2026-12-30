@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.config_entries import ConfigEntryState
 
 from eufy_home_security import (
     EufySecurityError,
@@ -195,8 +196,18 @@ async def _account_report(data: EufyRuntimeData) -> dict[str, Any]:
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: EufyConfigEntry
 ) -> dict[str, Any]:
-    """The entry's download: the library's cache view and each served station's health."""
+    """The entry's download: the library's cache view and each served station's health.
+
+    An entry that is not loaded has no client: its state, the translation key of its
+    reason (never the text) and its options, with nothing sent and no store loaded.
+    """
     del hass
+    if entry.state is not ConfigEntryState.LOADED:
+        return {
+            "state": entry.state.value,
+            "reason": entry.error_reason_translation_key,
+            "options": _option_figures(entry.options),
+        }
     data = entry.runtime_data
     eufy = data.eufy
     dedupe = eufy.deduplicator
