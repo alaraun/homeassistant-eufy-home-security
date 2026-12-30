@@ -44,16 +44,23 @@ from eufy_home_security.testing import (
     FakeStation,
     camera_device,
 )
+from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
 from homeassistant.components.select import ATTR_OPTION, ATTR_OPTIONS, SERVICE_SELECT_OPTION
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
 from homeassistant.core import DOMAIN as HA_DOMAIN
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
+from pytest_homeassistant.common import MockUser
 
 from custom_components.eufy_home_security import quick_responses
 from custom_components.eufy_home_security.const import (
@@ -134,12 +141,15 @@ def _plays(station: FakeStation) -> list[tuple[int, int, int]]:
     return [frame for frame in station.ecb_received if frame[0] == _PLAY]
 
 
-async def _play(hass: HomeAssistant, device_id: str, voice_id: object) -> None:
+async def _play(
+    hass: HomeAssistant, device_id: str, voice_id: object, context: Context | None = None
+) -> None:
     await hass.services.async_call(
         DOMAIN,
         SERVICE_PLAY_QUICK_RESPONSE,
         {ATTR_DEVICE_ID: device_id, ATTR_VOICE_ID: voice_id},
         blocking=True,
+        context=context,
     )
 
 
@@ -489,6 +499,74 @@ async def test_the_action_plays_an_id_on_a_doorbell_without_a_list(
     assert doorbell.plays == [7]
     assert _plays(fake_station) == [(_PLAY, _CHANNEL, 7)]
     assert doorbell.queries == 0
+
+
+@pytest.mark.parametrize(
+    ("policy", "camera_row", "played"),
+    [
+        ({"entity_ids": {"camera.door": {POLICY_CONTROL: True}}}, "there", True),
+        ({"entity_ids": {"camera.door": {POLICY_CONTROL: True}}}, "disabled", True),
+        ({"entity_ids": {"camera.door": {POLICY_READ: True}}}, "there", False),
+        ({"entity_ids": {"camera.door": {POLICY_CONTROL: True}}}, "gone", False),
+        (True, "there", True),
+        (True, "gone", True),
+        ({"all": {POLICY_READ: True}}, "gone", False),
+    ],
+    ids=[
+        "control",
+        "control-of-a-disabled-camera",
+        "read",
+        "control-of-a-camera-that-is-gone",
+        "user",
+        "user-no-camera",
+        "read-only-no-camera",
+    ],
+)
+async def test_a_user_needs_control_of_the_doorbells_camera_to_play(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_read_only_user: MockUser,
+    policy: Any,
+    camera_row: str,
+    played: bool,
+) -> None:
+    """A doorbell without a camera entity needs control of every entity. A device that does
+    not exist is refused the same way."""
+    doorbell = _pair(fake_station, fake_cloud)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    device_id = _device_id(hass, DOORBELL_SN, entry.entry_id)
+    camera = entity_id_for(hass, "camera", DOORBELL_SN, "camera")
+    registry = er.async_get(hass)
+    if camera_row == "gone":
+        registry.async_remove(camera)
+    else:
+        registry.async_update_entity(camera, new_entity_id="camera.door")
+    if camera_row == "disabled":
+        registry.async_update_entity("camera.door", disabled_by=er.RegistryEntryDisabler.USER)
+    await hass.async_block_till_done()
+    hass_read_only_user.groups = []
+    hass_read_only_user.mock_policy({"entities": policy})
+    context = Context(user_id=hass_read_only_user.id)
+
+    if played:
+        await _play(hass, device_id, 1, context)
+    else:
+        for refused in (device_id, "unknown"):
+            with pytest.raises(Unauthorized):
+                await _play(hass, refused, 1, context)
+
+    assert doorbell.plays == ([1] if played else [])
+
+
+async def test_a_play_by_a_user_that_no_longer_exists_is_refused(
+    hass: HomeAssistant, built_clients: list[EufySecurity], seed_warm_cache: Callable[..., None]
+) -> None:
+    await set_up_warm(hass, seed_warm_cache)
+    with pytest.raises(UnknownUser):
+        await _play(hass, "unknown", 1, Context(user_id="gone"))
 
 
 async def test_the_action_accepts_an_integral_number(

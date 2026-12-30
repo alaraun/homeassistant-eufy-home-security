@@ -286,7 +286,8 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     changes part-way is saved as one video per format, each later one named by the first one's time plus how far into
     the recording it starts; History shows each as its own tile, and the Station row plays the whole recording from
     the HomeBase. Play and Save keep working on a row while the list stays open, also on a HomeBase 2. A standalone
-    camera has no Station sub-tab.
+    camera has no Station sub-tab. A user needs read permission on the camera to list and play, and control
+    permission to save.
   - Files come from the integration's history in HA's media folder (`Media › eufy_home_security › <camera>`).
     A missing folder (history off, or nothing saved yet) reads as empty.
     A listed file that Home Assistant cannot open (deleted since, for one) shows no picture on its tile and reads

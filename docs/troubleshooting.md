@@ -55,7 +55,9 @@ never the picture itself; attach it to an issue.
 ## Diagnostics
 
 Download the file right after the problem, **before** you restart Home Assistant or
-reload the integration: both empty its lists of the last connects and commands.
+reload the integration: both empty its lists of the last connects and commands. An entry
+that is not loaded (its setup failed, for one) gives a short file: its state, the reason
+and its options.
 
 **⋮ → Download diagnostics** on the integration entry: session health (in each station's
 `session`, `connect_path` and `connects_by_path` say whether its links come up on the

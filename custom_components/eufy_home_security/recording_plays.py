@@ -89,7 +89,7 @@ _PLAYLIST: Final = "playlist.m3u8"
 _INIT: Final = re.compile(r"init(0|[1-9][0-9]{0,5})\.mp4", re.ASCII)
 _SEGMENT: Final = re.compile(r"seg(0|[1-9][0-9]{0,8})\.m4s", re.ASCII)
 # A token's file never changes; the token is freed, not reused.
-_IMMUTABLE: Final = "max-age=3600, immutable"
+_IMMUTABLE: Final = "private, max-age=3600, immutable"
 _REMUX_THREAD: Final = f"{DOMAIN}_recording_remux"
 # Seconds an unload waits for an aborted remux thread.
 _JOIN_SECONDS: Final = 5.0

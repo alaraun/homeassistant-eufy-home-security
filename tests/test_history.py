@@ -36,22 +36,27 @@ from eufy_home_security import (
     MediaClip,
     SectionCallback,
     VideoCodec,
+    entity_unique_id,
 )
 from eufy_home_security.testing import FakeCloud, FakeStation, camera_device
 from fake_ffmpeg import REMUX_MAGIC
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.button import SERVICE_PRESS
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.config_entries import ConfigEntryDisabler
+from homeassistant.const import ATTR_ENTITY_ID, CONF_EMAIL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.eufy_home_security import errors, history
 from custom_components.eufy_home_security.const import (
+    CAMERA_KEY,
     CAPTURE_LIVE_IMAGE_KEY,
     CONF_EVENT_HISTORY_DAYS,
+    DEFAULT_EVENT_HISTORY_DAYS,
     DOMAIN,
     ISSUE_MEDIA_NOT_PERSISTENT,
 )
@@ -232,6 +237,130 @@ async def test_setup_prunes_days_beyond_the_kept_ones(
     await wait_until(lambda: not files[2].exists())
 
     assert files[1].exists()
+    await _unload(hass, entry)
+
+
+def _other_account(
+    hass: HomeAssistant, days: int | None, *cameras: tuple[str, str], disabled: bool = False
+) -> MockConfigEntry:
+    """Another account, not loaded, keeping ``days`` days (None: the option was never set),
+    with a registered camera per ``(serial, name)``."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="other@example.com",
+        data={CONF_EMAIL: "other@example.com"},
+        options={} if days is None else {CONF_EVENT_HISTORY_DAYS: days},
+        disabled_by=ConfigEntryDisabler.USER if disabled else None,
+    )
+    entry.add_to_hass(hass)
+    for serial, name in cameras:
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, serial)}, name=name
+        )
+        er.async_get(hass).async_get_or_create(
+            "camera",
+            DOMAIN,
+            entity_unique_id(serial, CAMERA_KEY),
+            config_entry=entry,
+            device_id=device.id,
+        )
+    return entry
+
+
+def _dated(hass: HomeAssistant, folder: str, days_ago: int) -> Path:
+    """A history file of ``folder`` dated ``days_ago``."""
+    day = (dt_util.now().date() - timedelta(days=days_ago)).isoformat()
+    path = history.history_dir(hass) / folder / f"{day}_10-00-00_{folder}_motion.jpg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x")
+    return path
+
+
+@pytest.mark.parametrize(("own", "other"), [(2, 5), (5, 2)], ids=["other-longer", "own-longer"])
+@pytest.mark.parametrize("disabled", [False, True], ids=["unloaded", "disabled"])
+async def test_an_account_prunes_each_folder_by_the_days_of_the_accounts_writing_to_it(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    disabled: bool,
+    own: int,
+    other: int,
+) -> None:
+    """Each camera's folder goes by its own account's days, plain or with a serial tail,
+    and one no account claims by the longest, a name only a device without a camera has
+    included."""
+    account = _other_account(hass, other, (TWIN_CAMERA_SN, "Gate"), disabled=disabled)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=account.entry_id, identifiers={(DOMAIN, OTHER_CAMERA_SN)}, name="Sensor"
+    )
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_EVENT_HISTORY_DAYS: own})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    folders = {
+        CAMERA_NAME: own,
+        f"{CAMERA_NAME}_{SYNTHETIC.camera_sn[-4:]}": own,
+        "Gate": other,
+        f"Gate_{TWIN_CAMERA_SN[-4:]}": other,
+        "Renamed_away": 5,
+        "Sensor": 5,
+    }
+    kept = {folder: _dated(hass, folder, days - 1) for folder, days in folders.items()}
+    expired = {folder: _dated(hass, folder, days) for folder, days in folders.items()}
+
+    _history(entry).async_start()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [folder for folder, path in kept.items() if not path.exists()] == []
+    assert [folder for folder, path in expired.items() if path.exists()] == []
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("other_days", "kept_days"),
+    [(5, 5), (1, 2), (0, 2), (None, DEFAULT_EVENT_HISTORY_DAYS)],
+    ids=["longer", "shorter", "history-off", "default"],
+)
+@pytest.mark.parametrize("serial", [TWIN_CAMERA_SN, SYNTHETIC.camera_sn], ids=["name", "camera"])
+async def test_a_folder_two_accounts_write_to_goes_by_the_longer_days(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    serial: str,
+    other_days: int | None,
+    kept_days: int,
+) -> None:
+    """Two cameras of one name, or one camera both accounts see. An account with the
+    history off writes nothing, so it has no say, here or for a folder nobody claims."""
+    _other_account(hass, other_days, (serial, CAMERA_NAME))
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_EVENT_HISTORY_DAYS: 2})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    kept = [_dated(hass, folder, kept_days - 1) for folder in (CAMERA_NAME, "Gone")]
+    expired = [_dated(hass, folder, kept_days) for folder in (CAMERA_NAME, "Gone")]
+
+    _history(entry).async_start()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [path.exists() for path in (*kept, *expired)] == [True, True, False, False]
+    await _unload(hass, entry)
+
+
+async def test_the_folder_of_an_account_with_the_history_off_goes_by_the_longest_days(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """Files written before the option went to 0 are no longer that account's to keep."""
+    _other_account(hass, 0, (TWIN_CAMERA_SN, "Gate"))
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_EVENT_HISTORY_DAYS: 3})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    kept, expired = _dated(hass, "Gate", 2), _dated(hass, "Gate", 3)
+
+    _history(entry).async_start()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (kept.exists(), expired.exists()) == (True, False)
     await _unload(hass, entry)
 
 

@@ -73,14 +73,12 @@ from .const import (
     CHARGING_KEY,
     CONF_CAMERA_IMAGE,
     CONF_CLOUD_PUSH,
-    CONF_EVENT_HISTORY_DAYS,
     CONF_EVENT_VIDEOS,
     CONF_FULL_RESOLUTION_CAPTURE,
     CONF_LIVE_SNAPSHOT,
     CONF_REFRESH_KEYFRAME,
     CONF_SCAN_REGIONS,
     CONF_WEBRTC_STATIONS,
-    DEFAULT_EVENT_HISTORY_DAYS,
     DEFAULT_PRESET_KEY,
     DEFAULT_REFRESH_KEYFRAME,
     DOMAIN,
@@ -341,7 +339,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
 
     async def _async_close() -> None:
         """End the push start first, so no listener starts after the close; stop the
-        locks' MQTT account; then close."""
+        locks' MQTT account; then close.
+
+        Home Assistant waits ten seconds for this and removes the entry regardless, so a
+        slower close forgets the account again after its save."""
         for task in push_start:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -349,6 +350,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         while lock_mqtt:
             await runtime.async_stop_lock_mqtt(lock_mqtt.pop())
         await eufy.async_close()
+        await runtime.async_forget_unused_account(hass, entry.data[CONF_EMAIL])
 
     # Unload callbacks also run when setup fails part way.
     entry.async_on_unload(_async_close)
@@ -511,7 +513,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     event_history = history.EventHistory(
         hass,
         entry,
-        days=int(entry.options.get(CONF_EVENT_HISTORY_DAYS, DEFAULT_EVENT_HISTORY_DAYS)),
+        days=history.kept_days(entry.options),
         # The devices camera.py adds a camera entity for.
         cameras=(
             device_sn

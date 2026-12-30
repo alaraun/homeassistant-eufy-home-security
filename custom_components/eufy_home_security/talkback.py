@@ -10,7 +10,7 @@ from secrets import token_hex
 from typing import TYPE_CHECKING, Any
 
 import probatio as vol
-from homeassistant.auth.permissions.const import POLICY_CONTROL
+from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
@@ -29,7 +29,7 @@ from eufy_home_security.exceptions import (
 )
 
 from . import runtime
-from .camera_target import CameraTargetError, get_camera_target
+from .camera_target import CameraTargetError, check_entity_access, get_camera_target
 from .const import DOMAIN
 
 if TYPE_CHECKING:
@@ -337,7 +337,12 @@ class _Session:
 def _status(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
+    """Whether this user can talk through the camera, and how; needs read permission.
+
+    Talk itself needs control: a user without it is told Talk is not available.
+    """
     entity_id = msg["entity_id"]
+    check_entity_access(connection.user, entity_id, POLICY_READ)
     target = (
         _target(hass, entity_id)
         if connection.user.permissions.check_entity(entity_id, POLICY_CONTROL)

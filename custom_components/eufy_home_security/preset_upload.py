@@ -10,7 +10,8 @@ One websocket command, registered once per Home Assistant instance:
   and nothing is decoded here beyond the small copy, so a capture holding the camera
   does not refuse it.
 
-Refused, with nothing stored: an entity that is not a camera of a loaded entry of this
+Refused, with nothing stored: a user without control permission on the camera
+(``unauthorized``), an entity that is not a camera of a loaded entry of this
 integration (``not_found``, ``unavailable``), a model without presets
 (``presets_unsupported``), a slot the last read does not show set (``preset_not_set``),
 and an image that is no base64 JPEG or exceeds ``PRESET_IMAGE_MAX_BYTES``
@@ -26,6 +27,7 @@ import logging
 from typing import Any, Final
 
 import probatio as vol
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import websocket_api
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
@@ -36,7 +38,12 @@ from homeassistant.util.hass_dict import HassKey
 from eufy_home_security import redact_serial
 
 from . import detections, errors, presets
-from .camera_target import ERR_UNAVAILABLE, CameraTargetError, get_camera_target
+from .camera_target import (
+    ERR_UNAVAILABLE,
+    CameraTargetError,
+    check_entity_access,
+    get_camera_target,
+)
 from .const import ATTR_PRESET, DOMAIN, PRESET_MAX_INDEX
 
 _LOGGER = logging.getLogger(__name__)
@@ -80,6 +87,7 @@ async def _ws_preset_image(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Keep the card's picture as a set slot's preset image."""
+    check_entity_access(connection.user, msg[ATTR_ENTITY_ID], POLICY_CONTROL)
     index: int = msg[ATTR_PRESET]
     try:
         entry, station, device_sn = get_camera_target(hass, msg[ATTR_ENTITY_ID])
