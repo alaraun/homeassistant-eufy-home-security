@@ -632,7 +632,10 @@ class EufyCameraCard extends HTMLElement {
       const ids = TALK_SWITCHES.map(k => this._ents.byKey[k]).filter(Boolean);
       if (ids.some(id => prev.states[id]?.state !== hass.states[id]?.state)) void this._talkStatus(this._live);
     }
-    if (prev && this.content && this._ents && !Object.keys(this._pending).length && !this._changed(prev, hass)) {
+    // Connected again: files refused meanwhile are asked for again
+    const back = !!prev && prev.connected === false && !!hass.connected;
+    if (back) this._histAgain();
+    if (prev && !back && this.content && this._ents && !Object.keys(this._pending).length && !this._changed(prev, hass)) {
       this._autoTry();
       this._checkDetection(prev);
       return;
@@ -966,21 +969,25 @@ class EufyCameraCard extends HTMLElement {
     });
   }
 
-  // A signed URL for a history file; null until resolved (resolving renders again) and while it does not resolve
+  // A signed URL for a history file; null until resolved (resolving renders again) and while it does not resolve. A URL
+  // that could not be renewed stays: its signature outlasts RESOLVE_MS
   _histUrl(id) {
     const c = this._histUrls.get(id);
-    if (c && c.url && Date.now() - c.at < RESOLVE_MS) return c.url;
+    if (c && c.url && !c.err && Date.now() - c.at < RESOLVE_MS) return c.url;
     if (c && (c.pending || (c.err && Date.now() - c.at < RESOLVE_RETRY_MS))) return c.url || null;
     const h = this._hass;
     if (!h || !h.callWS) return null;
     this._histUrls.set(id, { ...(c || {}), pending: true });
-    const done = (url) => { this._histUrls.set(id, { url, at: Date.now(), err: !url }); this.render(); };
+    const done = (url) => { this._histUrls.set(id, { url: url || (c && c.url) || null, at: Date.now(), err: !url }); this.render(); };
     h.callWS({ type: 'media_source/resolve_media', media_content_id: id }).then(r => done((r && r.url) || null), () => done(null));
     return c ? c.url || null : null;
   }
 
   // The file's last request failed (also while it is asked for again)
   _histLost(id) { const c = this._histUrls.get(id); return !!c && !!c.err; }
+
+  // The next render asks again for the file, or without an id for every file, whose last request failed
+  _histAgain(id) { this._histUrls.forEach((c, k) => { if (c.err && (!id || k === id)) c.at = 0; }); }
 
   _histLabel(it) {
     const today = this._today();
@@ -2572,6 +2579,7 @@ class EufyCameraCard extends HTMLElement {
     if (hv) {
       const id = hv.dataset.hist;
       this._view = this._view === id ? null : id;
+      this._histAgain(id);
       this.render();
       this._focus(this._view ? 'hist-close' : `hist-${id}`);
       return;
