@@ -52,6 +52,10 @@ HLS_MIME_TYPE: Final = "application/vnd.apple.mpegurl"
 INIT_MIME_TYPE: Final = "video/mp4"
 SEGMENT_MIME_TYPE: Final = "video/iso.segment"
 
+# Seconds behind the end of a growing playlist a player may stay: longer than any
+# recording, so hls.js never speeds a viewer up to reach the end.
+HOLD_BACK_SECONDS: Final = 86400
+
 _MOVFLAGS: Final = (
     "frag_custom+empty_moov+default_base_moof+frag_discont"
     "+negative_cts_offsets+skip_sidx+skip_trailer"
@@ -659,7 +663,11 @@ class HlsPlaylist:
         if segments and segments[0].init:
             # One discontinuity per init change before the window.
             lines.append(f"#EXT-X-DISCONTINUITY-SEQUENCE:{segments[0].init}")
-        lines += ["#EXT-X-START:TIME-OFFSET=0,PRECISE=YES", "#EXT-X-INDEPENDENT-SEGMENTS"]
+        lines += [
+            f"#EXT-X-SERVER-CONTROL:HOLD-BACK={HOLD_BACK_SECONDS}",
+            "#EXT-X-START:TIME-OFFSET=0,PRECISE=YES",
+            "#EXT-X-INDEPENDENT-SEGMENTS",
+        ]
         previous: int | None = None
         for segment in segments:
             if segment.init != previous:
