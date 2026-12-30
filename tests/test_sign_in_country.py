@@ -25,6 +25,7 @@ from country_cloud import (
 from eufy_home_security import (
     AuthenticationError,
     EufySecurity,
+    KeyExchangeRefusedError,
     LoginChallengeError,
     LoginRefusedError,
     SessionRejectedError,
@@ -321,8 +322,26 @@ async def test_a_take_over_takes_back_the_login_countrys_session(
     assert (result["step_id"], countries.logins) == ("reauth_take_over", [])
     result = await _submit(hass, flow_id, {})
 
-    assert result["type"] is FlowResultType.ABORT
+    assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "reauth_successful")
     assert countries.logins == ["EE"]
+    await _unload(hass, entry)
+
+
+async def test_a_rejected_password_is_replaced_with_one_sign_in_left(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    """No question of eufy is known to come, so nothing is held back for its answer."""
+    entry = await set_up_countries(hass, hass_storage, countries, "EE")
+    for _ in range(2):
+        await entry.runtime_data.eufy.async_login(force=True)
+    errors.route_cloud_error(hass, entry, AuthenticationError("rejected"))
+    await hass.async_block_till_done()
+    (flow,) = reauth_flows(hass)
+
+    result = await _submit(hass, flow["flow_id"], {CONF_PASSWORD: SYNTHETIC.password})
+
+    assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "reauth_successful")
+    assert countries.logins == ["EE"] * 3
     await _unload(hass, entry)
 
 
@@ -455,4 +474,58 @@ async def test_a_setup_eufy_refuses_for_an_extra_country_asks_for_that_one(
     assert result["reason"] == "country_signed_in"
     assert countries.logins == ["CH"]
     assert _state(entry) is ConfigEntryState.LOADED
+    await _unload(hass, entry)
+
+
+async def test_the_repair_names_home_assistants_country_when_the_account_sets_none(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    entry = await set_up_countries(hass, hass_storage, countries, "EE")
+    hass.config_entries.async_update_entry(entry, options={})
+    hass.config.country = "EE"
+    errors.route_cloud_error(hass, entry, _refused("eu"))
+
+    form = await open_fix(hass, _issue_id(entry))
+
+    assert form["description_placeholders"]["country"] == "Estonia"
+    await _unload(hass, entry)
+
+
+async def test_a_failed_key_exchange_is_not_called_a_refused_country(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    countries: CountryCloud,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = await set_up_countries(hass, hass_storage, countries, "EE", "CH")
+    errors.route_cloud_error(hass, entry, _refused())
+    flow_id = await _open_dialog(hass, entry)
+
+    async def refuses(self: EufySecurity, **_: Any) -> None:
+        raise KeyExchangeRefusedError(4404, "again")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(EufySecurity, "async_login", refuses)
+        result = await hass.config_entries.flow.async_configure(flow_id, {})
+
+    assert result["errors"] == {"base": "cannot_connect"}
+    await hass.async_block_till_done()
+    await _unload(hass, entry)
+
+
+async def test_continue_in_a_repair_that_has_gone_leads_to_the_open_dialog(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    entry = await set_up_countries(hass, hass_storage, countries, "EE", "CH")
+    errors.route_cloud_error(hass, entry, _refused())
+    form = await open_fix(hass, _issue_id(entry))
+    errors.route_cloud_error(hass, entry, AuthenticationError("rejected"))
+    await hass.async_block_till_done()
+    assert _repair(hass, entry) is None
+    (flow,) = reauth_flows(hass)
+
+    result = await (await repairs_manager(hass)).async_configure(form["flow_id"], {})
+
+    assert result["reason"] == "sign_in_opened"
+    assert result["next_flow"][1] == flow["flow_id"]
     await _unload(hass, entry)

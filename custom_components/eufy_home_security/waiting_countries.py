@@ -23,7 +23,6 @@ from homeassistant.helpers.translation import async_get_translations
 
 from eufy_home_security import CloudStatus, CountryRefusal, CountryStatus, EufySecurityError
 
-from . import runtime
 from .const import DOMAIN, ISSUE_COUNTRY_SIGN_IN, ISSUE_COUNTRY_WAITING
 from .country_names import country_name
 from .errors import account_label, issue_docs_url, markdown_list
@@ -80,14 +79,13 @@ def _reasons(
     }
 
 
-def _retry(status: CountryStatus, *, login_country_waits: bool) -> str | None:
-    """The text on whether Home Assistant tries again, without a time, which would go stale;
-    None after a question, which only the user can answer."""
+def _retry(status: CountryStatus) -> str | None:
+    """The text on whether Home Assistant tries again, without a time, which would go stale, or
+    whether that takes a restart, which the status does not tell; None after a question, which
+    only the user can answer."""
     if status.refusal in _QUESTIONS:
         return None
-    if status.next_login_in is None:
-        return "no_retry"
-    return "tries_at_restart" if login_country_waits else "tries_again"
+    return "no_retry" if status.next_login_in is None else "tries_again"
 
 
 class WaitingCountries:
@@ -159,13 +157,12 @@ def _show_issue(
     first = order[0]
     fixable = sign_in_helps(waiting[first])
     reasons = _reasons(hass, entry.entry_id, waiting)
-    configured = runtime.login_countries(hass, entry.options)
-    login_country = configured if isinstance(configured, str) else configured[0]
     lines = []
     for code in order:
-        retry = _retry(waiting[code], login_country_waits=login_country in waiting)
-        parts = [texts[_TEXTS + key] for key in (reasons[code], retry) if key is not None]
-        lines.append(f"{country_name(code)}: {' '.join(parts)}")
+        retry = _retry(waiting[code])
+        # Setup awaits this, so a reason without a text costs the reason alone.
+        parts = [texts.get(f"{_TEXTS}{key}", "") for key in (reasons[code], retry)]
+        lines.append(f"{country_name(code)}: {' '.join(filter(None, parts))}".rstrip(": "))
     key = ISSUE_COUNTRY_SIGN_IN if fixable else ISSUE_COUNTRY_WAITING
     case = "-".join(f"{code}.{reasons[code]}" for code in sorted(waiting))
     issue_id = f"{key}_{entry.entry_id}_{case}"

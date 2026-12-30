@@ -203,7 +203,7 @@ class _SignInFix(RepairsFlow):
         if entry is None or entry.disabled_by is not None:
             return self.async_abort(reason="entry_not_enabled")
         issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self._issue_id)
-        if issue is None or not issue.active:
+        if issue is None:
             for flow in self._open_dialogs(entry):
                 return self._lead_to(flow["flow_id"])
             return self.async_abort(reason="repair_gone")

@@ -37,6 +37,7 @@ from eufy_home_security import (
     STATION_SESSION_LIMIT,
     CloudDevice,
     CloudInvite,
+    CountryRefusal,
     EufySecurity,
     EufySecurityError,
     LoginChallengeError,
@@ -47,6 +48,7 @@ from eufy_home_security import (
     Reach,
     StationClaims,
 )
+from eufy_home_security.cloud.const import scope_region
 from eufy_home_security.mqtt.account import EufyMqttAccount
 
 from . import errors
@@ -75,6 +77,10 @@ if TYPE_CHECKING:
     from .streaming import StreamManager
 
 _LOGGER = logging.getLogger(__name__)
+
+# What a waiting country's sign-in meets a question after (a refused session: when nothing
+# renews it by itself, its sign-in needed a code).
+_ASKS = (CountryRefusal.VERIFY_CODE, CountryRefusal.CAPTCHA, CountryRefusal.SESSION)
 
 CLAIMS: HassKey[StationClaims] = HassKey(f"{DOMAIN}_claims")
 # Entries whose next setup asks every login scope once (the login country changed).
@@ -411,6 +417,21 @@ async def async_session_usable(eufy: EufySecurity) -> bool:
     Reads the cache only.
     """
     return (await eufy.async_cloud_status()).login_need is LoginNeed.NONE
+
+
+async def async_answer_fits(eufy: EufySecurity, scope: str | None, *, asks: bool) -> bool:
+    """Whether the library's sign-in budget has room for a sign-in to ``scope`` and for the
+    answer to eufy's question: each counts as one. True where no question is known to come:
+    neither ``asks`` nor a waiting country that met one. Reads the cache only."""
+    status = await eufy.async_cloud_status()
+    if not asks and not any(
+        waiting.scope == scope and waiting.refusal in _ASKS and waiting.next_login_in is None
+        for waiting in status.countries_waiting.values()
+    ):
+        return True
+    cluster = None if scope is None else status.regions.get(scope_region(scope))
+    spent = status.logins_in_window if cluster is None else cluster.logins_in_window
+    return spent + 2 <= status.login_budget
 
 
 async def async_login_with_saved_password(

@@ -315,6 +315,9 @@ ERROR_VERIFICATION_REFUSED: Final = "verification_refused"
 ERROR_LOGIN_REFUSED: Final = "login_refused"
 # eufy refused the sign-in under the one country it was for.
 ERROR_COUNTRY_REFUSED: Final = "country_refused"
+# Too few of the library's own sign-ins are left for the password and the answer to eufy's
+# question; nothing was sent.
+ERROR_SIGN_INS_SPENT: Final = "sign_ins_spent"
 # eufy accepted the sign-in and refused the session it gave, which the flow does not keep;
 # the next submit is a new sign-in.
 ERROR_SESSION_REJECTED: Final = "session_rejected"

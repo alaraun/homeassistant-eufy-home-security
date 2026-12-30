@@ -108,6 +108,7 @@ from .const import (
     ERROR_INVALID_VERIFY_CODE,
     ERROR_SESSION_REJECTED_KEPT,
     ERROR_SESSION_REPLACED,
+    ERROR_SIGN_INS_SPENT,
     ISSUE_KEY_REJECTED,
     MAX_ALARM_TIMEOUT_MINUTES,
     MAX_DETECTION_HOLD_SECONDS,
@@ -728,6 +729,10 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             held = False
             try:
+                # A repair's fix opens the dialog only where eufy answers with a question.
+                asks = self._opened_by is not None
+                if not await runtime.async_answer_fits(eufy, scope, asks=asks):
+                    return ERROR_SIGN_INS_SPENT
                 if password is None:
                     if not await runtime.async_login_with_saved_password(
                         eufy, take_over=take_over, scope=scope
@@ -792,7 +797,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         repair, reload, finish."""
         errors.signed_in(self.hass, entry, scope)
         self._unloaded_entry = False
-        if self._country() is None:
+        if scope is None or scope_country(scope) is None:
             return self.async_update_reload_and_abort(entry)
         return self.async_update_reload_and_abort(entry, reason="country_signed_in")
 

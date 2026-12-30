@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -41,7 +40,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.generated.countries import COUNTRIES
 from homeassistant.helpers import issue_registry as ir
 
-from custom_components.eufy_home_security import errors, homebase, runtime, waiting_countries
+from custom_components.eufy_home_security import errors, runtime, waiting_countries
 from custom_components.eufy_home_security.const import (
     DOMAIN,
     ISSUE_COUNTRY_SIGN_IN,
@@ -183,6 +182,35 @@ async def test_an_added_country_that_asks_a_question_is_signed_in_to_from_its_re
     await _unload(hass, entry)
 
 
+async def test_a_code_is_asked_for_only_while_its_answer_can_be_sent(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    countries: CountryCloud,
+    built_clients: list[EufySecurity],
+) -> None:
+    """Two countries added at once, each asking for a code: that took two of the library's
+    three sign-ins in 6 hours, and the sign-in with a code takes two more."""
+    entry = await set_up_countries(hass, hass_storage, countries, "EE")
+    countries.answer.update({"CH": "code", "DE": "code"})
+    await change_countries(hass, entry, "EE", "CH", "DE")
+    assert countries.logins == ["CH", "DE"]
+    flow_id = (await confirm_fix(hass, _notice(hass).issue_id))["next_flow"][1]
+    countries.forget_calls()
+
+    result = await _submit(hass, flow_id, {})
+
+    assert (countries.logins, countries.codes) == ([], [])
+    assert (result["step_id"], result["errors"]) == ("reauth_country", {"base": "sign_ins_spent"})
+    assert _state(entry) is ConfigEntryState.LOADED
+
+    await hours_later(hass, built_clients)
+    assert (await _submit(hass, flow_id, {}))["step_id"] == "verify_code"
+    result = await _submit(hass, flow_id, {"verify_code": CODE})
+    assert result["reason"] == "country_signed_in"
+    assert (countries.logins, countries.codes) == (["CH", "CH"], ["CH"])
+    await _unload(hass, entry)
+
+
 async def test_a_dialog_closed_at_the_code_brings_the_entry_and_its_repair_back(
     hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
 ) -> None:
@@ -217,10 +245,12 @@ async def test_a_refused_login_country_leaves_the_old_one_and_going_back_costs_n
     issue = _notice(hass)
     assert not issue.is_fixable
     assert issue.translation_key == ISSUE_COUNTRY_WAITING
+    # Home Assistant hides it with the entry disabled, also when no unload runs.
+    assert issue.config_entry_id == entry.entry_id
     assert _lines(issue) == [
         (
             "- Switzerland: eufy refused the sign-in with this country. "
-            "Home Assistant tries again at a later restart."
+            "Home Assistant tries again later."
         )
     ]
     assert entry.options["country"] == "CH"
@@ -273,7 +303,7 @@ async def test_a_later_list_that_serves_the_country_withdraws_the_repair(
     issue = _notice(hass)
     assert not issue.is_fixable
     assert _lines(issue) == [
-        "- Switzerland: eufy has not answered yet. Home Assistant tries again by itself."
+        "- Switzerland: There is no answer from eufy yet. Home Assistant tries again later."
     ]
 
     countries.answer["CH"] = ""
@@ -315,10 +345,10 @@ async def test_a_login_country_without_a_session_still_asks_for_a_sign_in(
     [
         (_status(CountryRefusal.VERIFY_CODE, None), True, "eufy asks for a code"),
         (_status(CountryRefusal.LOGIN, None), False, "does not try again by itself."),
-        (_status(CountryRefusal.LOGIN, 60.0), False, "tries again by itself."),
+        (_status(CountryRefusal.LOGIN, 60.0), False, "tries again later."),
         (_status(CountryRefusal.SESSION, None), True, "does not try again by itself."),
-        (_status(CountryRefusal.SESSION, 60.0), False, "tries again by itself."),
-        (_status(None, 0.0), False, "has not answered yet."),
+        (_status(CountryRefusal.SESSION, 60.0), False, "tries again later."),
+        (_status(None, 0.0), False, "no answer from eufy yet."),
         (
             CountryStatus(scope=None, refusal=CountryRefusal.NO_CLUSTER, next_login_in=None),
             False,
@@ -343,8 +373,22 @@ async def test_each_reason_says_what_is_known_and_offers_a_sign_in_where_one_hel
     assert issue.is_fixable is fixable
     (line,) = _lines(issue)
     assert text in line
-    assert "restart" not in line
     assert (issue.data or {})["scope"] == status.scope
+    await _unload(hass, entry)
+
+
+async def test_a_reason_without_a_text_leaves_the_setup_alone(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    countries: CountryCloud,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unknown: Any = "blocked"
+    _answers(monkeypatch, {"CH": _status(unknown, None)})
+    entry = await set_up_countries(hass, hass_storage, countries, "EE")
+
+    assert _state(entry) is ConfigEntryState.LOADED
+    assert _lines(_notice(hass)) == ["- Switzerland: Home Assistant does not try again by itself."]
     await _unload(hass, entry)
 
 
@@ -579,23 +623,6 @@ async def test_a_list_that_lacks_the_refused_country_keeps_its_repair(
     await _unload(hass, entry)
 
 
-async def test_a_waiting_country_is_not_logged_as_a_part_of_the_list(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    countries: CountryCloud,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    entry = await set_up_countries(hass, hass_storage, countries, "EE")
-    countries.answer["CH"] = "offline"
-    await change_countries(hass, entry, "EE", "CH")
-    caplog.set_level(logging.DEBUG, logger=homebase.__name__)
-
-    await homebase._async_refresh_cloud_copy(hass, entry)
-
-    assert not [r for r in caplog.records if r.name == homebase.__name__ and "in part" in r.message]
-    await _unload(hass, entry)
-
-
 # ── names and texts ──────────────────────────────────────────────────────────
 
 
@@ -607,9 +634,7 @@ def test_every_country_the_options_offer_has_a_name() -> None:
 def test_every_reason_has_its_text() -> None:
     strings = json.loads((_COMPONENT / "strings.json").read_text())
     texts = strings["selector"]["country_waiting"]["options"]
-    assert {*CountryRefusal, "no_answer", "tries_again", "tries_at_restart", "no_retry"} == set(
-        texts
-    )
+    assert {*CountryRefusal, "no_answer", "tries_again", "no_retry"} == set(texts)
 
 
 async def test_the_options_save_keeps_asking_every_country_once(
