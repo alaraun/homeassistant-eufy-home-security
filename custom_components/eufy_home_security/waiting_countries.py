@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntry
@@ -23,15 +24,23 @@ from homeassistant.helpers.translation import async_get_translations
 
 from eufy_home_security import CloudStatus, CountryRefusal, CountryStatus, EufySecurityError
 
-from .const import DOMAIN, ISSUE_COUNTRY_SIGN_IN, ISSUE_COUNTRY_WAITING
+from .const import (
+    DATA_PASSWORD_REFUSED,
+    DOMAIN,
+    ISSUE_COUNTRY_SIGN_IN,
+    ISSUE_COUNTRY_WAITING,
+)
 from .country_names import country_name
-from .errors import account_label, issue_docs_url, markdown_list
+from .errors import account_label, issue_docs_url, markdown_list, markdown_literal
 
 _LOGGER = logging.getLogger(__name__)
 
 _QUESTIONS: Final = (CountryRefusal.VERIFY_CODE, CountryRefusal.CAPTCHA)
 _TEXTS: Final = f"component.{DOMAIN}.selector.country_waiting.options."
 _NO_ANSWER: Final = "no_answer"
+# How often a repair that shows is read again: a session of a removed country can end without a
+# fetched list. The library asks for a list every hour.
+CHECK_INTERVAL: Final = timedelta(minutes=30)
 _CASE: Final = re.compile(r"([A-Z]{2})\.([a-z_]+)")
 
 
@@ -56,11 +65,11 @@ def delete_issue(hass: HomeAssistant, entry_id: str, *, keep: str | None = None)
 
 
 def sign_in_helps(status: CountryStatus) -> bool:
-    """Whether a sign-in by the user can put the country in use: eufy asked a question, or
-    refuses a session that nothing renews by itself."""
+    """Whether a sign-in by the user can put the country in use: eufy asked a question, refused
+    the saved password, or refuses a session that nothing renews by itself."""
     if status.scope is None:
         return False
-    return status.refusal in _QUESTIONS or (
+    return status.refusal in (*_QUESTIONS, CountryRefusal.PASSWORD) or (
         status.refusal is CountryRefusal.SESSION and status.next_login_in is None
     )
 
@@ -91,8 +100,9 @@ def _retry(status: CountryStatus) -> str | None:
 class WaitingCountries:
     """Keeps the issue in step with one client's cloud status, whose read sends nothing.
 
-    ``read_status`` is the client's ``async_cloud_status``. Nothing is written once the client
-    closes, so a read that a reload overtakes leaves the issue to the next setup.
+    ``read_status`` is the client's ``async_cloud_status``; ``ended`` names the countries of a
+    status that are in use without a session (``runtime.ended_countries``). Nothing is written
+    once the client closes, so a read that a reload overtakes leaves the issue to the next setup.
     """
 
     def __init__(
@@ -100,10 +110,12 @@ class WaitingCountries:
         hass: HomeAssistant,
         entry: ConfigEntry[Any],
         read_status: Callable[[], Awaitable[CloudStatus]],
+        ended: Callable[[CloudStatus], list[str]],
     ) -> None:
         self._hass = hass
         self._entry = entry
         self._read_status = read_status
+        self._ended = ended
         self._closed = False
 
     @callback
@@ -117,6 +129,12 @@ class WaitingCountries:
             self._hass, self.async_sync(), name=f"{DOMAIN} waiting countries"
         )
 
+    @callback
+    def async_check(self, _now: datetime) -> None:
+        """Read a repair that shows again (:data:`CHECK_INTERVAL`)."""
+        if _issue_ids(self._hass, self._entry.entry_id):
+            self.async_list_fetched()
+
     async def async_sync(self) -> None:
         """Show, update or withdraw the issue; a status that cannot be read changes nothing."""
         # Before the status: nothing is awaited between reading that and writing the issue.
@@ -124,14 +142,15 @@ class WaitingCountries:
             self._hass, self._hass.config.language, "selector", {DOMAIN}
         )
         try:
-            waiting = (await self._read_status()).countries_waiting
+            status = await self._read_status()
         except EufySecurityError as err:
             _LOGGER.debug("The waiting countries could not be read: %s", type(err).__name__)
             return
         if self._closed or self._entry.disabled_by is not None:
             return
-        if waiting:
-            _show_issue(self._hass, self._entry, waiting, texts)
+        if status.countries_waiting:
+            ended = self._ended(status)
+            _show_issue(self._hass, self._entry, status.countries_waiting, ended, texts)
         else:
             delete_issue(self._hass, self._entry.entry_id)
 
@@ -140,12 +159,14 @@ def _show_issue(
     hass: HomeAssistant,
     entry: ConfigEntry[Any],
     waiting: Mapping[str, CountryStatus],
+    ended: list[str],
     texts: Mapping[str, str],
 ) -> None:
-    """The issue for ``waiting``, a country the user can sign in to first.
+    """The issue for ``waiting``, a country the user can sign in to first; ``ended`` are the
+    countries in use whose devices get nothing new from the cloud.
 
-    The id names each country with its reason, so an ignore holds for the case it was given
-    for: another country or reason shows again.
+    The id names each waiting country with its reason, so an ignore holds for the case it was
+    given for: another country or reason shows again, a session that ended does not.
     """
     order = sorted(
         waiting,
@@ -163,6 +184,8 @@ def _show_issue(
         # Setup awaits this, so a reason without a text costs the reason alone.
         parts = [texts.get(f"{_TEXTS}{key}", "") for key in (reasons[code], retry)]
         lines.append(f"{country_name(code)}: {' '.join(filter(None, parts))}".rstrip(": "))
+    before = texts.get(f"{_TEXTS}{'before_ended' if ended else 'before_works'}", "")
+    names = markdown_literal(", ".join(country_name(code) for code in ended))
     key = ISSUE_COUNTRY_SIGN_IN if fixable else ISSUE_COUNTRY_WAITING
     case = "-".join(f"{code}.{reasons[code]}" for code in sorted(waiting))
     issue_id = f"{key}_{entry.entry_id}_{case}"
@@ -172,7 +195,11 @@ def _show_issue(
         DOMAIN,
         issue_id,
         config_entry_id=entry.entry_id,  # hidden while the entry is disabled
-        data={"entry_id": entry.entry_id, "scope": waiting[first].scope},
+        data={
+            "entry_id": entry.entry_id,
+            "scope": waiting[first].scope,
+            DATA_PASSWORD_REFUSED: waiting[first].refusal is CountryRefusal.PASSWORD,
+        },
         is_fixable=fixable,
         severity=ir.IssueSeverity.WARNING,
         translation_key=key,
@@ -180,6 +207,8 @@ def _show_issue(
             "account": account_label(entry),
             "country": country_name(first),
             "countries": markdown_list(lines),
+            "before": before.replace("{ended}", names),
+            "going_back": "" if ended else texts.get(f"{_TEXTS}going_back", ""),
         },
         learn_more_url=issue_docs_url(key),
     )

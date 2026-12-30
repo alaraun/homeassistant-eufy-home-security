@@ -31,6 +31,7 @@ from ipaddress import ip_address
 from itertools import combinations
 from typing import TYPE_CHECKING, Any, Final, TypeGuard
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_EMAIL
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.data_entry_flow import UnknownFlow
@@ -1282,7 +1283,12 @@ def _scope_country(entry: ConfigEntry[Any], scope: str | None) -> str:
 
 
 def sign_in_country(hass: HomeAssistant, entry: ConfigEntry[Any], scope: str | None) -> str:
-    """:func:`_scope_country`, with Home Assistant's country when the entry sets none."""
+    """:func:`_scope_country`, with Home Assistant's country when the entry sets none. A
+    region as ``scope`` stays the country's before a change while the new one waits."""
+    if scope is not None and not _extra_country(scope) and entry.state is ConfigEntryState.LOADED:
+        in_use = entry.runtime_data.eufy.cloud.login_country
+        if in_use is not None:
+            return str(in_use.code)
     code = _scope_country(entry, scope)
     return code if code != "-" else hass.config.country or code
 

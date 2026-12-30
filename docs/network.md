@@ -195,7 +195,8 @@ location /api/hls/ {
   country and asks eufy once for the devices.
 - Until eufy serves a new country, the countries before the change stay in use with their
   devices. A [repair](troubleshooting.md#repair-country-waiting) names the country that
-  waits and the reason.
+  waits and the reason. A country you removed is not signed in to again meanwhile: once its
+  session ends, its devices work locally only.
 - Every request also carries Home Assistant's time zone, as the eufy app sends the
   phone's.
 

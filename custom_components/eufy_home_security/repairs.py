@@ -65,6 +65,7 @@ from . import (
 from .const import (
     CONF_CLOUD_PUSH,
     DATA_OPENED_BY,
+    DATA_PASSWORD_REFUSED,
     DATA_SCOPE,
     DOMAIN,
     ISSUE_COUNTRY_SIGN_IN,
@@ -213,7 +214,8 @@ class _SignInFix(RepairsFlow):
             self._shown = scope
             country = country_name(errors.sign_in_country(self.hass, entry, scope))
             return self._confirm_form(entry, errors.markdown_literal(country))
-        return self._lead_to(await self._async_sign_in_flow(entry, scope))
+        password_refused = (issue.data or {}).get(DATA_PASSWORD_REFUSED) is True
+        return self._lead_to(await self._async_sign_in_flow(entry, scope, password_refused))
 
     def _lead_to(self, flow_id: str) -> RepairsFlowResult:
         return self.async_abort(reason="sign_in_opened", next_flow=(FlowType.CONFIG_FLOW, flow_id))
@@ -221,7 +223,9 @@ class _SignInFix(RepairsFlow):
     def _open_dialogs(self, entry: ConfigEntry) -> Iterable[ConfigFlowResult]:
         return entry.async_get_active_flows(self.hass, {SOURCE_REAUTH, SOURCE_RECONFIGURE})
 
-    async def _async_sign_in_flow(self, entry: ConfigEntry, scope: str | None) -> str:
+    async def _async_sign_in_flow(
+        self, entry: ConfigEntry, scope: str | None, password_refused: bool
+    ) -> str:
         """The id of the entry's open sign-in dialog, else of a new re-authentication one for
         ``scope``. A password form a fix or the user opened for another country is closed
         first.
@@ -241,7 +245,12 @@ class _SignInFix(RepairsFlow):
                 unique_id=entry.unique_id,
                 title_placeholders={"name": entry.title},
             ),
-            data={**entry.data, DATA_SCOPE: scope, DATA_OPENED_BY: self.issue_key},
+            data={
+                **entry.data,
+                DATA_SCOPE: scope,
+                DATA_OPENED_BY: self.issue_key,
+                DATA_PASSWORD_REFUSED: password_refused,
+            },
         )
         return opened["flow_id"]
 
@@ -265,24 +274,29 @@ class SessionRefusedFix(_SignInFix):
 
 
 class CountrySignInFix(_SignInFix):
-    """Sign in to a country eufy does not serve yet, for the question it asks. The entry then
-    reloads with that country in use."""
+    """Sign in to a country eufy does not serve yet, for the question it asks, or with another
+    password than the one it refused. The entry then reloads with that country in use."""
 
     issue_key = ISSUE_COUNTRY_SIGN_IN
 
     def _confirm_form(self, entry: ConfigEntry, country: str) -> RepairsFlowResult:
         issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self._issue_id)
         shown = (issue.translation_placeholders if issue is not None else None) or {}
+        data = (issue.data if issue is not None else None) or {}
         return self.async_show_form(
-            step_id="confirm",
+            step_id="confirm_password" if data.get(DATA_PASSWORD_REFUSED) is True else "confirm",
             data_schema=vol.Schema({}),
             description_placeholders={
                 "account": errors.markdown_literal(errors.account_label(entry)),
                 "country": country,
                 "countries": shown.get("countries", ""),
+                "before": shown.get("before", ""),
+                "going_back": shown.get("going_back", ""),
                 _DOCS_URL: errors.issue_docs_url(ISSUE_COUNTRY_SIGN_IN),
             },
         )
+
+    async_step_confirm_password = _SignInFix.async_step_confirm
 
 
 class KeyRejectedFix(RepairsFlow):
@@ -511,7 +525,14 @@ class PendingInvitesFix(RepairsFlow):
                 # country is not signed in to again (its sign-in would be refused): only
                 # a change of the extra countries asks it again.
                 account = {"account": errors.markdown_literal(self._account())}
-                if read.not_asked or not shown.isdisjoint(read.suspended):
+                eufy = entry.runtime_data.eufy
+                removed = runtime.removed_countries(
+                    eufy,
+                    runtime.login_countries(self.hass, entry.options),
+                    await eufy.async_cloud_status(),
+                )
+                # No reload signs in to a country the options no longer name.
+                if set(read.not_asked) - removed.keys() or not shown.isdisjoint(read.suspended):
                     self._reload()
                     return self.async_abort(
                         reason="invites_partly_read_reload", description_placeholders=account

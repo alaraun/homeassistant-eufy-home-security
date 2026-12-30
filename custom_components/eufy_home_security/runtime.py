@@ -38,6 +38,7 @@ from eufy_home_security import (
     STATION_SESSION_LIMIT,
     CloudDevice,
     CloudInvite,
+    CloudStatus,
     CountryRefusal,
     EufySecurity,
     EufySecurityError,
@@ -47,10 +48,11 @@ from eufy_home_security import (
     PendingInvites,
     RateLimitedError,
     Reach,
+    SessionState,
     StationClaims,
     async_forget_account,
 )
-from eufy_home_security.cloud.const import scope_region
+from eufy_home_security.cloud.const import scope_country, scope_region
 from eufy_home_security.mqtt.account import EufyMqttAccount
 
 from . import errors
@@ -440,6 +442,53 @@ async def async_session_usable(eufy: EufySecurity) -> bool:
     Reads the cache only.
     """
     return (await eufy.async_cloud_status()).login_need is LoginNeed.NONE
+
+
+def removed_countries(
+    eufy: EufySecurity, countries: str | list[str], status: CloudStatus
+) -> dict[str, str]:
+    """The countries in use that ``countries`` (:func:`login_countries`) does not name, by login
+    scope: they stay in use while a new one waits, and the library signs in to none of them."""
+    if not status.countries_waiting:
+        return {}
+    in_use = eufy.cloud.login_country
+    main = in_use.code if in_use is not None else None
+    asked = [countries] if isinstance(countries, str) else countries
+    codes = {scope: scope_country(scope) or main for scope in status.regions}
+    return {scope: code for scope, code in codes.items() if code and code not in asked}
+
+
+def ended_countries(
+    eufy: EufySecurity, countries: str | list[str], status: CloudStatus
+) -> list[str]:
+    """The :func:`removed_countries` whose devices get nothing new from the cloud any more:
+    their session has ended. One that no listed device is under loses nothing."""
+    listed = {device.region for device in eufy.listed_devices.values()}
+    return [
+        code
+        for scope, code in removed_countries(eufy, countries, status).items()
+        if scope in listed and status.regions[scope].session_state is not SessionState.USABLE
+    ]
+
+
+def _refusal(status: CloudStatus, scope: str) -> CountryRefusal | None:
+    """Why the waiting country of ``scope`` is not in use; None for any other scope."""
+    waiting = status.countries_waiting.values()
+    return next((country.refusal for country in waiting if country.scope == scope), None)
+
+
+async def async_saved_password_usable(eufy: EufySecurity, scope: str) -> bool:
+    """Whether there is a saved password eufy did not refuse for ``scope``'s country. Reads the
+    cache only."""
+    status = await eufy.async_cloud_status()
+    return status.password_cached and _refusal(status, scope) is not CountryRefusal.PASSWORD
+
+
+async def async_new_country_refused(eufy: EufySecurity, country: str) -> bool:
+    """Whether eufy refused ``country``, a changed login country that waits: a sign-in without a
+    scope then goes to the one still in use. Reads the cache only."""
+    new = (await eufy.async_cloud_status()).countries_waiting.get(country)
+    return new is not None and new.refusal in (CountryRefusal.LOGIN, CountryRefusal.PASSWORD)
 
 
 async def async_answer_fits(eufy: EufySecurity, scope: str | None, *, asks: bool) -> bool:

@@ -101,6 +101,12 @@ async def _unload(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
     await hass.async_block_till_done()
 
 
+def _follower(
+    hass: HomeAssistant, entry: ConfigEntry[Any], read_status: Any
+) -> waiting_countries.WaitingCountries:
+    return waiting_countries.WaitingCountries(hass, entry, read_status, lambda _status: [])
+
+
 def _status(refusal: CountryRefusal | None, next_in: float | None, code: str = "CH") -> Any:
     return CountryStatus(scope=f"eu:{code}", refusal=refusal, next_login_in=next_in)
 
@@ -374,17 +380,19 @@ async def test_a_later_list_that_serves_the_country_withdraws_the_repair(
     await _unload(hass, entry)
 
 
-async def test_a_login_country_without_a_session_still_asks_for_a_sign_in(
+async def test_a_login_country_kept_as_an_extra_without_a_session_asks_for_a_sign_in(
     hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
 ) -> None:
+    """The one case in which a new country's question ends the setup."""
     entry = await set_up_countries(hass, hass_storage, countries, "EE")
     entry.runtime_data.eufy.cache.cloud_sessions()["eu"].clear()
     countries.answer["CH"] = "code"
 
-    await change_countries(hass, entry, "CH")
+    await change_countries(hass, entry, "CH", "EE")
 
     assert _state(entry) is ConfigEntryState.SETUP_ERROR
     (flow,) = reauth_flows(hass)
+    assert flow["step_id"] == "reauth_country"
     countries.forget_calls()
     result = await _submit(hass, flow["flow_id"], {})
     assert result["step_id"] == "verify_code"
@@ -404,6 +412,11 @@ async def test_a_login_country_without_a_session_still_asks_for_a_sign_in(
     [
         (_status(CountryRefusal.VERIFY_CODE, None), True, "eufy asks for a code"),
         (_status(CountryRefusal.LOGIN, None), False, "does not try again by itself."),
+        (
+            _status(CountryRefusal.PASSWORD, None),
+            True,
+            "eufy refused the password for this country. Home Assistant does not try again",
+        ),
         (_status(CountryRefusal.LOGIN, 60.0), False, "tries again later."),
         (_status(CountryRefusal.SESSION, None), True, "does not try again by itself."),
         (_status(CountryRefusal.SESSION, 60.0), False, "tries again later."),
@@ -528,7 +541,7 @@ async def test_a_status_that_cannot_be_read_changes_nothing(
     async def fails() -> Any:
         raise StorageError("disk")
 
-    await waiting_countries.WaitingCountries(hass, entry, fails).async_sync()
+    await _follower(hass, entry, fails).async_sync()
 
     assert _notice(hass).issue_id == issue_id
     await _unload(hass, entry)
@@ -550,7 +563,7 @@ async def test_a_read_an_unload_overtakes_writes_nothing(
         await gate.wait()
         return status
 
-    follower = waiting_countries.WaitingCountries(hass, entry, slow)
+    follower = _follower(hass, entry, slow)
     read = hass.async_create_task(follower.async_sync())
     await asyncio.sleep(0)
     if ends == "reload":
@@ -693,7 +706,8 @@ def test_every_country_the_options_offer_has_a_name() -> None:
 def test_every_reason_has_its_text() -> None:
     strings = json.loads((_COMPONENT / "strings.json").read_text())
     texts = strings["selector"]["country_waiting"]["options"]
-    assert {*CountryRefusal, "no_answer", "tries_again", "no_retry"} == set(texts)
+    others = {"no_answer", "tries_again", "no_retry", "before_works", "before_ended", "going_back"}
+    assert {*CountryRefusal, *others} == set(texts)
 
 
 async def test_the_options_save_keeps_asking_every_country_once(

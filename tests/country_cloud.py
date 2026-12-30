@@ -40,6 +40,11 @@ PICTURE: Final = "data:image/png;base64,iVBORw0KGgoSYNTHETIC+/w=="
 CH_SENSOR: Final = SENSOR_SN
 DE_SENSOR: Final = f"{SENSOR_SN[:-1]}{(int(SENSOR_SN[-1]) + 1) % 10}"
 _HOMES: Final = {"EE": "eu", "CH": "eu", "DE": "eu"}
+_REFUSALS: Final = {
+    "login": (401, 401),
+    "body": (200, 26502),
+    "password": (200, int(cloud_const.CloudCode.EMAIL_OR_PASSWORD_ERROR)),
+}
 _LIST_PATHS: Final = (
     cloud_const.DEVICES_PATH,
     cloud_const.HOUSES_PATH,
@@ -49,8 +54,8 @@ _token: ContextVar[str] = ContextVar("country_cloud_token", default="")
 
 class CountryCloud:
     """``cloud`` answering per country. ``answer`` names what a country meets: ``code`` or
-    ``captcha`` (a question at each sign-in), ``login`` (HTTP 401) or ``body`` (a plain
-    refusal of the sign-in), ``session`` (its session is refused), ``code+session`` (both),
+    ``captcha`` (a question at each sign-in), ``login`` (HTTP 401), ``body`` (a plain
+    refusal) or ``password`` (the password refused), ``session`` (its session is refused), ``code+session`` (both),
     ``offline`` (no answer). ``logins``, ``codes`` and ``lists`` hold the country of each
     sign-in, e-mailed code and device list asked."""
 
@@ -111,8 +116,8 @@ class CountryCloud:
         if how == "offline":
             raise CommunicationError("down")
         self.logins.append(country)
-        if how in ("login", "body"):
-            status, code = (401, 401) if how == "login" else (200, 26502)
+        if how in _REFUSALS:
+            status, code = _REFUSALS[how]
             raise testing_cloud._Refusal(FakeCloud.refusal(status, code, "no"))
         if how == "captcha" and payload.get("answer") != CAPTCHA_ANSWER:
             self.pictures += 1

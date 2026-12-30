@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Iterable, Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Any, Final, NamedTuple, TypedDict
 
@@ -18,7 +19,10 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
-from homeassistant.helpers.event import async_track_entity_registry_updated_event
+from homeassistant.helpers.event import (
+    async_track_entity_registry_updated_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.typing import ConfigType
 
 from eufy_home_security import (
@@ -369,7 +373,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         stop_fired = True
         await _async_close()
 
-    waiting = waiting_countries.WaitingCountries(hass, entry, eufy.async_cloud_status)
+    waiting = waiting_countries.WaitingCountries(
+        hass,
+        entry,
+        eufy.async_cloud_status,
+        partial(runtime.ended_countries, eufy, runtime.login_countries(hass, entry.options)),
+    )
     entry.async_on_unload(waiting.async_close)
 
     @callback
@@ -447,6 +456,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     errors.sync_no_devices_issue(hass, entry, (await eufy.async_cloud_status()).regions)
     errors.sync_skipped_devices_issues(hass, entry, eufy.skipped_devices)
     await waiting.async_sync()
+    entry.async_on_unload(
+        async_track_time_interval(hass, waiting.async_check, waiting_countries.CHECK_INTERVAL)
+    )
     # A shared home or device shows only once its invitation is accepted. Read on a reload the user
     # started, when the account lists no station, or when this setup fetched the list anyway;
     # otherwise (a warm setup builds from the cached list), and when the read fails, the invitations
