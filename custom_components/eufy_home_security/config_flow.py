@@ -803,6 +803,9 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         without a scope then goes to the one still in use, where the same password can be right.
         """
         if scope is None and new_refused:
+            # A setup that failed before its list still holds the options' request to ask every
+            # country, which would sign in to the refused one again.
+            runtime.take_rescan_at_setup(self.hass, self._flow_entry().entry_id)
             return ERROR_NEW_COUNTRY_REFUSED
         key = _sign_in_error(err, scope)
         if saved and key == ERROR_COUNTRY_PASSWORD:

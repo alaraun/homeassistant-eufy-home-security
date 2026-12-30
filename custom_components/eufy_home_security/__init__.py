@@ -378,6 +378,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         entry,
         eufy.async_cloud_status,
         partial(runtime.ended_countries, eufy, runtime.login_countries(hass, entry.options)),
+        partial(runtime.listed_countries_signed_in, eufy),
     )
     entry.async_on_unload(waiting.async_close)
 

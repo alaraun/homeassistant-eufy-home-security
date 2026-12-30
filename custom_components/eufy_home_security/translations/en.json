@@ -339,7 +339,8 @@
         "tries_again": "Home Assistant tries again later.",
         "no_retry": "Home Assistant does not try again by itself.",
         "before_works": "The countries you used before stay in use, and their devices work as before.",
-        "before_ended": "The countries you used before stay in use. But no valid sign-in is left for {ended}, and Home Assistant makes no new one for a country you removed. The devices there still work locally. They get no new event pictures and no other new data from the eufy cloud until eufy serves the new country, or until you choose the old one again in the options of the integration (Configure).",
+        "before_in_use": "The countries you used before stay in use.",
+        "before_ended": "The countries you used before stay in use. But no valid sign-in is left for {ended}, and Home Assistant makes no new one for a country you removed. The devices there still work locally. They get no new event pictures and no other new data from the eufy cloud, unless you choose the old country again in the options of the integration (Configure). Once eufy serves the new country, devices that it does not list leave Home Assistant.",
         "going_back": "Going back to the countries you used before normally needs no new sign-in."
       }
     }
@@ -398,7 +399,7 @@
           },
           "confirm_password": {
             "title": "Sign in to eufy for one country",
-            "description": "eufy does not serve these sign-in countries of the eufy account {account} yet:\n\n{countries}\n\n{before}\n\nSubmit to open the sign-in dialog for {country}, and enter the password of the eufy account there. Home Assistant does not send the saved one to this country again, because repeated failed sign-ins lock the account for 24 hours. Nothing is sent to eufy until you submit that dialog too.\n\nIf you do not need this country, do not submit. Choose another country in the options of the integration (Configure). {going_back}\n\nDuring the sign-in the devices of this account are unavailable, until it ends or you close the dialog. It takes one sign-in, or two when eufy then asks a question, and Home Assistant makes at most 3 in 6 hours. When none is left, it sends nothing and says so.\n\nIgnore hides this repair until the countries or the reason change.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+            "description": "eufy does not serve these sign-in countries of the eufy account {account} yet:\n\n{countries}\n\n{before}\n\nSubmit to open the sign-in dialog for {country}, and enter the password of the eufy account there. Home Assistant does not send the saved one to this country again, because repeated failed sign-ins lock the account for 24 hours. Nothing is sent to eufy until you submit that dialog too.\n\nIf you do not need this country, do not submit. Choose another country in the options of the integration (Configure). {going_back}\n\nDuring the sign-in the devices of this account are unavailable, until it ends or you close the dialog. It takes one sign-in, or two when eufy then asks a question, and Home Assistant makes at most 3 in 6 hours. When none is left, it sends nothing and says so. When this is the last one and eufy asks for a code, you cannot use that code: try again after 6 hours.\n\nIgnore hides this repair until the countries or the reason change.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {

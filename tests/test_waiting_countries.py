@@ -104,7 +104,9 @@ async def _unload(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
 def _follower(
     hass: HomeAssistant, entry: ConfigEntry[Any], read_status: Any
 ) -> waiting_countries.WaitingCountries:
-    return waiting_countries.WaitingCountries(hass, entry, read_status, lambda _status: [])
+    return waiting_countries.WaitingCountries(
+        hass, entry, read_status, lambda _status: [], lambda _status: True
+    )
 
 
 def _status(refusal: CountryRefusal | None, next_in: float | None, code: str = "CH") -> Any:
@@ -706,7 +708,8 @@ def test_every_country_the_options_offer_has_a_name() -> None:
 def test_every_reason_has_its_text() -> None:
     strings = json.loads((_COMPONENT / "strings.json").read_text())
     texts = strings["selector"]["country_waiting"]["options"]
-    others = {"no_answer", "tries_again", "no_retry", "before_works", "before_ended", "going_back"}
+    others = {"no_answer", "tries_again", "no_retry", "going_back"}
+    others |= {"before_works", "before_in_use", "before_ended"}
     assert {*CountryRefusal, *others} == set(texts)
 
 

@@ -50,6 +50,7 @@ from custom_components.eufy_home_security.const import (
 pytestmark = pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
 
 _WORKS = "The countries you used before stay in use, and their devices work as before."
+_IN_USE = "The countries you used before stay in use."
 
 
 @pytest.fixture
@@ -203,7 +204,7 @@ async def test_only_a_country_the_options_no_longer_name_is_said_to_have_ended(
     ended: str,
     named: str | None,
 ) -> None:
-    """The library signs in again to the others."""
+    """The library signs in again to the others, whose devices get no cloud data until then."""
     entry = await set_up_countries(hass, hass_storage, countries, "EE", "DE")
     await _end_session(entry, ended)
     # A kept country's own sign-in is not answered, so its session stays gone.
@@ -214,7 +215,7 @@ async def test_only_a_country_the_options_no_longer_name_is_said_to_have_ended(
     status = await entry.runtime_data.eufy.async_cloud_status()
     assert status.regions[ended].session_state is not SessionState.USABLE
     if named is None:
-        assert _said(hass) == _WORKS
+        assert _said(hass) == _IN_USE
     else:
         assert f"no valid sign-in is left for {named}, " in _said(hass)
     assert DE_SENSOR in device_rows(hass, entry)
@@ -238,12 +239,14 @@ async def test_a_removed_country_no_listed_device_is_under_loses_nothing(
     assert runtime.ended_countries(eufy, "CH", status) == []
     object.__setattr__(status.regions["eu"], "session_state", SessionState.ENDED)
     assert runtime.ended_countries(eufy, "CH", status) == ["EE"]
+    assert not runtime.listed_countries_signed_in(eufy, status)
     monkeypatch.setattr(
         eufy,
         "listed_devices",
         {sn: replace(device, region="eu:DE") for sn, device in eufy.listed_devices.items()},
     )
     assert runtime.ended_countries(eufy, "CH", status) == []
+    assert runtime.listed_countries_signed_in(eufy, status)
     await _unload(hass, entry)
 
 
@@ -269,11 +272,15 @@ async def test_a_password_the_new_country_refuses_is_offered_to_the_one_before(
     result = await _submit(hass, flow["flow_id"], typed)
 
     assert result["errors"] == {"base": "new_country_refused"}
-    assert set(countries.logins) == {"CH"}
+    assert countries.logins == ["CH"]
     countries.forget_calls()
     result = await _submit(hass, flow["flow_id"], typed)
     assert result["reason"] == "reauth_successful"
-    assert countries.logins[0] == "EE"
+    # The country that refused it does not get the same password again.
+    assert countries.logins == ["EE"]
+    countries.forget_calls()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert countries.logins == []
     assert _state(entry) is ConfigEntryState.LOADED
     assert (await cached(hass)).password == SYNTHETIC.password
     await _unload(hass, entry)
@@ -504,4 +511,39 @@ async def test_an_invitation_of_a_removed_country_reloads_nothing(
 
     assert result["reason"] == "invites_partly_read"
     assert len(built_clients) == clients
+    await _unload(hass, entry)
+
+
+async def test_an_invitation_of_a_kept_country_without_a_session_reloads_beside_a_removed_one(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    """The reload signs in to the kept country; the removed one beside it changes nothing."""
+    countries.cloud.country_regions["US"] = "us"
+    entry = await set_up_countries(hass, hass_storage, countries, "EE", "CH", "DE")
+    await _end_session(entry, "eu:CH")
+    await _end_session(entry, "eu:DE")
+    countries.answer.update({"CH": "offline", "US": "login"})
+    await change_countries(hass, entry, "EE", "CH", "US")
+    invite = CloudInvite(
+        kind="house",
+        region="eu:CH",
+        invite_id=1,
+        house_id="synthetic-house",
+        house_name="Synthetic Home",
+        inviter="synthetic-owner",
+    )
+    runtime.remember_invites(hass, entry.entry_id, [invite])
+    errors.sync_pending_invites_issue(hass, entry, [invite])
+    (issue_id,) = [
+        issue.issue_id
+        for issue in ir.async_get(hass).issues.values()
+        if issue.translation_key == ISSUE_PENDING_INVITES
+    ]
+    read = await entry.runtime_data.eufy.async_read_pending_invites()
+    assert set(read.not_asked) == {"eu:CH", "eu:DE"}
+
+    result = await open_fix(hass, issue_id)
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "invites_partly_read_reload"
     await _unload(hass, entry)

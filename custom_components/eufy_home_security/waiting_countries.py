@@ -101,8 +101,10 @@ class WaitingCountries:
     """Keeps the issue in step with one client's cloud status, whose read sends nothing.
 
     ``read_status`` is the client's ``async_cloud_status``; ``ended`` names the countries of a
-    status that are in use without a session (``runtime.ended_countries``). Nothing is written
-    once the client closes, so a read that a reload overtakes leaves the issue to the next setup.
+    status that are in use without a session and get no new one (``runtime.ended_countries``);
+    ``signed_in`` tells whether every one in use has a session
+    (``runtime.listed_countries_signed_in``). Nothing is written once the client closes, so a
+    read that a reload overtakes leaves the issue to the next setup.
     """
 
     def __init__(
@@ -111,11 +113,13 @@ class WaitingCountries:
         entry: ConfigEntry[Any],
         read_status: Callable[[], Awaitable[CloudStatus]],
         ended: Callable[[CloudStatus], list[str]],
+        signed_in: Callable[[CloudStatus], bool],
     ) -> None:
         self._hass = hass
         self._entry = entry
         self._read_status = read_status
         self._ended = ended
+        self._signed_in = signed_in
         self._closed = False
 
     @callback
@@ -150,7 +154,9 @@ class WaitingCountries:
             return
         if status.countries_waiting:
             ended = self._ended(status)
-            _show_issue(self._hass, self._entry, status.countries_waiting, ended, texts)
+            in_use = "before_works" if self._signed_in(status) else "before_in_use"
+            before = texts.get(f"{_TEXTS}{'before_ended' if ended else in_use}", "")
+            _show_issue(self._hass, self._entry, status.countries_waiting, ended, before, texts)
         else:
             delete_issue(self._hass, self._entry.entry_id)
 
@@ -160,10 +166,12 @@ def _show_issue(
     entry: ConfigEntry[Any],
     waiting: Mapping[str, CountryStatus],
     ended: list[str],
+    before: str,
     texts: Mapping[str, str],
 ) -> None:
     """The issue for ``waiting``, a country the user can sign in to first; ``ended`` are the
-    countries in use whose devices get nothing new from the cloud.
+    countries in use whose devices get nothing new from the cloud, ``before`` is the text on
+    those in use.
 
     The id names each waiting country with its reason, so an ignore holds for the case it was
     given for: another country or reason shows again, a session that ended does not.
@@ -184,7 +192,6 @@ def _show_issue(
         # Setup awaits this, so a reason without a text costs the reason alone.
         parts = [texts.get(f"{_TEXTS}{key}", "") for key in (reasons[code], retry)]
         lines.append(f"{country_name(code)}: {' '.join(filter(None, parts))}".rstrip(": "))
-    before = texts.get(f"{_TEXTS}{'before_ended' if ended else 'before_works'}", "")
     names = markdown_literal(", ".join(country_name(code) for code in ended))
     key = ISSUE_COUNTRY_SIGN_IN if fixable else ISSUE_COUNTRY_WAITING
     case = "-".join(f"{code}.{reasons[code]}" for code in sorted(waiting))

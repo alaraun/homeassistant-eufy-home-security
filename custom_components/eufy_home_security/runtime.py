@@ -471,6 +471,17 @@ def ended_countries(
     ]
 
 
+def listed_countries_signed_in(eufy: EufySecurity, status: CloudStatus) -> bool:
+    """Whether every country in use with a listed device has a session, so that its devices get
+    their cloud data."""
+    listed = {device.region for device in eufy.listed_devices.values()}
+    return all(
+        region.session_state is SessionState.USABLE
+        for scope, region in status.regions.items()
+        if scope in listed
+    )
+
+
 def _refusal(status: CloudStatus, scope: str) -> CountryRefusal | None:
     """Why the waiting country of ``scope`` is not in use; None for any other scope."""
     waiting = status.countries_waiting.values()
