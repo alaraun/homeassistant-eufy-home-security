@@ -164,6 +164,8 @@ async def test_library_errors_are_form_errors(
         (AuthenticationError("rejected"), "invalid_auth"),
         (RateLimitedError(), "login_limited"),
         (LoginLimitedError(retry_after=60), "login_limited"),
+        (LoginLimitedError(retry_after=60, origin="hold_off"), "login_limited"),
+        (LoginLimitedError(retry_after=60, origin="budget"), "sign_ins_spent"),
         (RefreshCooldownError(retry_after=30), "login_limited"),
         (SessionReplacedError(), "session_replaced"),
         (KeyRejectedError("key rejected"), "cannot_connect"),

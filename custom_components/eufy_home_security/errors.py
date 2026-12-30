@@ -119,6 +119,7 @@ from .const import (
     ERROR_LOGIN_REFUSED,
     ERROR_SESSION_REJECTED,
     ERROR_SESSION_REPLACED,
+    ERROR_SIGN_INS_SPENT,
     ERROR_VERIFICATION_REFUSED,
     EXC_ACCOUNT_REJECTED,
     EXC_AUTH_FAILED,
@@ -879,7 +880,8 @@ def flow_error_key(err: EufySecurityError) -> str:
     the sign-in itself), ``SessionRejectedError`` and ``LoginVerificationError`` (eufy
     refused the code answer) are ``AuthenticationError`` but the password was not
     rejected, and ``LoginLimitedError`` and ``RefreshCooldownError``
-    are both ``RateLimitedError``. Everything else, transport and station errors
+    are both ``RateLimitedError``; the library's own limit of sign-ins (``origin``
+    ``"budget"``) is told apart from eufy's. Everything else, transport and station errors
     included, means eufy could not be reached or could not finish: that key is the
     catch-all, so the error's type and message are logged at WARNING (the form text
     cannot say which). A two-step code or captcha challenge gets its own step in the
@@ -896,7 +898,7 @@ def flow_error_key(err: EufySecurityError) -> str:
     if isinstance(err, AuthenticationError):
         return ERROR_INVALID_AUTH
     if isinstance(err, RateLimitedError):
-        return ERROR_LOGIN_LIMITED
+        return ERROR_SIGN_INS_SPENT if err.origin == "budget" else ERROR_LOGIN_LIMITED
     if isinstance(err, SessionReplacedError):
         return ERROR_SESSION_REPLACED
     _LOGGER.warning("eufy sign-in did not complete: %s: %s", type(err).__name__, err)

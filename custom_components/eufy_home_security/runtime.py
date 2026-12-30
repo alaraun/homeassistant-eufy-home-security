@@ -429,8 +429,11 @@ async def async_answer_fits(eufy: EufySecurity, scope: str | None, *, asks: bool
         for waiting in status.countries_waiting.values()
     ):
         return True
-    cluster = None if scope is None else status.regions.get(scope_region(scope))
-    spent = status.logins_in_window if cluster is None else cluster.logins_in_window
+    if scope is None:
+        spent = status.logins_in_window
+    else:
+        # From the cache: the status counts no cluster that only a waiting country is on.
+        spent = len(eufy.cache.recent_logins(status.login_window, scope_region(scope)))
     return spent + 2 <= status.login_budget
 
 

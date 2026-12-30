@@ -988,14 +988,19 @@ async def test_the_dialog_of_the_fix_sends_nothing_while_its_code_could_not_be_a
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
 ) -> None:
-    """Right after the sign-in with a code one of the library's three is left: enough for the
-    password, not for the code eufy would then e-mail."""
+    """After a sign-in with a code one of the library's three is left: enough for the password,
+    not for the code eufy would then e-mail."""
     refusing.on = False
     entry = await set_up_warm(hass, seed_warm_cache)
     await _sign_in_with_code(hass, refusing, entry)
     await advance_to_poll(hass, 61)
     await wait_until(lambda: _repair(hass, entry) is not None)
     _, flow_id = (await _confirm_fix(hass, entry))["next_flow"]
+    await _hours_later(hass, built_clients)  # the account's first sign-in, and the two above
+    cache = built_clients[-1].cache
+    for _ in range(2):
+        cache.note_login(cloud_const.LOGIN_BUDGET_WINDOW_SECONDS, "eu")
+    await cache.async_save()
 
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_PASSWORD: SYNTHETIC.password}

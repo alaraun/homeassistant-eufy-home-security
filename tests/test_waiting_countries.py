@@ -211,6 +211,65 @@ async def test_a_code_is_asked_for_only_while_its_answer_can_be_sent(
     await _unload(hass, entry)
 
 
+async def test_a_code_after_a_mistyped_one_says_that_the_sign_ins_are_spent(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    entry = await set_up_countries(hass, hass_storage, countries, "EE")
+    countries.answer["CH"] = "code"
+    await change_countries(hass, entry, "EE", "CH")
+    flow_id = (await confirm_fix(hass, _notice(hass).issue_id))["next_flow"][1]
+    assert (await _submit(hass, flow_id, {}))["step_id"] == "verify_code"
+    result = await _submit(hass, flow_id, {"verify_code": "000000"})
+    assert (result["step_id"], result["errors"]) == (
+        "verify_code",
+        {"base": "invalid_verify_code"},
+    )
+    assert countries.logins == ["CH"] * 3
+
+    result = await _submit(hass, flow_id, {"verify_code": CODE})
+
+    assert result["errors"] == {"base": "sign_ins_spent"}
+    assert countries.logins == ["CH"] * 3
+    hass.config_entries.flow.async_abort(flow_id)
+    await hass.async_block_till_done()
+    assert _state(entry) is ConfigEntryState.LOADED
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(("others", "held"), [(2, False), (0, True)])
+async def test_the_sign_ins_left_are_those_of_the_countrys_own_cluster(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    countries: CountryCloud,
+    built_clients: list[EufySecurity],
+    others: int,
+    held: bool,
+) -> None:
+    """eufy's US cluster serves no country in use yet. Sign-ins on the EU one, such as the
+    account's setup with a code, take none of its three; those on its own do."""
+    entry = await set_up_countries(hass, hass_storage, countries, "EE")
+    cloud = countries.cloud
+    cloud.country_regions = {**(cloud.country_regions or {}), "US": "us"}
+    countries.devices["US"] = []
+    cache = built_clients[-1].cache
+    for cluster in ["eu"] * others + ["us"] * held:
+        cache.note_login(6 * 3600.0, cluster)
+    await cache.async_save()
+    countries.answer["US"] = "code"
+    await change_countries(hass, entry, "US")
+    flow_id = (await confirm_fix(hass, _notice(hass).issue_id))["next_flow"][1]
+    countries.forget_calls()
+
+    result = await _submit(hass, flow_id, {})
+
+    assert result["step_id"] == ("reauth_country" if held else "verify_code")
+    assert countries.codes == ([] if held else ["US"])
+    if not held:
+        result = await _submit(hass, flow_id, {"verify_code": CODE})
+        assert result["reason"] == "country_signed_in"
+    await _unload(hass, entry)
+
+
 async def test_a_dialog_closed_at_the_code_brings_the_entry_and_its_repair_back(
     hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
 ) -> None:

@@ -146,6 +146,16 @@ def install(
         finally:
             _token.reset(token)
 
+    real_login = testing_cloud._FakeCloudApi._send_login
+
+    async def send_login(self: Any, identity: Any, wrapped: Any, ab: str, answer: Any) -> Any:
+        if answer.get("verify_code") not in (None, "", CODE):
+            fake.logins.append(ab)
+            code = int(cloud_const.CloudCode.VERIFY_CODE_ERROR)
+            return code, {"code": code, "msg": "wrong code", "data": {}}, {}
+        return await real_login(self, identity, wrapped, ab, answer)
+
+    monkeypatch.setattr(testing_cloud._FakeCloudApi, "_send_login", send_login)
     monkeypatch.setattr(testing_cloud._FakeCloudApi, "_call", call)
     monkeypatch.setattr(cloud, "_answer", fake.handle)
     return fake
