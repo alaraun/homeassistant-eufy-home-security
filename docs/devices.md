@@ -90,7 +90,7 @@ are offered, but none is tested:
 | T84A1 | Wall Light Cam S100, standalone | **Light** light turns the lamp on and off and sets its brightness (the **Lighting** switch is a separate setting); **Microphone** switch, write-only (assumed state), also behind a HomeBase, where its lamp is no light but a read-only diagnostic binary sensor, off by default |
 | T90S0 | eufy Smoke Sensor E10, on a HomeBase | **Smoke** (on in an alarm), **Problem**, **End of life**, **Low battery**, **Alarm muted** and **Testing** binary sensors, from its status; the eufy app's card shows all but **Testing**, the library's reading of the test flags. The HomeBase reports a change at once; also an **Alarm test** siren ([usage.md](usage.md#sirens)) |
 | T8931 | Smoke Alarm Listener, on a HomeBase | the T90S0's binary sensors; no **Alarm test** siren |
-| T9000 | HomeBase Professional S1 | only with the experimental option [WebRTC stations](usage.md#webrtc-stations): guard mode, settings, storage and events of it and its devices, and live view and **Capture live image** of most camera models behind it, one camera at a time. Users report it working (camera state, detections, settings and live view). The diagnostics download shows how far each connect got and how its link ended ([troubleshooting.md](troubleshooting.md#diagnostics)) |
+| T9000 | HomeBase Professional S1 | only with the option [WebRTC stations](usage.md#webrtc-stations): guard mode, settings, storage and events of it and its devices, and live view and **Capture live image** of most camera models behind it, one camera at a time. Users report it working (camera state, detections, settings and live view). The diagnostics download shows how far each connect got and how its link ended ([troubleshooting.md](troubleshooting.md#diagnostics)) |
 | T8N00 | Network Video Recorder S4 | as the T9000; live view behind it reported working by one user, the rest not tested on hardware |
 | T7000 | Network Video Recorder E5 | as the T9000, none of it tested on hardware; a T8115 behind it gets no live view |
 | T8040 | MindBase | as the T9000, none of it tested on hardware; a T8115 behind it gets no live view |
@@ -149,7 +149,7 @@ reported working by users behind a HomeBase Professional S1 and by one user behi
 Network Video Recorder S4 (T8N00), declared from the eufy app and not tested behind the
 others.
 Behind a HomeBase 3 or HomeBase Mini, a camera the eufy app streams over WebRTC gets
-live view with the experimental [WebRTC stations](usage.md#live-view-over-webrtc-behind-a-homebase)
+live view with the [WebRTC stations](usage.md#live-view-over-webrtc-behind-a-homebase)
 option where the library opens it on the WebRTC live call (for example a Video Doorbell
 S4, T8215, T8217, T8223 or T8224), with **Capture live image** from that call, sound
 where the camera sends AAC-LC, not authenticated and only partly encrypted
@@ -236,7 +236,7 @@ are a HomeBase 3 (T8030), HomeBase 2 (T8010), HomeBase Mini (T8025), Wi-Fi Doorb
 | Wi-Fi Bridge & Doorbell Chime (T8021) | 3.2.8.2 |
 
 None behind a HomeBase Professional S1 (T9000), a MindBase (T8040) or an NVR (T8N00,
-T7000): the eufy app reaches them over WebRTC, so none with the experimental [WebRTC
+T7000): the eufy app reaches them over WebRTC, so none with the [WebRTC
 stations](usage.md#webrtc-stations) option either. A T8215, T8217, T8223, T8224, T8532
 or T85M1 behind a HomeBase 3 or HomeBase Mini gets none on the firmware the eufy app
 reaches it over WebRTC on (decided per model, station and firmware, as for live video).

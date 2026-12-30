@@ -21,7 +21,7 @@ standalone cameras and a HomeBase 2 (cloud push, when switched on); for a statio
 Home Assistant cannot find on its own network and to wake a battery camera, both through
 eufy's servers; and to connect a station, or a camera, doorbell or lock on its own, that
 the eufy app reaches only over WebRTC, or to stream a camera it streams that way behind
-a HomeBase (experimental), through eufy's signaling server and, where no direct
+a HomeBase, through eufy's signaling server and, where no direct
 connection comes up, its relay. The protocol work is done by the
 [`eufy-home-security`](https://pypi.org/project/eufy-home-security/) library
 ([source](https://github.com/alaraun/python-eufy-home-security)), which Home Assistant
@@ -51,7 +51,7 @@ tracker](https://github.com/alaraun/python-eufy-home-security/issues).
 | Smart locks, video smart locks and Wi-Fi locks without a HomeBase included, where the library reads their state | lock showing locked, unlocked or jammed, with lock and unlock where the library sends the lock's command (reported working on a T8510 behind a Wi-Fi Bridge; the rest declared from the eufy app, not tested on hardware) |
 | Garage door cameras (T8452, T8453) | a garage door per door, open and close where a motor is connected |
 | Sirens, water and freeze, glass-break and smoke sensors (T8970, T90R0, T8920, T90G0, T90S0) | an alarm test siren that runs the eufy app's short alarm test (declared from the eufy app, not tested), optionally repeated for a set time (reported on a T8970, not tested); the T8970 also a battery voltage sensor (measured by one user, not confirmed by eufy) |
-| Stations, and cameras, doorbells and locks on their own, that the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) | with an experimental option: alarm panel, settings, storage and events, and live view, one camera per station at a time (users report an S1 working, live view included, and one user live view behind an NVR S4; the rest is not tested on hardware); a Smart Lock E38 or S4 Max on its own locks and unlocks over eufy's MQTT broker without the option |
+| Stations, and cameras, doorbells and locks on their own, that the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) | with an option that is off by default: alarm panel, settings, storage and events, and live view, one camera per station at a time (users report an S1 working, live view included; [the rest](docs/usage.md#webrtc-stations), arming, sound, Talk and an NVR among them, is still experimental); a Smart Lock E38 or S4 Max on its own locks and unlocks over eufy's MQTT broker without the option |
 | Keypads and other eufy devices | added as devices, with the settings the library knows |
 
 Only some models are tested on hardware; the others follow the eufy app's own model
