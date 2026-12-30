@@ -24,6 +24,7 @@ from homeassistant.helpers.typing import ConfigType
 from eufy_home_security import (
     AuthenticationError,
     CloudDevice,
+    DeviceListFetched,
     EufySecurityError,
     LoginNeed,
     PtzAction,
@@ -36,6 +37,7 @@ from eufy_home_security import (
     entity_unique_id,
     redact_serial,
 )
+from eufy_home_security import Event as LibraryEvent
 from eufy_home_security.devices import model_for_serial
 from eufy_home_security.mqtt.account import EufyMqttAccount
 
@@ -46,6 +48,7 @@ from . import (
     errors,
     history,
     homebase,
+    mac_address,
     mode_actions,
     preset_upload,
     quick_responses,
@@ -176,6 +179,7 @@ def _async_register_devices(
     serial prefix (``CloudDevice.model_id``, set for every model). ``sw_version`` is the
     cloud list's for a new row only; :func:`_async_track_firmware` keeps it at the
     station's report, which a reload with the station down must not undo.
+    No row is registered with its MAC address: ``mac_address`` adds it to the rows after.
     """
     device_registry = dr.async_get(hass)
 
@@ -362,6 +366,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         stop_fired = True
         await _async_close()
 
+    @callback
+    def _on_list_fetched(event: LibraryEvent) -> None:
+        """A list that every sign-in scope in use answered: eufy accepts their sessions."""
+        scopes = eufy.device_list_scopes
+        if isinstance(event, DeviceListFetched) and scopes is not None and scopes.complete:
+            errors.end_session_refused(hass, entry)
+
+    # From the start: setup itself may fetch the list.
+    entry.async_on_unload(eufy.subscribe(_on_list_fetched))
+
     remove_stop_listener = hass.bus.async_listen_once(
         EVENT_HOMEASSISTANT_STOP, _async_close_at_stop
     )
@@ -379,7 +393,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     except AuthenticationError as err:
         # No password cached (the library raises without contacting the cloud), or
         # eufy rejected the cached one (the library drops it). Either way only the
-        # user can supply a new one: reauth, never a retry.
+        # user can supply a new one: reauth, never a retry. A sign-in eufy itself refused
+        # (HTTP 401) goes there too: it gave no session, so a retry would sign in again.
+        errors.clear_session_refused_issue(hass, entry)
         raise errors.auth_failed(err) from err
     except (SessionReplacedError, RateLimitedError) as err:
         # Kicked out or throttled (a plain RateLimitedError too): show
@@ -413,6 +429,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         await eufy.async_discover(rescan_regions=runtime.take_rescan_at_setup(hass, entry.entry_id))
     except EufySecurityError as err:
         # No cached device list either (a cold cache): only now is the entry not ready.
+        # With the session refused too (SessionRejectedError) each retry asks for the list
+        # once on the kept session, and only the library signs in, after its own wait; for
+        # an account with e-mailed codes it never does, and the repair offers a sign-in.
+        if errors.is_session_refusal(err):
+            errors.sync_session_refused_issue(hass, entry, err)
         raise errors.cache_unavailable(err) from err
     errors.sync_no_devices_issue(hass, entry, (await eufy.async_cloud_status()).regions)
     errors.sync_skipped_devices_issues(hass, entry, eufy.skipped_devices)
@@ -765,6 +786,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
     # tick can read it, and a setup that failed part way arms no probe. The 60 s first
     # delay keeps the probe's read out of setup.
     session_probe.async_start_session_probe(hass, entry)
+    mac_address.async_follow_device_list(hass, entry)
 
     @callback
     def _async_device_disabled(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
@@ -799,8 +821,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> boo
     A successful unload deletes the entry's account-id-mismatch and cipher-unavailable
     issues, so a reload re-evaluates each station's stamps and asks for its key again
     (an ignored cipher-unavailable issue stays, see ``errors.delete_reload_scoped_issues``);
-    with the entry disabled, the setting-version reset and LAN-reply-blocked issues too
-    (a disabled entry never decides them again).
+    with the entry disabled, the session-refused, setting-version reset and
+    LAN-reply-blocked issues too (a disabled entry never decides them again).
     A reconnect never clears a mismatch issue: the library reports a mismatch at
     most once per connection.
     """
@@ -813,6 +835,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> boo
         await talkback.async_stop_entry(hass, entry.entry_id)
         errors.delete_reload_scoped_issues(hass, entry)
         if entry.disabled_by is not None:
+            errors.clear_session_refused_issue(hass, entry)
             errors.delete_variant_reset_issue(hass, entry)
             errors.delete_lan_reply_blocked_issue(hass, entry)
     else:
@@ -1772,10 +1795,11 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry[Any]) -> No
     cloud. The store itself is never deleted (library guide, "Keep it").
 
     Any account-id-mismatch or cipher-unavailable issue goes too, ignored or not: an entry
-    whose setup failed was never unloaded, so nothing else deletes it. So does the
-    setting-version reset and LAN-reply-blocked issues, which outlive an unload. The entry's cached
-    stills are deleted, and with the last entry the dashboard cards' resources. The
-    record of the recordings copied into the history goes too; the files stay.
+    whose setup failed was never unloaded, so nothing else deletes it. So do the
+    session-refused, setting-version reset and LAN-reply-blocked issues, which outlive an
+    unload. The entry's cached stills are deleted, and with the last entry the dashboard
+    cards' resources. The record of the recordings copied into the history goes too; the
+    files stay.
     """
     errors.delete_reload_scoped_issues(hass, entry, keep_ignored=False)
     await still_cache.async_remove_entry_cache(hass, entry.entry_id)
@@ -1785,6 +1809,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry[Any]) -> No
     ):
         await card.async_remove_card_resource(hass)
     errors.sync_media_not_persistent_issue(hass, entry, None)
+    errors.clear_session_refused_issue(hass, entry)
     errors.delete_variant_reset_issue(hass, entry)
     errors.delete_lan_reply_blocked_issue(hass, entry)
     await async_forget_account(runtime.cache_store(hass, entry.data[CONF_EMAIL]))

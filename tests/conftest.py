@@ -495,6 +495,16 @@ def short_handshake(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def short_param_settle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A parameter read waits a tenth of a second for the blocks of paired devices.
+
+    The library waits 1 s (``PARAM_SETTLE``), and at every read when the fake's dump has no
+    block for a device paired to it, as with an accessory or a doorbell of a test.
+    """
+    monkeypatch.setattr(session_module, "PARAM_SETTLE", 0.1)
+
+
+@pytest.fixture
 def short_media_idle(monkeypatch: pytest.MonkeyPatch) -> None:
     """A stream with no frame for half a second ends; the library waits 3 s for a
     playback and 28 s for a live stream (its quiet-gap wait plus 25 s)."""

@@ -15,7 +15,9 @@ serial: devices are named by HA device id and name, a device HA does not know by
   an event at once, then after every update of the station's coordinator (which the
   router makes on ``StationConfigChanged``, ``GuardModeChanged`` and every state) and
   every state change of its alarm panel (``AlarmChanged``), at most one per
-  ``_DEBOUNCE_S``. Follows the entry across a reload.
+  ``_DEBOUNCE_S``. Follows the entry across a reload. After the first event, there and
+  after a reload, one device-list request fetches eufy's copy again when a mode table of
+  the station comes from it (``shows_cloud_tables``); a changed copy is an event.
 - ``eufy_home_security/homebase/mode_table/set`` (admin) ``{device_id, mode, actions,
   entry_s?, entry_devices?, exit_s?, exit_devices?, expect_revision}``: one mode's
   device actions and delays in one write (``Station.async_set_mode_actions``); answers
@@ -49,7 +51,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import time
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import probatio as vol
 from homeassistant.components import websocket_api
@@ -72,6 +74,7 @@ from eufy_home_security import (
     ConfigChangedError,
     EufySecurityError,
     GuardMode,
+    LoginNeed,
     ModeInUseError,
     Schedule,
     ScheduleSlot,
@@ -82,6 +85,7 @@ from eufy_home_security import (
     SubDeviceState,
     UnsupportedConnInitError,
     UnsupportedError,
+    ValueSource,
     guard_mode_label,
     redact_serial,
 )
@@ -108,6 +112,9 @@ from .settings_layout import (
     resolve_device,
 )
 from .storage import StoragePart
+
+if TYPE_CHECKING:
+    from .runtime import EufyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -152,6 +159,12 @@ ERR_ACCOUNT_REJECTED: Final = "account_rejected"
 _REGISTERED: HassKey[bool] = HassKey(f"{DOMAIN}_homebase")
 # At most one subscription event per this many seconds.
 _DEBOUNCE_S: Final = 0.5
+# No device-list request for a card within this long of the end of the last one.
+CLOUD_REFRESH_SECONDS: Final = 60
+# Per entry id, when that request last ended (``_loop_time``). Outlives a reload, unlike
+# ``runtime_data``: a list that names another firmware reloads the entry, and an open card
+# would then ask again at once.
+_CLOUD_REFRESHED: HassKey[dict[str, float]] = HassKey(f"{DOMAIN}_homebase_cloud_refreshed")
 # A mode id for a guard-mode code ``GuardMode`` does not name: ``code_<n>``.
 _CODE_PREFIX: Final = "code_"
 
@@ -729,6 +742,98 @@ def _ws_homebase(
     connection.send_result(msg["id"], payload(hass, target))
 
 
+def _loop_time(hass: HomeAssistant) -> float:
+    """The clock ``CLOUD_REFRESH_SECONDS`` counts in."""
+    return hass.loop.time()
+
+
+def shows_cloud_tables(config: StationConfig | None, *, on_demand: bool) -> bool:
+    """Whether a mode table of ``config`` follows eufy's copy instead of the station's reports.
+
+    ``on_demand``: the station is reached on demand (a battery camera on its own). Its state
+    is the cloud's snapshot, though its tables read as reported and ``p2p``. On a held
+    connection a table counts when the camera never reported it (not ``reported``, also
+    after an own write, whose source is ``p2p`` until eufy lists it) or when a HomeBase's
+    stored table is only in eufy's copy (source ``cloud``), as a HomeBase 3's Disarmed one can
+    be while it reports Home and Away. False without a table, and for a HomeBase that reports
+    all of its tables.
+    """
+    return config is not None and any(
+        table is not None
+        and (
+            on_demand
+            or not table.reported
+            or config.sources.get(f"mode_tables.{mode_id(mode)}") is ValueSource.CLOUD
+        )
+        for mode, table in config.mode_tables.items()
+    )
+
+
+@callback
+def _refresh_cloud_copy(hass: HomeAssistant, target: ResolvedDevice) -> None:
+    """Fetch eufy's copy of the settings in the background when ``target``'s station shows a
+    mode table from it (``shows_cloud_tables``).
+
+    At most one request per entry at a time, and none within ``CLOUD_REFRESH_SECONDS`` of the
+    last one's end, whichever card asked. The entry's unload cancels it; a request cut that
+    way does not count, so a card left open over a reload asks again.
+    """
+    station = target.station
+    if not shows_cloud_tables(station.config, on_demand=station.connects_on_demand):
+        return
+    entry = target.entry
+    running = entry.runtime_data.card_refresh
+    if running is not None and not running.done():
+        return
+    ended = hass.data.get(_CLOUD_REFRESHED, {}).get(entry.entry_id)
+    if ended is not None and _loop_time(hass) - ended < CLOUD_REFRESH_SECONDS:
+        return
+    entry.runtime_data.card_refresh = entry.async_create_background_task(
+        hass, _async_refresh_cloud_copy(hass, entry), name=f"{DOMAIN} HomeBase card cloud refresh"
+    )
+
+
+async def _async_refresh_cloud_copy(hass: HomeAssistant, entry: EufyConfigEntry) -> None:
+    """One ``async_refresh_cloud_state``: a device-list request that wakes no device. A
+    changed copy arrives as ``StationConfigChanged``.
+
+    Never signs in. Sends nothing while a sign-in scope in use has no usable session, or
+    during eufy's hold-off. A session eufy no longer accepts is left for the next hourly
+    refresh: its scope keeps the copy it had, and without any other scope the request fails
+    (``NoCachedSessionError``, no reauth). The card then shows the held copy and gets no
+    error; the DEBUG log says what was not answered. A failed request counts for the limit,
+    an unexpected error included; one that was cancelled or not sent does not. The router
+    handles the account's cloud problems.
+    """
+    eufy = entry.runtime_data.eufy
+    try:
+        status = await eufy.async_cloud_status()
+        if status.login_need is not LoginNeed.NONE or status.request_hold_off is not None:
+            _LOGGER.debug("HomeBase card: cloud refresh not sent, no session or a hold-off")
+            return
+        await eufy.async_refresh_cloud_state(login=False)
+        scopes = eufy.device_list_scopes
+        if eufy.device_list_source != "fetched":
+            _LOGGER.debug("HomeBase card: cloud refresh not answered, the saved list stays")
+        elif scopes is not None and not scopes.complete:
+            _LOGGER.debug(
+                "HomeBase card: cloud refresh answered in part, %d sign-in scope(s) left out",
+                len(scopes.failed) + len(scopes.not_asked),
+            )
+    except EufySecurityError as err:
+        _LOGGER.debug("HomeBase card: cloud refresh failed: %s", type(err).__name__)
+    except Exception:
+        _count_cloud_refresh(hass, entry)
+        raise
+    _count_cloud_refresh(hass, entry)
+
+
+@callback
+def _count_cloud_refresh(hass: HomeAssistant, entry: EufyConfigEntry) -> None:
+    """Start the ``CLOUD_REFRESH_SECONDS`` without another request."""
+    hass.data.setdefault(_CLOUD_REFRESHED, {})[entry.entry_id] = _loop_time(hass)
+
+
 class _Subscription:
     """One ``homebase/subscribe``: sends the payload on every change of its station.
 
@@ -789,6 +894,7 @@ class _Subscription:
             return
         self._attach(target)
         self.send()
+        _refresh_cloud_copy(self._hass, target)
 
     @callback
     def _on_panel(self, _event: Event[EventStateChangedData]) -> None:
@@ -823,7 +929,8 @@ class _Subscription:
 def _ws_homebase_subscribe(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Subscribe to the station's payload: one event now, then one per change."""
+    """Subscribe to the station's payload: one event now, then one per change; then fetch
+    eufy's copy again where the station needs it."""
     try:
         target = _station_target(hass, msg[ATTR_DEVICE_ID])
     except Refused as err:
@@ -833,6 +940,7 @@ def _ws_homebase_subscribe(
     connection.subscriptions[msg["id"]] = subscription.close
     connection.send_result(msg["id"])
     subscription.send()
+    _refresh_cloud_copy(hass, target)
 
 
 @websocket_api.require_admin

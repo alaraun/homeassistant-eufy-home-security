@@ -24,12 +24,13 @@
   over WebRTC (the experimental [WebRTC stations](usage.md#webrtc-stations) option) is
   reached through eufy's WebRTC signaling server, as the eufy app does, and then over a
   direct or relayed connection the two sides agree on, also when it is on Home
-  Assistant's own network. It needs a working eufy session and the internet. Users report
-  a HomeBase Professional S1 working this way; the others are not tested on hardware. The
-  same kind of connection carries the live view and live image of the cameras behind an
-  S1, NVR or MindBase (not tested), and of a camera the eufy app streams over WebRTC
-  behind a HomeBase 3 or HomeBase Mini, with that option on (users got a picture from two
-  doorbell models).
+  Assistant's own network. It needs a working eufy session and the internet. The same kind
+  of connection carries the live view, live image and Talk of these devices and of the
+  cameras behind them, and of a camera the eufy app streams over WebRTC behind a HomeBase
+  3 or HomeBase Mini, with that option on. Users report a HomeBase Professional S1 working
+  this way, live view included, one user live view behind a Network Video Recorder S4
+  (T8N00), and users got a picture from two doorbell models behind a HomeBase 3; the
+  others are not tested on hardware.
   Such a live view is not authenticated and only partly encrypted, as in the eufy app:
   someone on the network path, eufy's relay included, can watch parts of it, disturb it
   or replace its picture ([usage.md](usage.md#live-view-over-webrtc-behind-a-homebase)).
@@ -152,10 +153,18 @@ location /api/hls/ {
   is empty). By itself it signs in only when the saved session of a eufy region it uses
   has run out or eufy no longer accepts it (at a start, the hourly refresh, the session
   check, or a command or card action that needs eufy, such as a station's or a lock's
-  key). When eufy no longer accepts the session it signs in once more for that request,
-  never in a retry loop. It sends no sign-in while eufy is refusing them or after 3 in 6
-  hours on one eufy cloud ([repairs](troubleshooting.md#repair-login-budget)), and none
-  by itself after another client ended its session or eufy rejected the saved password.
+  key). The session check and the fetch when a [HomeBase card](homebase-card.md#limits)
+  opens are skipped while a session has run out, and the card's fetch never signs in.
+  When eufy no longer accepts the session, any other request signs in once more, never
+  in a retry loop. When eufy refuses a session right after the sign-in that gave it,
+  Home Assistant keeps the session, runs on from the saved account and asks again with
+  it at each refresh. By itself it signs in again 6 hours after that sign-in at the
+  earliest, then after 12 and 24 hours and once a day while eufy keeps refusing; never
+  while it holds a session whose sign-in needed a code from an e-mail, where a
+  [repair](troubleshooting.md#repair-session-refused) offers it. It sends no sign-in
+  while eufy is refusing them or after 3 in 6 hours on one eufy cloud
+  ([repairs](troubleshooting.md#repair-login-budget)), and none by itself after another
+  client ended its session or eufy rejected the saved password.
 - An account with two-step verification asks for a code at each new sign-in. eufy sends
   it by e-mail, and the setup, re-authentication and **Reconfigure** dialogs ask for it
   after the password. The session is saved; a restart signs in again only once it has
@@ -199,9 +208,12 @@ location /api/hls/ {
   for devices under every sign-in country on each refresh** is on and **Refresh device
   list** is pressed.
 - With that option on, every device list Home Assistant fetches asks every scope:
-  **Refresh device list**, the session check, the hourly refresh, and the fetch at each
-  start of an account with a station reached on demand or a lock no station serves. A
-  scope whose session has run out costs a sign-in.
+  **Refresh device list**, the session check, the hourly refresh, the fetch when a
+  [HomeBase card](homebase-card.md#limits) that shows a mode from eufy's copy opens
+  (some cameras without a HomeBase, and a HomeBase 3 that does not report each mode),
+  and the fetch at each start of an account with a station reached on demand or a lock
+  no station serves. A scope whose session has run out costs a sign-in, except at the
+  session check and a card's fetch, which are then skipped.
 - When no scope lists any device, the repair issue **No eufy devices found** shows;
   see [troubleshooting.md](troubleshooting.md#repair-issues).
 

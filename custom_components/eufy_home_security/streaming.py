@@ -31,6 +31,15 @@ arbitration that makes a live view release the station session's media slot.
   freed slot (``snapshots.async_open_media``). A standalone camera has one stream, so
   a capture ends its live view first. The viewer sees a normal end of stream and can
   retry; a detection still cannot be taken again.
+- **The view asked for last wins where a station carries one live view at a time** (one
+  reached only over WebRTC), as in the eufy app. Only a viewer's own request may end
+  another camera's view (:meth:`StreamRegistry.ask`), and only one made after that view's.
+  go2rtc and the stream worker redial a view that ended by themselves, and such a redial
+  is refused while another view runs. A viewer still waiting for a picture is told when
+  another camera is opened (:func:`taken_over_signal`), so its player does not ask again by
+  itself. A view a clip is recorded from or somebody talks through is not ended; go2rtc,
+  which stops with its last viewer, redials until then, and the stream worker, which
+  outlives its viewer, is stopped (:func:`refused_signal`) until a viewer asks again.
 
 The view is registered once per Home Assistant instance, because ``register_view`` has
 no unregister; it holds no per-entry state and looks the broadcast up at request time,
@@ -45,6 +54,7 @@ import hmac
 import ipaddress
 import logging
 import secrets
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -52,6 +62,8 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 from aiohttp import ClientConnectionResetError, web
+from homeassistant.components.stream import Stream
+from homeassistant.components.stream.const import RECORDER_PROVIDER
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.http import HomeAssistantView
@@ -69,9 +81,10 @@ from eufy_home_security import (
     redact_serial,
 )
 
-from . import detections, errors
+from . import detections, errors, talkback
 from .const import (
     DOMAIN,
+    STREAM_ASK_SECONDS,
     STREAM_AUTH_PARAM,
     STREAM_CONTENT_TYPE,
     STREAM_FORWARDING_HEADERS,
@@ -132,6 +145,40 @@ class StreamRegistry:
     watching: dict[str, int] = field(default_factory=dict)
     # Called with a serial when its camera gains its first viewer or loses its last.
     on_watch_change: Callable[[str], None] | None = None
+    # When a viewer last asked for a camera (monotonic), until another camera of a station
+    # with one view is opened.
+    asked: dict[str, float] = field(default_factory=dict)
+    # The HLS stream that request came with; None for a request of the URL alone.
+    asked_stream: dict[str, Stream | None] = field(default_factory=dict)
+
+    def ask(self, device_sn: str, stream: Stream | None = None) -> None:
+        """A viewer asked for the camera: its next open may end another camera's view."""
+        self.asked[device_sn] = time.monotonic()
+        self.asked_stream[device_sn] = stream
+
+    def recently_asked(self, device_sn: str) -> bool:
+        """Whether a viewer asked for the camera within ``STREAM_ASK_SECONDS``; a stream
+        with a recording as its one output has no viewer."""
+        asked = self.asked.get(device_sn)
+        if asked is None or time.monotonic() - asked >= STREAM_ASK_SECONDS:
+            return False
+        return not self._only_recorded(device_sn)
+
+    def forget_recording(self, device_sn: str) -> None:
+        """A refused dial of ``camera.record`` is no viewer's request, also once the recording
+        has ended and go2rtc redials for a player left open."""
+        if self._only_recorded(device_sn):
+            self.asked.pop(device_sn, None)
+
+    def _only_recorded(self, device_sn: str) -> bool:
+        """Whether the stream asked for has a recording as its one output. A stream without
+        outputs is stopped: what dials is go2rtc, for its viewer."""
+        stream = self.asked_stream.get(device_sn)
+        return stream is not None and set(stream.outputs()) == {RECORDER_PROVIDER}
+
+    def asked_since(self, device_sn: str, other_sn: str) -> bool:
+        """Whether a viewer asked for ``other_sn`` after ``device_sn``."""
+        return self.asked.get(other_sn, 0.0) > self.asked.get(device_sn, 0.0)
 
     def watched(self, device_sn: str) -> bool:
         """Whether a viewer is receiving the camera's live stream."""
@@ -152,6 +199,17 @@ class StreamRegistry:
 def streaming_signal(device_sn: str) -> str:
     """The dispatcher signal sent when a camera's live stream gains or loses its viewers."""
     return f"{DOMAIN}_streaming_{device_sn}"
+
+
+def taken_over_signal(device_sn: str) -> str:
+    """The dispatcher signal sent when another camera of the station was opened: it ends a
+    camera's live view, or its viewer's wait for one."""
+    return f"{DOMAIN}_taken_over_{device_sn}"
+
+
+def refused_signal(device_sn: str) -> str:
+    """The dispatcher signal sent when a camera's dial was refused for another camera's view."""
+    return f"{DOMAIN}_refused_{device_sn}"
 
 
 def is_watched(hass: HomeAssistant, device_sn: str) -> bool:
@@ -215,7 +273,7 @@ class EufyStreamView(HomeAssistantView):
         The status is sent with the first chunk. A HomeBase camera the station could not
         wake (``CameraWakeError``, also raised at once during the library's wake backoff),
         an open past the session budget (``LiveStreamLimitError``, once its wait for a
-        session runs out) and one while the station's one live call is taken
+        session runs out) and one refused because the station's one live call is taken
         (``LiveCallBusyError``, at once) are a 503; any other end without data is an empty
         200. Home Assistant's stream worker waits 30 s for the first data.
         """
@@ -262,8 +320,8 @@ class EufyStreamView(HomeAssistantView):
                     return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
                 if first is None and isinstance(error, LiveCallBusyError):
                     _LOGGER.info(
-                        "Live stream of %s: refused, a live view of its station is open or still "
-                        "closing and the station carries one at a time; 503",
+                        "Live stream of %s: refused, a live view of its station is open or "
+                        "opening and the station carries one at a time; 503",
                         serial,
                     )
                     return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
@@ -545,12 +603,79 @@ class StreamManager:
         failed or cancelled open: ``Station.zoom_refusal`` follows the live views open.
         """
         self._opening.add(device_sn)
+        self._async_end_waits(station, device_sn)
         try:
-            stream = await self._async_open_zoomed(station, device_sn)
+            try:
+                stream = await self._async_open_zoomed(station, device_sn)
+            except LiveCallBusyError:
+                if not await self._async_take_over(station, device_sn):
+                    raise
+                stream = await self._async_open_zoomed(station, device_sn)
         finally:
             self._opening.discard(device_sn)
         self._async_tell_zoom(device_sn)
         return stream
+
+    @callback
+    def _async_end_waits(self, station: Station, device_sn: str) -> None:
+        """Tell the viewers who asked for another camera of ``station`` before a viewer
+        asked for ``device_sn``, and have no view yet, that it was opened.
+
+        Only where the station carries one live view at a time: one whose session carries
+        no media. A running view is left to :meth:`_async_take_over`.
+        """
+        if station.session.carries_media or not self._registry.recently_asked(device_sn):
+            return
+        for sn, other in self._station_objs.items():
+            if (
+                other is station
+                and self._registry.recently_asked(sn)
+                and self._registry.asked_since(sn, device_sn)
+                and not self._running(sn)
+            ):
+                self._async_tell_taken_over(sn)
+
+    @callback
+    def _async_tell_taken_over(self, device_sn: str) -> None:
+        """Tell ``device_sn``'s viewers another camera was opened; only a new request counts."""
+        self._registry.asked.pop(device_sn, None)
+        async_dispatcher_send(self._hass, taken_over_signal(device_sn))
+
+    async def _async_take_over(self, station: Station, device_sn: str) -> bool:
+        """End the other live views of ``station``, for a camera a viewer asked for.
+
+        For a station that carries one live view at a time. Returns False, and ends
+        nothing, when no viewer asked for ``device_sn`` just now (a redial, a recording)
+        or its own view was ended this way since, when a viewer asked for the other camera
+        later or that view is in use (:meth:`_in_use`), or when none of this entry's views
+        holds the station (a live image does). A camera whose view ends here needs a new
+        request to take the station back; so does the HLS stream of a camera refused for
+        another view.
+        """
+        others = [
+            sn
+            for sn, other in self._station_objs.items()
+            if other is station and sn != device_sn and self._running(sn)
+        ]
+        if not others:
+            return False
+        if not self._registry.recently_asked(device_sn) or any(
+            self._registry.asked_since(device_sn, sn) or self._in_use(sn) for sn in others
+        ):
+            self._registry.forget_recording(device_sn)
+            async_dispatcher_send(self._hass, refused_signal(device_sn))
+            return False
+        for sn in others:
+            self._async_tell_taken_over(sn)
+            await self._async_abort(sn, "another camera of its station was asked for")
+        return True
+
+    def _in_use(self, device_sn: str) -> bool:
+        """Whether a clip is recorded from ``device_sn``'s view or somebody talks through it."""
+        broadcast = self._registry.broadcasts.get(device_sn)
+        return broadcast is not None and (
+            broadcast.captures > 0 or talkback.is_talking(self._hass, broadcast)
+        )
 
     async def _async_open_zoomed(self, station: Station, device_sn: str) -> FrameStream:
         preset = self.live_preset(device_sn)
@@ -667,6 +792,8 @@ class StreamManager:
         )
         _LOGGER.debug("Stream manager stopping: %d live stream(s) running", running)
         for device_sn in self._serials:
+            self._registry.asked.pop(device_sn, None)
+            self._registry.asked_stream.pop(device_sn, None)
             broadcast = self._registry.broadcasts.pop(device_sn, None)
             if broadcast is None:
                 continue

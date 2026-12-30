@@ -15,7 +15,7 @@ import functools
 import logging
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Final
 
 import pytest
@@ -373,18 +373,21 @@ async def test_the_capture_button_follows_the_session_and_a_press_after_unload_s
 # ── Refresh image ──────────────────────────────────────────────────────────────
 
 
-def _today_record_id(n: int) -> int:
-    """A history record id of today, the day the library's newest-record walk starts on."""
-    return int(datetime.now().astimezone().date().strftime("%Y%m%d")) * 100_000 + n
+def _today_record_id(n: int, zone: tzinfo | None = None) -> int:
+    """A history record id of today in ``zone`` (None: the host's), the day the library's
+    newest-record walk starts on."""
+    return int(datetime.now(zone).date().strftime("%Y%m%d")) * 100_000 + n
 
 
 WANTED_RID_N: Final = 43
 
 
-def _seed_recordings(fake_station: FakeStation, *, with_recording: bool = True) -> int:
+def _seed_recordings(
+    fake_station: FakeStation, *, with_recording: bool = True, zone: tzinfo | None = None
+) -> int:
     """A newer row of an unpaired camera, then the synthetic camera's newest event."""
     wanted: dict[str, Any] = {
-        "record_id": _today_record_id(WANTED_RID_N),
+        "record_id": _today_record_id(WANTED_RID_N, zone),
         "device_sn": SYNTHETIC.camera_sn,
         "thumb_path": WANTED_THUMB,
         "start_time": WANTED_START,
@@ -393,7 +396,7 @@ def _seed_recordings(fake_station: FakeStation, *, with_recording: bool = True) 
         wanted["storage_path"] = WANTED_CLIP
     fake_station.rows = [
         {
-            "record_id": _today_record_id(45),
+            "record_id": _today_record_id(45, zone),
             "device_sn": "T8160P2000099999",
             "storage_path": "/zx/other.zxvideo",
             "thumb_path": "/zx/other.jpg",
@@ -552,14 +555,30 @@ async def test_a_registered_refresh_button_keeps_its_entity_id(
     await _unload(hass, entry)
 
 
+@pytest.mark.parametrize(
+    ("station_zone", "offset"),
+    [("Etc/GMT-5", None), ("Etc/GMT+8", None), (None, None), ("Etc/GMT+8", "+0300")],
+)
 async def test_a_refresh_in_hd_shows_the_newest_recordings_trigger_frame_and_its_time(
     hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    station_zone: str | None,
+    offset: str | None,
 ) -> None:
-    """HD: the newest recording of this camera, played, never a live open; its own time."""
-    record_id = _seed_recordings(fake_station)
+    """HD: the newest recording of this camera, played, never a live open; its own time, read
+    in the recording's own offset, else the station's zone, else the host's."""
+    named = dt_util.get_time_zone(station_zone) if station_zone else None
+
+    async def device_zone(self: Station) -> tzinfo | None:
+        return named
+
+    monkeypatch.setattr(Station, "async_device_zone", device_zone)
+    record_id = _seed_recordings(fake_station, zone=named)
+    if offset is not None:
+        fake_station.rows[-1]["time_zone"] = offset
     entry = await set_up_warm(hass, seed_warm_cache)
     manager = _manager(entry)
     camera_id = _camera_id(hass)
@@ -576,10 +595,10 @@ async def test_a_refresh_in_hd_shows_the_newest_recordings_trigger_frame_and_its
     state = hass.states.get(camera_id)
     assert state is not None
     assert state.attributes[ATTR_IMAGE_SOURCE] == "trigger_frame"
-    expected = dt_util.as_utc(
-        datetime(2026, 9, 16, 12, 3, tzinfo=dt_util.get_default_time_zone())
-    ).isoformat(timespec="milliseconds")
-    assert state.attributes[ATTR_TRIGGERED_AT] == expected
+    zone = timezone(timedelta(hours=3)) if offset else named
+    start = datetime(2026, 9, 16, 12, 3, tzinfo=zone)
+    expected = dt_util.as_utc(start if zone else start.astimezone())
+    assert state.attributes[ATTR_TRIGGERED_AT] == expected.isoformat(timespec="milliseconds")
     for value in state.attributes.values():
         assert "/zx/" not in str(value)
         assert str(record_id) not in str(value)

@@ -362,10 +362,10 @@ class EufyRefreshDeviceListButton(ButtonEntity):
         no station serves that the entry serves over MQTT, added or gone, by comparing
         those locks before and after the fetch. A doorbell's chimes that differ from those
         setup built entities for (added, gone or renamed, also by the library's own list
-        refresh before the press) reload the entry too. Every
-        device of the entry the list no longer names is removed at once, the station
-        itself included. The locks' MQTT account, when the entry runs one, follows the new
-        list unless the router has a reload pending (the reload builds the next account).
+        refresh before the press) reload the entry too. Every device of the entry the list
+        no longer names is removed at once, the station itself included. The locks' MQTT
+        account, when the entry runs one, follows the new list unless the router has a
+        reload pending (the reload builds the next account).
         That update is the only await after the fetch, and only when no reload is pending, so
         a reload cannot unload this entity mid-press; the pending invitations are read for
         their repair, at once or at the setup of the reload that follows.

@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.25-1';
+const CARD_VERSION = '2026.12.29-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -1737,7 +1737,7 @@ class EufyCameraCard extends HTMLElement {
     if (this._live) { this._live.continuous = continuous; this._live.until = continuous ? null : Date.now() + this._liveSeconds() * 1000; this.render(); return; }
     this._view = null;
     this._lactDrop();
-    this._live = { continuous, until: continuous ? null : Date.now() + this._liveSeconds() * 1000, started: Date.now(), video: false, muted: true, hlsTries: 0 };
+    this._live = { continuous, until: continuous ? null : Date.now() + this._liveSeconds() * 1000, started: Date.now(), video: false, muted: true, hlsTries: 0, lost: this._takenOver() };
     const L = this._live;
     this._tickT = setInterval(() => this._tick(), 1000);
     this.render();
@@ -2022,11 +2022,18 @@ class EufyCameraCard extends HTMLElement {
     if (this.content) this.render();
   }
 
+  // When another camera of the station last ended this camera's view: asking again would end that camera's
+  _takenOver() {
+    const st = this._st(this._config.entity);
+    return (st && st.attributes.live_taken_over_at) || null;
+  }
+
   // Once a second while live: the countdown in place, the end, the start timeout
   _tick() {
     const L = this._live;
     if (!L) return;
-    const now = Date.now();
+    const now = Date.now(), lost = this._takenOver();
+    if (lost && lost !== L.lost) { this._stop('Another camera of this station was opened'); return; }
     if (L.until && now >= L.until) { this._stop(''); return; }
     if (!L.video && now - L.started > START_TIMEOUT_MS) { this._stop('No picture from the camera'); return; }
     const txt = L.until ? mmss(Math.ceil((L.until - now) / 1000)) : '∞';
@@ -3588,18 +3595,21 @@ class EufyCameraCard extends HTMLElement {
     const talkHold = L?.talkMode === 'half' && !talkAsk;
     // A blocker disables the full-duplex toggle; the eufy app's hold button does not check it, so it is a hint there
     const talkHint = !!L?.talkBlocked && talkState === 'idle';
+    // Connecting can take half a minute over WebRTC: the button says that nothing is heard yet
+    const talkWait = talkState === 'connecting';
     const talkOff = (talkHint && !talkHold) || talkDenied || (talkAsk && L.talkback.allowing);
     const talkLabel = talkDenied ? "Allow microphone access to talk: turn it on in the browser's site settings"
       : talkAsk ? (L.talkback.allowing ? "Answer the browser's microphone prompt" : 'Allow microphone to talk')
       : talkHint ? `${talkHold ? 'Hold to talk' : 'Talk'}: ${TALK_BLOCKED[L.talkBlocked] || 'not available now'}`
+      : talkWait ? (talkHold ? 'Connecting Talk: keep holding' : 'Connecting Talk: press to cancel')
       : (talkHold ? (talkState === 'idle' ? 'Hold to talk' : 'Release to stop talking')
-        : (talkState === 'talking' ? 'Stop talking' : (talkState === 'connecting' ? 'Cancel talkback' : 'Talk')));
-    const bar = L && ctls ? `<div class="lbar${talkState === 'talking' ? ' talking' : ''}" role="group" aria-label="Live view">
+        : (talkState === 'talking' ? 'Stop talking' : 'Talk'));
+    const bar = L && ctls ? `<div class="lbar${talkState && talkState !== 'idle' ? ' talking' : ''}" role="group" aria-label="Live view">
             <button type="button" class="lb" data-live="stop" data-focus="live-stop" aria-label="Stop live view"><ha-icon icon="mdi:stop"></ha-icon></button>
             <button type="button" class="lb${L.continuous ? ' on' : ''}" data-live="pin" data-focus="live-pin" aria-pressed="${L.continuous}" aria-label="Continuous live view"><ha-icon icon="mdi:all-inclusive"></ha-icon></button>
             <button type="button" class="lb rec${recording ? ' on' : ''}" data-live="rec" data-focus="live-rec" aria-label="${recording ? 'Stop recording' : 'Record a clip'}"${recStop ? ' disabled' : ''}><ha-icon icon="${recording ? 'mdi:stop' : 'mdi:record-rec'}"></ha-icon></button>
             ${L.video ? `<button type="button" class="lb" data-live="mute" data-focus="live-mute" aria-pressed="${!L.muted}" aria-label="${L.muted ? 'Unmute' : 'Mute'}"><ha-icon icon="${L.muted ? 'mdi:volume-off' : 'mdi:volume-high'}"></ha-icon></button>` : ''}
-            ${L.video && talkState ? `<button type="button" class="lb talk${talkHold ? ' hold' : ''}${talkState !== 'idle' ? ' on' : ''}" data-live="talk" data-focus="live-talk" aria-label="${talkLabel}" title="${talkLabel}" aria-pressed="${talkState === 'talking'}"${talkOff ? ' disabled' : ''}><ha-icon icon="${talkOff && !talkAsk ? 'mdi:microphone-off' : 'mdi:microphone'}"></ha-icon></button>` : ''}
+            ${L.video && talkState ? `<button type="button" class="lb talk${talkHold ? ' hold' : ''}${talkState !== 'idle' ? ' on' : ''}" data-live="talk" data-focus="live-talk" aria-label="${talkLabel}" title="${talkLabel}" aria-pressed="${talkState === 'talking'}"${talkOff ? ' disabled' : ''}>${talkWait ? '<i class="spin" aria-hidden="true"></i>' : `<ha-icon icon="${talkOff && !talkAsk ? 'mdi:microphone-off' : 'mdi:microphone'}"></ha-icon>`}</button>` : ''}
             ${canPre ? `<button type="button" class="lb${this._preOpen ? ' on' : ''}" data-live="presets" data-focus="live-presets" aria-expanded="${!!this._preOpen}" aria-label="Presets"><ha-icon icon="mdi:crosshairs-gps"></ha-icon></button>` : ''}
             ${lacts ? `<i class="lsep" aria-hidden="true"></i>${lacts}` : ''}
           </div>` : '';
@@ -4413,6 +4423,7 @@ const CSS_TEXT = `
   .lb.rec.on { background: color-mix(in srgb, var(--cc-live) 60%, transparent); }
   .lb.rec.on:hover { background: color-mix(in srgb, var(--cc-live) 75%, transparent); }
   .lb.rec:disabled, .lb.talk:disabled { cursor: default; opacity: 0.6; }
+  .lb.talk .spin { width: 14px; height: 14px; border-width: 2px; }
   .lb.hold { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .lb.rec.on ha-icon { color: #fff; }
   /* Live view buttons after a divider; a pressed one waiting for its second press carries an accent ring */

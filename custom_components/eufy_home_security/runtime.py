@@ -404,6 +404,15 @@ def apply_session_budget(entry: EufyConfigEntry, budget: int) -> None:
     _LOGGER.debug("Session budget per HomeBase set to %d (%d live streams)", budget, budget - 1)
 
 
+async def async_session_usable(eufy: EufySecurity) -> bool:
+    """Whether every login scope in use has a session, so the next call needs no sign-in.
+
+    After a failed device list: whether the same call can be repeated without a sign-in.
+    Reads the cache only.
+    """
+    return (await eufy.async_cloud_status()).login_need is LoginNeed.NONE
+
+
 async def async_login_with_saved_password(eufy: EufySecurity, *, take_over: bool) -> bool:
     """One real login with the password the account store holds, whatever session it caches.
 
@@ -438,8 +447,9 @@ async def async_login_with_saved_password(eufy: EufySecurity, *, take_over: bool
 
 @dataclass
 class PendingVerification:
-    """A sign-in waiting for the user's answer to eufy's challenge: the two-step
-    verification code or a captcha.
+    """A sign-in waiting for the user: for the answer to eufy's challenge (the two-step
+    verification code or a captcha), or, once signed in, for the next try at a new
+    account's device list (no challenge fields).
 
     Holds the client that met the challenge, open between the flow's steps: the library
     sends the answer to the region whose login asked, and only that instance knows it.
@@ -452,10 +462,10 @@ class PendingVerification:
     """
 
     eufy: EufySecurity
-    login_id: str
-    code_requested: bool
-    reauthenticate_with: str | None
-    take_over: bool
+    login_id: str = ""
+    code_requested: bool = False
+    reauthenticate_with: str | None = field(default=None, repr=False)
+    take_over: bool = False
     captcha_id: str = ""
     captcha_image: str = field(default="", repr=False)
 
@@ -469,7 +479,7 @@ class PendingVerification:
         take_over: bool,
     ) -> PendingVerification:
         """The sign-in ``challenge`` holds open on ``eufy``."""
-        pending = cls(eufy, "", False, reauthenticate_with, take_over)
+        pending = cls(eufy, reauthenticate_with=reauthenticate_with, take_over=take_over)
         pending.take(challenge)
         return pending
 
@@ -667,7 +677,8 @@ class EufyRuntimeData:
     serials of the locks no station of the entry serves that it serves over MQTT
     (:func:`station_less_locks`), as setup found them. ``recording_matches`` waits for the
     recording of each detection whose push names none. ``chimes`` are the doorbells' chimes
-    setup built entities for (:func:`.chimes.account_chimes`).
+    setup built entities for (:func:`.chimes.account_chimes`). ``card_refresh`` is the last
+    device-list request a HomeBase card started (:mod:`.homebase`), None before one.
     """
 
     eufy: EufySecurity
@@ -684,6 +695,7 @@ class EufyRuntimeData:
     recording_matches: RecordingMatcher | None = None
     mqtt_locks: tuple[str, ...] = ()
     chimes: frozenset[ChimeSpec] = frozenset()
+    card_refresh: asyncio.Task[None] | None = None
 
 
 type EufyConfigEntry = ConfigEntry[EufyRuntimeData]

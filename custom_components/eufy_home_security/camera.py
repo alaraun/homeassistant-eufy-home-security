@@ -43,16 +43,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, override
 
 import probatio as vol
 from homeassistant.components.camera import Camera, CameraEntityFeature
+from homeassistant.components.stream import Stream
+from homeassistant.components.stream.const import OUTPUT_STARTUP_TIMEOUT, RECORDER_PROVIDER
+from homeassistant.components.stream.core import StreamOutput
 from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from eufy_home_security import (
     MIN_ZOOM,
@@ -81,6 +86,7 @@ from .const import (
     ATTR_DIRECTION,
     ATTR_DURATION,
     ATTR_IMAGE_UPDATED,
+    ATTR_LIVE_TAKEN_OVER_AT,
     ATTR_MAKE_DEFAULT,
     ATTR_MEDIA_CONTENT_ID,
     ATTR_PRESET,
@@ -90,6 +96,7 @@ from .const import (
     CLIP_REMUX_TIMEOUT_SECONDS,
     CONF_RECORD_LENGTH,
     DEFAULT_RECORD_LENGTH_SECONDS,
+    DOMAIN,
     MAX_RECORD_LENGTH_SECONDS,
     MIN_RECORD_LENGTH_SECONDS,
     PRESET_MAX_INDEX,
@@ -212,6 +219,16 @@ _DIRECTIONS: dict[str, PanTilt] = {
 }
 
 
+async def _async_end_requests(outputs: Iterable[StreamOutput]) -> None:
+    """Answer the playlist requests that wait on stopped ``outputs`` when Home Assistant's
+    start-up timer would have: ``Stream.stop`` leaves them open, and the browser with them."""
+    try:
+        await asyncio.sleep(OUTPUT_STARTUP_TIMEOUT)
+    finally:
+        for output in outputs:
+            output.cleanup()
+
+
 class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImageSource, Camera):
     """A camera's latest detection still; available while its station's session is up."""
 
@@ -219,7 +236,7 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
     _attr_brand = "eufy"
     _attr_frame_interval = CAMERA_FRAME_INTERVAL_SECONDS
     # A new value per still: history would store one attributes row per image.
-    _unrecorded_attributes = frozenset({ATTR_IMAGE_UPDATED})
+    _unrecorded_attributes = frozenset({ATTR_IMAGE_UPDATED, ATTR_LIVE_TAKEN_OVER_AT})
 
     def __init__(
         self,
@@ -235,6 +252,7 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         self._presets = presets
         # Set by stop_recording: ends the running record action's capture.
         self._record_stop: asyncio.Event | None = None
+        self._taken_over_at: datetime | None = None
         # Per instance, never at class scope: only a camera the library can open live
         # on its station advertises a stream, so Home Assistant never offers a live
         # view the library would refuse to open.
@@ -251,10 +269,26 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         Assistant bounds this at ten seconds and asks for it on every WebRTC offer and
         when the entity is added, so it must be cheap and stable. Constructing the URL
         opens nothing — the camera opens only when something connects to it.
+
+        Counts as a viewer's request (``StreamRegistry.ask``): a redial of go2rtc or the
+        stream worker uses the URL it has. ``async_handle_async_webrtc_offer`` cannot be
+        the place: Home Assistant takes a camera that overrides it for a native one.
         """
         if not self.supported_features & CameraEntityFeature.STREAM:
             return None
+        streaming.stream_registry(self.hass).ask(self._serial)
         return streaming.stream_url(self.hass, self._serial)
+
+    @override
+    async def async_create_stream(self) -> Stream | None:
+        """The HLS stream, asked for by a viewer or by ``camera.record``.
+
+        Home Assistant keeps the stream, so only the first request reads the URL. The
+        stream's outputs tell a viewer from a recording once it dials.
+        """
+        stream = await super().async_create_stream()
+        streaming.stream_registry(self.hass).ask(self._serial, stream)
+        return stream
 
     async def async_capture_preset(self, preset: int) -> None:
         """The ``capture_preset`` action: start the preset capture and return at once.
@@ -416,6 +450,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
     async def async_added_to_hass(self) -> None:
         """Follow this camera's image changes and live viewers until the entity is removed."""
         await super().async_added_to_hass()
+        # Home Assistant read the URL to pick a WebRTC provider: no viewer asked.
+        streaming.stream_registry(self.hass).asked.pop(self._serial, None)
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
@@ -429,6 +465,37 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
                 self.hass, streaming.streaming_signal(self._serial), self._async_on_streaming
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, streaming.taken_over_signal(self._serial), self._async_on_taken_over
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, streaming.refused_signal(self._serial), self._async_stop_stream
+            )
+        )
+
+    async def _async_on_taken_over(self) -> None:
+        """Another camera of the station was opened: say so to the card, stop the HLS worker."""
+        self._taken_over_at = dt_util.utcnow()
+        self.async_write_ha_state()
+        await self._async_stop_stream()
+
+    async def _async_stop_stream(self) -> None:
+        """Stop the HLS worker; the next request starts it again.
+
+        Else it redials after its backoff, also for a viewer who has left, and one who
+        comes back meanwhile waits that backoff out. A running ``camera.record`` keeps it:
+        the stop would lose the file.
+        """
+        if self.stream is None or RECORDER_PROVIDER in (outputs := self.stream.outputs()):
+            return
+        if outputs:
+            self.coordinator.config_entry.async_create_background_task(
+                self.hass, _async_end_requests(outputs.values()), f"{DOMAIN} end HLS requests"
+            )
+        await self.stream.stop()
 
     @callback
     def _async_on_streaming(self) -> None:
@@ -458,6 +525,8 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
         attributes: dict[str, Any] = {}
         if (codec := self.coordinator.station.video_codec(self._serial)) is not None:
             attributes[ATTR_VIDEO_CODEC] = codec.value
+        if self._taken_over_at is not None:
+            attributes[ATTR_LIVE_TAKEN_OVER_AT] = self._taken_over_at.isoformat()
         attributes.update(self._manager.shown_image_attributes(self._serial))
         if (stored := self._manager.stored_time_for(self._serial)) is not None:
             attributes[ATTR_IMAGE_UPDATED] = stored.isoformat(timespec="milliseconds")

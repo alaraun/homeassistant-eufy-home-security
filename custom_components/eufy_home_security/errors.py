@@ -20,6 +20,7 @@ reports names a paired device's target with the device's name in front
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import re
@@ -28,10 +29,11 @@ from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import ip_address
 from itertools import combinations
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, TypeGuard
 
 from homeassistant.const import CONF_EMAIL
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.data_entry_flow import UnknownFlow
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
@@ -76,6 +78,7 @@ from eufy_home_security import (
     LiveStreamLimitError,
     LockNotMovedError,
     LoginChallengeError,
+    LoginRefusedError,
     LoginVerificationError,
     MqttAccountRequiredError,
     PathWarning,
@@ -111,6 +114,7 @@ from .const import (
     ERROR_INVALID_AUTH,
     ERROR_LOGIN_CHALLENGE,
     ERROR_LOGIN_LIMITED,
+    ERROR_LOGIN_REFUSED,
     ERROR_SESSION_REJECTED,
     ERROR_SESSION_REPLACED,
     ERROR_VERIFICATION_REFUSED,
@@ -219,6 +223,7 @@ from .const import (
     ISSUE_PUSH_NEEDED,
     ISSUE_PUSH_NOT_RUNNING,
     ISSUE_RECORDINGS_PIN_PROTECTED,
+    ISSUE_SESSION_REFUSED,
     ISSUE_SESSION_REPLACED,
     ISSUE_STATION_P2P_ID_UNSUPPORTED,
     ISSUE_STATION_WEBRTC_ONLY,
@@ -237,6 +242,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # Per entry id: the timer that withdraws the login-limited issue when its wait is over.
 _LOGIN_LIMITED_EXPIRY: HassKey[dict[str, CALLBACK_TYPE]] = HassKey(f"{DOMAIN}_login_limited_expiry")
+# Per entry id: the open re-authentication form that ends with the session-refused issue.
+_SESSION_REFUSED_FORM: HassKey[dict[str, str]] = HassKey(f"{DOMAIN}_session_refused_form")
 
 
 def update_failed(err: EufySecurityError) -> UpdateFailed:
@@ -850,8 +857,10 @@ def flow_error_key(err: EufySecurityError) -> str:
     """The config-flow form error for a library error met while signing in.
 
     Checked most specific first, because the classes nest:
-    ``LoginChallengeError``, ``SessionRejectedError`` and ``LoginVerificationError`` (eufy
-    refused the code answer) are ``AuthenticationError`` but the password was right, and ``LoginLimitedError`` and ``RefreshCooldownError``
+    ``LoginChallengeError``, ``LoginRefusedError`` (a ``SessionRejectedError``: eufy refused
+    the sign-in itself), ``SessionRejectedError`` and ``LoginVerificationError`` (eufy
+    refused the code answer) are ``AuthenticationError`` but the password was not
+    rejected, and ``LoginLimitedError`` and ``RefreshCooldownError``
     are both ``RateLimitedError``. Everything else, transport and station errors
     included, means eufy could not be reached or could not finish: that key is the
     catch-all, so the error's type and message are logged at WARNING (the form text
@@ -860,6 +869,8 @@ def flow_error_key(err: EufySecurityError) -> str:
     """
     if isinstance(err, LoginChallengeError):
         return ERROR_LOGIN_CHALLENGE
+    if isinstance(err, LoginRefusedError):
+        return ERROR_LOGIN_REFUSED
     if isinstance(err, SessionRejectedError):
         return ERROR_SESSION_REJECTED
     if isinstance(err, LoginVerificationError):
@@ -880,6 +891,7 @@ def flow_error_key(err: EufySecurityError) -> str:
 # row covering several issues has one anchor, named for its first.
 REPAIR_DOCS_ANCHORS: Final[dict[str, str]] = {
     ISSUE_SESSION_REPLACED: "repair-session-replaced",
+    ISSUE_SESSION_REFUSED: "repair-session-refused",
     ISSUE_LOGIN_LIMITED: "repair-login-limited",
     ISSUE_LOGIN_LIMITED_NO_WAIT: "repair-login-limited",
     ISSUE_LOGIN_BUDGET: "repair-login-budget",
@@ -923,6 +935,11 @@ def issue_docs_url(translation_key: str) -> str:
 def session_replaced_issue_id(entry_id: str) -> str:
     """The account's session-replaced issue: one per entry."""
     return f"{ISSUE_SESSION_REPLACED}_{entry_id}"
+
+
+def session_refused_issue_id(entry_id: str) -> str:
+    """The account's session-refused issue: one per entry."""
+    return f"{ISSUE_SESSION_REFUSED}_{entry_id}"
 
 
 def login_limited_issue_id(entry_id: str) -> str:
@@ -982,8 +999,10 @@ def raise_session_replaced_issue(hass: HomeAssistant, entry: ConfigEntry[Any]) -
     ``SessionReplacedError`` met at setup and from setup's check of the library's
     persisted latch alike, so a latched store always shows its
     issue whatever path the login took. It logs in nowhere: the issue's fix and
-    Reconfigure are the user's two deliberate paths to a new session.
+    Reconfigure are the user's two deliberate paths to a new session. The session-refused
+    issue goes: the session it was about is gone.
     """
+    clear_session_refused_issue(hass, entry)
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -995,6 +1014,81 @@ def raise_session_replaced_issue(hass: HomeAssistant, entry: ConfigEntry[Any]) -
         translation_placeholders={"account": account_label(entry)},
         learn_more_url=issue_docs_url(ISSUE_SESSION_REPLACED),
     )
+
+
+def is_session_refusal(err: BaseException) -> TypeGuard[SessionRejectedError]:
+    """Whether eufy refused a session the library keeps, not the sign-in itself
+    (``LoginRefusedError``, a subclass, which leaves none)."""
+    return isinstance(err, SessionRejectedError) and not isinstance(err, LoginRefusedError)
+
+
+def sync_session_refused_issue(
+    hass: HomeAssistant, entry: ConfigEntry[Any], err: SessionRejectedError
+) -> None:
+    """The account's fixable session-refused issue, for a kept session eufy refuses.
+
+    Raised only when the library makes no sign-in of its own (``next_login_in`` None: the
+    session's sign-in needed an e-mailed code), so only the user can end it; withdrawn when
+    it does make one. Logs one WARNING when the issue appears, none while it stays. Signs in
+    nowhere: the issue's fix opens the sign-in dialog. :func:`end_session_refused` withdraws
+    it once eufy accepts the session, :func:`clear_session_refused_issue` after a sign-in.
+    """
+    if err.next_login_in is not None:
+        end_session_refused(hass, entry)
+        _LOGGER.debug("eufy refuses the kept session; the library signs in again later")
+        return
+    issue_id = session_refused_issue_id(entry.entry_id)
+    shown = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    if shown is None or not shown.active:
+        _LOGGER.warning(
+            "eufy refuses the session of the last sign-in, and Home Assistant does not sign in "
+            "again by itself, since each sign-in e-mails a code; see Settings > System > Repairs"
+        )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,  # hidden while the entry is disabled
+        data={"entry_id": entry.entry_id},
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_SESSION_REFUSED,
+        translation_placeholders={"account": account_label(entry)},
+        learn_more_url=issue_docs_url(ISSUE_SESSION_REFUSED),
+    )
+
+
+def clear_session_refused_issue(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
+    """eufy accepted a sign-in, or something else asks the user to sign in: the issue goes,
+    and an open sign-in dialog stays.
+
+    Not for a login the library answered from its cache: that proves nothing.
+    """
+    hass.data.get(_SESSION_REFUSED_FORM, {}).pop(entry.entry_id, None)
+    ir.async_delete_issue(hass, DOMAIN, session_refused_issue_id(entry.entry_id))
+
+
+def end_session_refused(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
+    """No sign-in by the user is needed any more: the issue goes with its open sign-in form,
+    whose submit would end a session that works."""
+    flow_id = hass.data.get(_SESSION_REFUSED_FORM, {}).get(entry.entry_id)
+    clear_session_refused_issue(hass, entry)
+    if flow_id is not None:
+        with contextlib.suppress(UnknownFlow):  # the user closed it
+            hass.config_entries.flow.async_abort(flow_id)
+
+
+def note_sign_in_form(hass: HomeAssistant, entry: ConfigEntry[Any], flow_id: str) -> None:
+    """The re-authentication form shows; with the session-refused issue up, it ends with it."""
+    if ir.async_get(hass).async_get_issue(DOMAIN, session_refused_issue_id(entry.entry_id)):
+        hass.data.setdefault(_SESSION_REFUSED_FORM, {})[entry.entry_id] = flow_id
+
+
+def forget_sign_in_form(hass: HomeAssistant, entry: ConfigEntry[Any], flow_id: str) -> None:
+    """The form is submitted: its sign-in runs to its end, whatever happens to the issue."""
+    forms = hass.data.get(_SESSION_REFUSED_FORM, {})
+    if forms.get(entry.entry_id) == flow_id:
+        del forms[entry.entry_id]
 
 
 def raise_cloud_issue(hass: HomeAssistant, entry: ConfigEntry[Any], err: CloudError) -> None:
@@ -1117,10 +1211,11 @@ def route_cloud_problem(
     - ``CipherUnavailableError`` with a station: that station's cipher-unavailable
       issue (:func:`raise_cipher_unavailable_issue`); ``CipherKeyMissingError`` its
       cipher-key-missing issue (:func:`raise_cipher_key_missing_issue`).
-    - ``AuthenticationError``: the reauth flow, through
-      ``async_start_reauth_if_available`` (the path setup's ``ConfigEntryAuthFailed``
-      takes too), which starts at most one flow per entry and nothing for a config
-      flow without a reauth step.
+    - A kept session's ``SessionRejectedError``: :func:`sync_session_refused_issue`.
+    - Any other ``AuthenticationError``, ``LoginRefusedError`` included: the reauth flow,
+      through ``async_start_reauth_if_available`` (the path setup's
+      ``ConfigEntryAuthFailed`` takes too), which starts at most one flow per entry and
+      nothing for a config flow without a reauth step.
     - ``SessionReplacedError`` and ``RateLimitedError`` (``LoginLimitedError`` and
       ``RefreshCooldownError`` included): :func:`raise_cloud_issue`, which leaves
       the cooldown alone.
@@ -1143,16 +1238,28 @@ def route_cloud_problem(
 def route_cloud_error(hass: HomeAssistant, entry: ConfigEntry[Any], err: EufySecurityError) -> None:
     """One cloud failure routed to reauth or a repair issue; see :func:`route_cloud_problem`.
 
-    ``AuthenticationError`` starts the reauth flow when available,
-    ``SessionReplacedError`` and ``RateLimitedError`` go to :func:`raise_cloud_issue`,
-    and anything else is logged at DEBUG by type only. Nothing here signs in.
+    ``AuthenticationError`` starts the reauth flow when available, which replaces the
+    session-refused issue; ``SessionReplacedError`` and ``RateLimitedError`` go to
+    :func:`raise_cloud_issue`, and anything else is logged at DEBUG by type only. Nothing
+    here signs in.
+
+    ``SessionRejectedError`` is an ``AuthenticationError`` that starts no reauth: eufy
+    accepted the password and then refused the new session, so another sign-in costs an
+    attempt (and maybe an e-mailed code) and can get the same answer. The library keeps the
+    session and tries it at the next interval, and signs in again only after a wait of its
+    own, or never for an account with e-mailed codes: then the session-refused issue offers
+    the sign-in. Its subclass ``LoginRefusedError`` leaves no session to carry on with, so
+    it starts the reauth flow, as at setup.
 
     ``KeyExchangeRefusedError`` is one of the "anything else": per the library guide,
     carry on from the cache and retry on the next interval (the library re-keys at
     each attempt); no login helps. No issue: a persistent refusal has no measured
     threshold to raise one at.
     """
-    if isinstance(err, AuthenticationError):
+    if is_session_refusal(err):
+        sync_session_refused_issue(hass, entry, err)
+    elif isinstance(err, AuthenticationError):
+        clear_session_refused_issue(hass, entry)
         entry.async_start_reauth_if_available(hass)
     elif isinstance(err, (SessionReplacedError, RateLimitedError)):
         raise_cloud_issue(hass, entry, err)

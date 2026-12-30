@@ -66,6 +66,9 @@ from custom_components.eufy_home_security.const import (
     SERVICE_PLAY_QUICK_RESPONSE,
 )
 
+# The paired doorbell has no block in the fake station's dump.
+pytestmark = pytest.mark.usefixtures("short_param_settle")
+
 # Synthetic serials on real product prefixes: a T8210 holds a list, a T8221 plays by id only.
 DOORBELL_SN: Final = "T8210P0000000001"
 NO_LIST_SN: Final = "T8221P0000000001"

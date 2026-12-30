@@ -30,6 +30,7 @@ from custom_components.eufy_home_security import detections
 from custom_components.eufy_home_security.const import (
     BATTERY_KEY,
     CONF_CAMERA_IMAGE,
+    DETECTION_EVENT_KEY,
     LOCK_KEY,
     PERSON_DETECTED_KEY,
     STANDALONE_THUMBNAIL_DELAY_SECONDS,
@@ -223,6 +224,38 @@ async def test_a_standalone_video_lock_with_a_live_stream_gets_its_detection_ima
     await wait_until(lambda: not entry.runtime_data.snapshots.busy, timeout=20)
 
     assert calls[:1] == [ImageSource.LIVE.value]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("detection", "kind"),
+    [
+        (DetectionType.MOTION, "motion"),
+        (DetectionType.PERSON, "person"),
+        (DetectionType.IDENTITY_PERSON, "identified_person"),
+    ],
+)
+async def test_a_lock_users_name_in_a_push_makes_no_known_person(
+    hass: HomeAssistant,
+    seed_warm_cache: Callable[..., None],
+    built_clients: list[Any],
+    detection: DetectionType,
+    kind: str,
+) -> None:
+    """Only a recognised person's push names a person."""
+    entry = await set_up_warm(hass, seed_warm_cache, options={CONF_CAMERA_IMAGE: "thumbnail"})
+    inner = _person_push(VIDEO_LOCK_SN, now_ms())
+    _deliver(entry, inner | {"msg_type": 1, "event_type": int(detection), "nick_name": "Alice"})
+    await hass.async_block_till_done()
+
+    entity_id = entity_id_for(hass, "event", VIDEO_LOCK_SN, DETECTION_EVENT_KEY)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes["event_type"] == kind
+    named = detection is DetectionType.IDENTITY_PERSON
+    assert state.attributes.get("person_name") == ("Alice" if named else None)
+    await wait_until(lambda: not entry.runtime_data.snapshots.busy)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 

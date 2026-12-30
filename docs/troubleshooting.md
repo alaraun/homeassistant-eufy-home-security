@@ -26,6 +26,26 @@ warning `eufy sign-in did not complete: <error>` from `custom_components.eufy_ho
 naming the cause; attach it to an issue. No entry exists yet, so turn on debug logging
 in `configuration.yaml` (above) for the full request trail.
 
+"eufy accepted the sign-in but then refused to list the devices": the dialog keeps the
+sign-in while it stays open. Wait a few minutes, then submit the same e-mail, password
+and country: for the first hours after that sign-in (6, or without a limit when it
+needed a code from an e-mail) this asks only for the devices again, without a sign-in or
+a new code. Any change, or closing the dialog, makes the next submit a new sign-in. If
+it happens twice, attach a debug log to an issue.
+
+"eufy refused the sign-in without saying that the password is wrong" can show here, on
+re-authentication and on **Reconfigure**: each submit is a new sign-in, so wait a few
+hours. If it happens twice, attach a debug log to an issue. An account that is already
+set up opens the re-authentication dialog at the first such refusal.
+
+When eufy accepts the sign-in of an account that is already set up but refuses the
+session, Home Assistant runs on from the saved account and tries the session again at
+each refresh, without opening a dialog. The log then has a warning `cloud state refresh
+failed` with `right after its login` at each hourly refresh. Home Assistant signs in again
+by itself after a wait ([network.md](network.md#eufy-account)), but not when that sign-in
+needed a code from an e-mail: then the repair [eufy refuses Home Assistant's
+session](#repair-session-refused) shows.
+
 When eufy asks for a captcha, the dialog shows its picture. If the picture is missing
 or hard to read, turn on **Show another picture** and submit: that is not a sign-in,
 while each answer is. When the dialog says it could not show the picture, the debug log
@@ -107,6 +127,7 @@ Assistant, until the device is enabled again.
 | Issue | Meaning | Fix |
 |---|---|---|
 | <a id="repair-session-replaced"></a>eufy ended Home Assistant's session | another client signed in with the same account | **Fix**, which signs the other client out; see [network.md](network.md#eufy-account) |
+| <a id="repair-session-refused"></a>eufy refuses Home Assistant's session | eufy accepted the last sign-in, with a code from an e-mail, and then refused the session it gave. Home Assistant runs on from the saved account and tries the session again at each refresh, but does not sign in by itself: each sign-in e-mails a new code | wait, as it clears once eufy accepts the session; or, 6 hours after the last sign-in at the earliest, **Fix**, which opens the sign-in dialog: enter the account's password; submitting it is a new sign-in, and the dialog then asks for the new code. If eufy refuses that session too, attach a debug log to an issue. After a restart of Home Assistant it shows again at the first refresh eufy refuses: after a minute, or within the hour with the session check off |
 | <a id="repair-login-limited"></a>eufy is refusing sign-ins | a sign-in was needed and eufy refused it | wait until the time it names (when it names none, wait a while before any sign-in); each early attempt can restart the wait. It clears at that time, or at the next start of the integration that needs no sign-in |
 | <a id="repair-login-budget"></a>Home Assistant is holding back eufy sign-ins | the integration's own limit of 3 sign-ins per 6 hours on one eufy cluster is used up; every sign-in country on that cluster, extra countries included, counts against it | wait until the time it names; it clears then, or at the next start that needs no sign-in |
 | <a id="repair-key-rejected"></a>A station or camera rejects its key | the device refused its key after one refetch, so Home Assistant cannot connect to it. The fix's text says what Home Assistant found: no other key it tried opens the device's answer (the text gives how many it tried), one held under another key number does (eufy files the device's key under another number), or an earlier copy of the same key number does (the device still uses an earlier key); in those cases another fetch likely brings the same key | **Fix** allows one more key fetch, or, for those three findings, lets the device use another key of its owner that it accepts ([below](#a-device-that-rejects-eufys-key)); before either, download the diagnostics and open an issue with them |
@@ -149,9 +170,9 @@ choices:
 - **Look for a key the device accepts**: Home Assistant checks the keys of the device's
   owner that it holds, then asks eufy once for the owner's keys, and keeps the key that
   opens the device's answer, for that device only. It never signs in. Then it reloads,
-  and the device connects with that key. The eufy app offers no such choice, and it has
-  not been tested on a real device. On a shared (member) account the kept key belongs to
-  the owner and may also open the owner's other devices.
+  and the device connects with that key. The eufy app offers no such choice. A user
+  reported it working on a SoloCam S340. On a shared (member) account the kept key belongs
+  to the owner and may also open the owner's other devices.
 
 While the kept key works, the device stays on it, also after eufy corrects its own key.
 Home Assistant drops it by itself when eufy's key opens the device's answer again, when
@@ -252,8 +273,7 @@ connection to eufy's MQTT broker is down; see [usage.md](usage.md#locks-offline)
   second repair); see [usage.md](usage.md#camera-images).
 - **Stations, and cameras, doorbells and locks on their own, that the eufy app reaches
   only over WebRTC** (HomeBase Professional S1, NVR, a eufyCam S4 on its own): only with
-  an experimental option, without recordings; one camera per station is live at a time,
-  and a camera on its own has no live view; see
-  [usage.md](usage.md#webrtc-stations). For one that stays unavailable, attach the
+  an experimental option, without recordings; one camera per station is live at a time;
+  see [usage.md](usage.md#webrtc-stations). For one that stays unavailable, attach the
   diagnostics download: its station's `session.rtc` shows how far each connect got.
 - Not supported: firmware installation.
