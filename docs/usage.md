@@ -553,7 +553,8 @@ such sensor: whether their Notification switch holds detections back is not know
 
 The `eufy_home_security.set_mode_actions` action turns a security mode's per-device
 actions on or off from an automation: the same switches as the
-[HomeBase card](homebase-card.md)'s **Devices** and the eufy app's mode editor.
+[HomeBase card](homebase-card.md)'s **Devices** and the eufy app's mode editor. As on the
+card, only an administrator can call it, also through a script; an automation may always.
 
 | Field | Value |
 |---|---|
@@ -1049,7 +1050,7 @@ on a doorbell.
 | Entity or action | Effect |
 |---|---|
 | **Quick response** select | Picking a response plays it. Shows no current option: playing is an action. Its `voice_ids` attribute maps each option to its id |
-| `eufy_home_security.play_quick_response` | `device_id` (the doorbell's device) and `voice_id`: plays that response, also on a doorbell without a list (T8221) |
+| `eufy_home_security.play_quick_response` | `device_id` (the doorbell's device) and `voice_id`: plays that response, also on a doorbell without a list (T8221). A user needs control permission on the doorbell's camera |
 
 - The select reads the doorbell's list once after Home Assistant starts and after each
   reload of the entry, and again on `homeassistant.update_entity` for it (after recording

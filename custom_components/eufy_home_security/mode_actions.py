@@ -10,7 +10,8 @@ card lists them; a standalone camera has ``record`` and ``notification`` only) i
 before anything is sent, as is a station whose mode tables the library grades unknown in
 ``config_support(MODE_TABLES)``, the grade it refuses a write on (some standalone cameras
 too): ``mode_actions_station_unsupported``. Nothing is written unless every target of the
-call passes every check.
+call passes every check. A call by a user needs an admin, as the HomeBase card's same
+write does; an automation has no user.
 
 One ``Station.async_set_mode_actions`` per station (a paired device's HomeBase, a
 standalone camera itself), in the order the targets name them: the library reads the
@@ -44,6 +45,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.service import async_register_admin_service
 
 from eufy_home_security import (
     AccountRejectedError,
@@ -344,4 +346,6 @@ async def _async_handle(call: ServiceCall) -> None:
 @callback
 def async_setup(hass: HomeAssistant) -> None:
     """Register the ``set_mode_actions`` action, once per Home Assistant instance."""
-    hass.services.async_register(DOMAIN, SERVICE_SET_MODE_ACTIONS, _async_handle, schema=SCHEMA)
+    async_register_admin_service(
+        hass, DOMAIN, SERVICE_SET_MODE_ACTIONS, _async_handle, schema=SCHEMA
+    )

@@ -9,7 +9,8 @@ station kind or firmware the eufy app does not offer it under (a T8210 on its ow
 none), or a device the eufy app reaches over WebRTC. The select platform builds its
 Quick response select where both are not ``UNKNOWN``; the action plays an id on any
 device and lets the library refuse one where play is ``UNKNOWN`` before sending, so a
-doorbell with no list (T8221) is still played by id. Setup reads both gates, and a
+doorbell with no list (T8221) is still played by id. A user needs control permission on
+the doorbell's camera entity for the action, as for Talk. Setup reads both gates, and a
 ``DevicesChanged`` reloads the entry (``events.py``), so they are read again then.
 
 A play returns once the station took it: nothing reports that the doorbell played it,
@@ -29,9 +30,17 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
 import probatio as vol
+from homeassistant.auth.permissions.const import POLICY_CONTROL
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 
 from eufy_home_security import (
     CameraWakeError,
@@ -49,6 +58,7 @@ from eufy_home_security import (
 from eufy_home_security.devices import Support
 
 from . import errors
+from .camera_target import check_entity_access
 from .const import (
     ATTR_DEVICE_ID,
     ATTR_VOICE_ID,
@@ -196,9 +206,31 @@ async def async_play(coordinator: StationCoordinator, device_sn: str, voice_id: 
     _LOGGER.debug("Quick response %d on %s taken by the station", voice_id, serial)
 
 
+async def _async_check_access(call: ServiceCall, device_id: str) -> None:
+    """Raise ``Unauthorized`` for a user without control permission on the doorbell's
+    camera entity, or on every entity when the device has none; an automation has no user.
+
+    From the registry, before the device is looked up: the refusal tells nothing about it.
+    """
+    if call.context.user_id is None:
+        return
+    user = await call.hass.auth.async_get_user(call.context.user_id)
+    if user is None:
+        raise UnknownUser(context=call.context)
+    for row in er.async_entries_for_device(
+        er.async_get(call.hass), device_id, include_disabled_entities=True
+    ):
+        if row.platform == DOMAIN and row.domain == CAMERA_DOMAIN:
+            check_entity_access(user, row.entity_id, POLICY_CONTROL)
+            return
+    if not user.permissions.access_all_entities(POLICY_CONTROL):
+        raise Unauthorized(context=call.context, permission=POLICY_CONTROL)
+
+
 async def _async_handle_play(call: ServiceCall) -> None:
     """``play_quick_response``: play ``voice_id`` on the doorbell ``device_id``."""
     data: Mapping[str, Any] = call.data
+    await _async_check_access(call, data[ATTR_DEVICE_ID])
     try:
         target = resolve_device(call.hass, data[ATTR_DEVICE_ID])
     except Refused as err:
