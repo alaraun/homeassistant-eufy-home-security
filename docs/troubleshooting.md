@@ -52,6 +52,15 @@ while each answer is. When the dialog says it could not show the picture, the de
 has a line `eufy's captcha picture is not shown` with the picture's length and format,
 never the picture itself; attach it to an issue.
 
+## Live view without sound
+
+With [debug logging](#debug-logging) on, open the live view for a few seconds and close
+it. The log then names the sound of that view: `audio is AAC-LC: delivered` means that
+sound reached Home Assistant, so look at the player or the camera's microphone; a line
+with `not delivered` means that the camera sends a kind of sound the integration does not
+play; `audio: none` at the end of the view means that the camera sent none. Attach these
+lines to an issue.
+
 ## Diagnostics
 
 Download the file right after the problem, **before** you restart Home Assistant or
