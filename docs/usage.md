@@ -899,6 +899,9 @@ can be played or saved:
   refused: the card shows "Protected by Local Advanced Encryption" and, under that
   recording's row, how to turn it off. Needs **Event history** above 0 days.
 
+A user needs read permission on the camera to list and play its recordings, and control
+permission to save one.
+
 A recording still running can be played or saved once it has finished. A HomeBase 2's
 recordings are listed, played and saved the same way (the library's HomeBase 2 listing, playback and download checked on a
 HomeBase 2 by a contributor; the Station list with a HomeBase 2 tested on the fake
@@ -997,7 +1000,7 @@ Which cameras get these: [devices.md](devices.md#pan-tilt-presets-and-zoom).
 | `eufy_home_security.zoom` | `direction`: `in`, `out` |
 | `eufy_home_security.save_preset` | optional `preset` (overwrite a slot) and `make_default`; returns `{"preset": n}` |
 | `eufy_home_security.delete_preset` | clear slot `preset` |
-| `eufy_home_security/preset_image` (websocket) | `entity_id`, `preset`, `image` (base64 JPEG, at most 2 MB): keeps the picture as that set slot's **Preset n image**, as a capture does; no camera I/O. The camera card's **Save view** sends its frame of the live video here |
+| `eufy_home_security/preset_image` (websocket) | `entity_id`, `preset`, `image` (base64 JPEG, at most 2 MB): keeps the picture as that set slot's **Preset n image**, as a capture does; no camera I/O. Needs control permission on the camera. The camera card's **Save view** sends its frame of the live video here |
 
 - Every press and action wakes the camera.
 - A saved view's slot shows no image until it is captured, unless the camera card

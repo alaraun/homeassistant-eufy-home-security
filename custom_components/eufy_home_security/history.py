@@ -12,7 +12,8 @@ detection's own time, a refreshed recording's start, a live capture's arrival. `
 is the detection (``person``, ``motion``, ...), ``event`` for a refreshed or unclassified
 event, ``live`` or ``preset_<n>``. A detection's trigger frame overwrites its thumbnail.
 The ``eufy_home_security/history_folder`` websocket command answers a camera entity's
-``<camera name>`` (``camera_folder``), so the bundled card lists the folder written to.
+``<camera name>`` (``camera_folder``), so the bundled card lists the folder written to; it needs read
+permission on the camera.
 
 Videos sit beside the stills under the same name with ``.mp4``: a HomeBase recording
 (``recordings.py``) takes the stamp and kind of its detection's still, so a browser
@@ -55,6 +56,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Final
 
 import probatio as vol
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.const import ATTR_ENTITY_ID
@@ -78,7 +80,7 @@ from eufy_home_security import (
 )
 
 from . import snapshots
-from .camera_target import CameraTargetError, get_camera_target
+from .camera_target import CameraTargetError, check_entity_access, get_camera_target
 from .const import (
     CAMERA_KEY,
     CLIP_REMUX_TIMEOUT_SECONDS,
@@ -666,6 +668,7 @@ def _ws_history_folder(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Answer the camera's folder under the history folder, as its files are written."""
+    check_entity_access(connection.user, msg[ATTR_ENTITY_ID], POLICY_READ)
     try:
         entry, _station, device_sn = get_camera_target(hass, msg[ATTR_ENTITY_ID])
     except CameraTargetError as err:
