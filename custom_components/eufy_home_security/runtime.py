@@ -353,7 +353,7 @@ def build_client(
     ``local_networks`` are this host's networks (:func:`async_local_networks`), passed
     only by entry setup; ``None`` leaves the library to read the host's interfaces.
     ``rtc`` builds the stations, cameras, doorbells and locks on their own included, that
-    the eufy app reaches only over WebRTC (the entry's experimental option); a flow's
+    the eufy app reaches only over WebRTC (the entry's WebRTC option); a flow's
     client keeps the library default.
     ``station_hosts`` is the fixed address per station serial (:func:`station_hosts`),
     passed only by entry setup.

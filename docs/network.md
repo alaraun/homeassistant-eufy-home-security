@@ -21,7 +21,7 @@
   connects over the LAN instead, while routing carries UDP 32108 to it and its replies
   back.
 - A station, or a camera, doorbell or lock on its own, that the eufy app reaches only
-  over WebRTC (the experimental [WebRTC stations](usage.md#webrtc-stations) option) is
+  over WebRTC (the [WebRTC stations](usage.md#webrtc-stations) option) is
   reached through eufy's WebRTC signaling server, as the eufy app does, and then over a
   direct or relayed connection the two sides agree on, also when it is on Home
   Assistant's own network. It needs a working eufy session and the internet. The same kind

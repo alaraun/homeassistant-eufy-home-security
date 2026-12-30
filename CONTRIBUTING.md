@@ -70,3 +70,17 @@ release PR then. Once the library is released, one pull request bumps the pin (t
 manifest requirement, the dev dependency group in `pyproject.toml`, `uv.lock` and the
 pinned requirement in `tests/test_packaging.py`) and deletes the file; CI refuses a ref
 that the pinned release already contains.
+
+## Releases
+
+release-please keeps a release pull request open; merging it starts a release. The release
+workflow then waits until `checks`, `validate` and `validate-hacs` have passed on the merge
+commit, and only then creates the tag and the GitHub release. If one of them fails, nothing is
+released, however green later commits are, and the release run says what to do:
+
+- a test that fails at random: *Re-run failed jobs* on the failed run of that commit, then on
+  the release run once that one is green;
+- a real fault: merge the fix, then revert the merge commit of the release pull request, and
+  only then remove its `autorelease: pending` label. The next push to `main`, or a re-run of
+  the newest release run, opens a new release pull request. Without the label and before the
+  revert, release-please would propose a wrong version.
