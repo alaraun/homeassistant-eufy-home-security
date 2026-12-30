@@ -3,7 +3,7 @@
 `.github/library-ref` pins a library main commit while the integration needs unreleased
 library code. These tests pin how the ref is read, what CI installs, when GitHub's
 answers refuse a ref, the dependency check of the installed library, and that a release
-PR whose merge commit carries a ref is never tagged.
+PR is tagged only when its merge commit carries no ref and passed the required checks.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -505,44 +506,218 @@ def test_a_failing_gh_is_a_ref_error(tmp_path: Path, monkeypatch: pytest.MonkeyP
         lr.pending_release_prs(REPO)
 
 
-@pytest.mark.parametrize(("ref", "expected"), [(SHA, "true"), (None, "false")])
-def test_release_guard_reports_the_ref_to_the_workflow(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    history: dict[str, str],
-    ref: str | None,
-    expected: str,
+class _Checks:
+    """GitHub's answers for a commit's checks, one per look (the last one repeats)."""
+
+    def __init__(self, *answers: dict[str, str | None] | Exception) -> None:
+        self.answers = list(answers)
+        self.asked: list[tuple[str, str]] = []
+        self.now = 0.0
+
+    def __call__(self, repo: str, commit: str) -> dict[str, str | None]:
+        self.asked.append((repo, commit))
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def problem(self) -> str | None:
+        found: str | None = lr.checks_problem(
+            REPO, SHA, results=self, sleep=self.sleep, clock=lambda: self.now
+        )
+        return found
+
+
+GREEN: dict[str, str | None] = dict.fromkeys(lr.REQUIRED_CHECKS, "success")
+
+
+def test_the_required_checks_are_those_of_a_pull_request() -> None:
+    """Their job ids in the workflows that run on a push to main."""
+    workflows = REPO_ROOT / ".github" / "workflows"
+    text = "".join((workflows / f"{n}.yml").read_text() for n in ("ci", "hacs", "hassfest"))
+    assert lr.REQUIRED_CHECKS == ("checks", "validate", "validate-hacs")
+    for name in lr.REQUIRED_CHECKS:
+        assert f"\n  {name}:\n" in text
+
+
+def test_a_commit_whose_checks_passed_has_no_problem() -> None:
+    checks = _Checks(GREEN)
+    assert checks.problem() is None
+    assert checks.asked == [(REPO, SHA)]
+
+
+@pytest.mark.parametrize("name", lr.REQUIRED_CHECKS)
+def test_running_and_missing_checks_are_waited_for(name: str) -> None:
+    missing = {n: c for n, c in GREEN.items() if n != name}
+    checks = _Checks(missing, {**GREEN, name: None}, GREEN)
+    assert checks.problem() is None
+    assert len(checks.asked) == 3
+
+
+@pytest.mark.parametrize("name", lr.REQUIRED_CHECKS)
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "skipped", "timed_out"])
+def test_a_check_that_did_not_pass_is_the_problem_at_once(name: str, conclusion: str) -> None:
+    checks = _Checks({**dict.fromkeys(GREEN), name: conclusion})
+    assert checks.problem() == f"{name} ended with {conclusion}"
+    assert len(checks.asked) == 1
+
+
+def test_checks_that_never_end_are_the_problem_after_the_wait() -> None:
+    checks = _Checks({**GREEN, "checks": None})
+    assert checks.problem() == "no result of checks after 45 minutes"
+    assert checks.now == lr.CHECKS_WAIT
+
+
+def test_a_failed_look_is_repeated_until_the_wait_ends() -> None:
+    checks = _Checks(lr.RefError("HTTP 502"), GREEN)
+    assert checks.problem() is None
+    checks = _Checks(lr.RefError("HTTP 502"))
+    problem = checks.problem()
+    assert problem is not None and "HTTP 502" in problem
+    assert checks.now == lr.CHECKS_WAIT
+
+
+def _run(name: str, conclusion: str | None, started: int, app: str = "github-actions") -> Any:
+    status = "completed" if conclusion else "in_progress"
+    return {
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "started_at": f"2001-02-03T04:05:{started:02d}Z",
+        "app": {"slug": app},
+    }
+
+
+def test_check_results_reads_the_newest_run_of_each_required_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    output = tmp_path / "github_output"
-    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    runs = [
+        _run("checks", None, 9),
+        _run("checks", "success", 1),
+        _run("validate", "failure", 1),
+        _run("validate", "success", 5),
+        _run("validate-hacs", "success", 1),
+        _run("validate-hacs", "failure", 7, app="another-app"),
+        _run("lint", "failure", 8),
+    ]
+    args = _fake_gh(tmp_path, monkeypatch, json.dumps({"check_runs": runs}))
+    assert lr.check_results(REPO, SHA) == {
+        "checks": None,
+        "validate": "success",
+        "validate-hacs": "success",
+    }
+    assert args.read_text().splitlines() == [
+        "api",
+        f"repos/{REPO}/commits/{SHA}/check-runs?filter=latest&per_page=100",
+    ]
+
+
+def test_check_results_that_cannot_be_read_are_a_ref_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_gh(tmp_path, monkeypatch, "", rc=1)
+    with pytest.raises(lr.RefError, match="check runs"):
+        lr.check_results(REPO, SHA)
+
+
+def _guard(
+    root: Path,
+    prs: list[tuple[int, str]],
+    problems: dict[str, str | None],
+    asked: list[str] | None = None,
+) -> int:
+    """``release-guard`` with these pending release PRs and this problem per commit."""
+
+    def problem(repo: str, commit: str) -> str | None:
+        assert repo == REPO
+        if asked is not None:
+            asked.append(commit)
+        return problems[commit]
+
+    rc: int = lr.main(
+        ["library_ref.py", "release-guard"], root, pending=lambda _repo: prs, problem=problem
+    )
+    return rc
+
+
+@pytest.fixture
+def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(path))
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    return path
+
+
+def test_release_guard_lets_a_release_whose_checks_passed_be_tagged(
+    output: Path, history: dict[str, str]
+) -> None:
+    commit = history["cleared"]
+    assert _guard(_tree(Path(history["root"])), [(7, commit)], {commit: None}) == 0
+    assert output.read_text() == "may_tag=true\n"
+
+
+def test_release_guard_refuses_a_red_release_commit_however_main_moved_on(
+    output: Path, history: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """release-please tags the release PR's merge commit, not the newest one."""
+    red = history["clean"]
+    problems: dict[str, str | None] = {red: "checks ended with failure"}
+    assert _guard(_tree(Path(history["root"])), [(7, red)], problems) == 1
+    assert output.read_text() == "may_tag=false\n"
+    error = capsys.readouterr().err
+    assert f"release PR #7, merged at {red}: checks ended with failure" in error
+    assert "Re-run failed jobs" in error
+    assert f"label from #7 and revert {red}" in error
+
+
+def test_release_guard_asks_each_pending_release(output: Path, history: dict[str, str]) -> None:
+    good, red = history["clean"], history["cleared"]
+    problems: dict[str, str | None] = {good: None, red: "validate ended with failure"}
+    assert _guard(_tree(Path(history["root"])), [(7, good), (8, red)], problems) == 1
+    assert output.read_text() == "may_tag=false\n"
+
+
+def test_release_guard_without_a_pending_release_tags_nothing(output: Path, tmp_path: Path) -> None:
+    """A release PR merged after the look is left to the run of its own merge."""
+    assert _guard(_tree(tmp_path), [], {}) == 0
+    assert output.read_text() == "may_tag=false\n"
+
+
+def test_release_guard_waits_for_no_checks_while_a_ref_is_set(
+    output: Path, history: dict[str, str]
+) -> None:
     asked: list[str] = []
-
-    def pending(repo: str) -> list[tuple[int, str]]:
-        asked.append(repo)
-        return [(7, history["clean"])]
-
-    root = _tree(Path(history["root"]), ref=ref)
-    assert lr.main(["library_ref.py", "release-guard"], root, pending=pending) == 0
-    assert output.read_text() == f"ref_set={expected}\n"
-    assert asked == [REPO]
+    root = _tree(Path(history["root"]), ref=SHA)
+    assert _guard(root, [(7, history["clean"])], {}, asked) == 0
+    assert output.read_text() == "may_tag=false\n"
+    assert asked == []
 
 
 def test_release_guard_fails_on_a_release_pr_merged_with_a_ref(
-    tmp_path: Path,
+    output: Path, history: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked: list[str] = []
+    root = Path(history["root"])  # HEAD without a ref
+    assert _guard(root, [(8, history["with_ref"])], {}, asked) == 1
+    assert output.read_text() == "may_tag=false\n"
+    assert "must not be tagged" in capsys.readouterr().err
+    assert asked == []
+
+
+@pytest.mark.parametrize(("problem", "rc"), [(None, 0), ("checks ended with failure", 1)])
+def test_commit_checks_fails_exactly_when_the_commit_has_a_problem(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    history: dict[str, str],
+    problem: str | None,
+    rc: int,
 ) -> None:
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "github_output"))
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
-    root = Path(history["root"])  # HEAD without a ref
-
-    def pending(repo: str) -> list[tuple[int, str]]:
-        return [(8, history["with_ref"])]
-
-    assert lr.main(["library_ref.py", "release-guard"], root, pending=pending) == 1
-    assert "must not be tagged" in capsys.readouterr().err
+    argv = ["library_ref.py", "commit-checks", SHA]
+    assert lr.main(argv, problem=lambda repo, commit: problem) == rc
+    assert (problem or "") in capsys.readouterr().err
 
 
 def test_release_guard_needs_the_repository_name(
@@ -589,13 +764,35 @@ def test_ci_checks_the_ref_and_installs_what_the_script_names() -> None:
     assert "mypy custom_components tests scripts\n" in ci
 
 
-def test_release_please_tags_nothing_while_a_ref_is_set() -> None:
+def _release_job(name: str) -> str:
     release = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
-    guard = release.index("run: python3 scripts/library_ref.py release-guard")
-    please = release.index("uses: googleapis/release-please-action@")
+    return release.split(f"\n  {name}:\n", 1)[1].split("\n\n  ", 1)[0]
+
+
+def test_release_please_tags_only_what_the_guard_allows() -> None:
+    job = _release_job("release-please")
+    guard = job.index("run: python3 scripts/library_ref.py release-guard\n")
+    please = job.index("uses: googleapis/release-please-action@")
     assert guard < please
-    assert "GH_TOKEN: ${{ github.token }}" in release[:guard]
-    # Anything but an explicit "false" skips tagging: a missing output fails closed.
-    assert "skip-github-release: ${{ steps.guard.outputs.ref_set != 'false' }}" in release
-    assert "fetch-depth: 0" in release[:please]
-    assert "if [ -e .github/library-ref ]; then" in release
+    assert "GH_TOKEN: ${{ github.token }}" in job[:guard]
+    assert "checks: read" in job[:guard]
+    # Anything but an explicit "true" skips tagging: a missing output fails closed.
+    assert "skip-github-release: ${{ steps.guard.outputs.may_tag != 'true' }}" in job
+    assert "fetch-depth: 0" in job[:please]
+
+
+def test_a_tag_pushed_by_hand_gets_no_release_before_the_checks_passed() -> None:
+    job = _release_job("github-release")
+    checks = job.index(
+        'run: python3 scripts/library_ref.py commit-checks "$(git rev-parse HEAD)"\n'
+    )
+    assert "if [ -e .github/library-ref ]; then" in job
+    assert "checks: read" in job[:checks]
+    assert checks < job.index("gh release create")
+
+
+@pytest.mark.parametrize("name", ["release-please", "github-release"])
+def test_the_release_jobs_outlast_the_wait_for_the_checks(name: str) -> None:
+    minutes = re.search(r"^    timeout-minutes: (\d+) ", _release_job(name), re.MULTILINE)
+    assert minutes is not None
+    assert int(minutes[1]) * 60 > lr.CHECKS_WAIT + lr.CHECKS_LOOK

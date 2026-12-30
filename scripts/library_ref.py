@@ -13,10 +13,14 @@ Usage (from the repository root):
     python scripts/library_ref.py installed-check the installed library's dependencies,
                                                    with the manifest's extras, are met
     python scripts/library_ref.py local-check DIR a library checkout at DIR contains the ref
-    python scripts/library_ref.py release-guard   writes ref_set=true|false to
-                                                   $GITHUB_OUTPUT; fails when a release
-                                                   release-please would tag carries a ref
-                                                   (gh CLI, GITHUB_REPOSITORY)
+    python scripts/library_ref.py release-guard   waits for the required checks of the merged
+                                                   release release-please would tag; writes
+                                                   may_tag=true|false to $GITHUB_OUTPUT; fails
+                                                   when that commit carries a ref or its checks
+                                                   did not pass (gh CLI, GITHUB_REPOSITORY)
+    python scripts/library_ref.py commit-checks SHA
+                                                   waits for the required checks of one commit
+                                                   and fails when they did not pass
 
 check and local-check succeed without doing anything when no ref is set.
 """
@@ -29,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
@@ -42,6 +47,12 @@ LIBRARY_REPO = "alaraun/python-eufy-home-security"
 LIBRARY_NAME = "eufy-home-security"
 # release-please tags every merged PR carrying this label, at the PR's merge commit.
 PENDING_LABEL = "autorelease: pending"
+# The checks the branch rules require of a pull request. A release PR gets none of them
+# (GITHUB_TOKEN events trigger no runs); its merge commit gets them all.
+REQUIRED_CHECKS = ("checks", "validate", "validate-hacs")
+# Seconds to wait for them, and between two looks.
+CHECKS_WAIT = 45 * 60
+CHECKS_LOOK = 20
 
 _SHA = re.compile(r"[0-9a-f]{40}")
 _PIN = re.compile(
@@ -243,6 +254,67 @@ def release_violations(root: Path, prs: Iterable[tuple[int, str]]) -> list[str]:
     return violations
 
 
+def check_results(repo: str, commit: str) -> dict[str, str | None]:
+    """The conclusion of the newest run of each required check on `commit`, None while it
+    runs; a check without a run is left out."""
+    path = f"repos/{repo}/commits/{commit}/check-runs?filter=latest&per_page=100"
+    result = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RefError(f"the check runs of {commit} could not be read: {result.stderr.strip()}")
+    runs = [
+        run
+        for run in json.loads(result.stdout)["check_runs"]
+        if run["name"] in REQUIRED_CHECKS and run["app"]["slug"] == "github-actions"
+    ]
+    return {
+        run["name"]: run["conclusion"] if run["status"] == "completed" else None
+        for run in sorted(runs, key=lambda run: run["started_at"] or "")
+    }
+
+
+def checks_problem(
+    repo: str,
+    commit: str,
+    *,
+    results: Callable[[str, str], dict[str, str | None]] = check_results,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> str | None:
+    """Wait for the required checks of `commit`: why it must not be released, or None."""
+    end = clock() + CHECKS_WAIT
+    while True:
+        try:
+            found = results(repo, commit)
+        except RefError as err:
+            waiting = str(err)
+        else:
+            for name in REQUIRED_CHECKS:
+                if found.get(name) not in (None, "success"):
+                    return f"{name} ended with {found[name]}"
+            missing = [name for name in REQUIRED_CHECKS if found.get(name) is None]
+            if not missing:
+                return None
+            waiting = f"no result of {', '.join(missing)}"
+        if clock() >= end:
+            return f"{waiting} after {CHECKS_WAIT // 60} minutes"
+        print(f"{commit}: {waiting} yet", flush=True)
+        sleep(CHECKS_LOOK)
+
+
+def unchecked_releases(
+    prs: Iterable[tuple[int, str]], problem: Callable[[str], str | None]
+) -> list[str]:
+    """The merged release PRs whose merge commit did not pass the checks."""
+    return [
+        f"release PR #{number}, merged at {commit}: {found}. Nothing is tagged. After a test "
+        f"that fails at random: 'Re-run failed jobs' on that commit's CI run, then on this "
+        f"run once CI is green. For a real fault: remove the '{PENDING_LABEL}' label from "
+        f"#{number} and revert {commit}; release-please then opens a new release PR"
+        for number, commit in prs
+        if (found := problem(commit)) is not None
+    ]
+
+
 def _write_output(name: str, value: str) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
     if not path:
@@ -253,11 +325,19 @@ def _write_output(name: str, value: str) -> None:
         output.write(f"{name}={value}\n")
 
 
+def _repository() -> str:
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not repo:
+        raise RefError("GITHUB_REPOSITORY is not set")
+    return repo
+
+
 def main(
     argv: list[str],
     root: Path = ROOT,
     *,
     pending: Callable[[str], list[tuple[int, str]]] = pending_release_prs,
+    problem: Callable[[str, str], str | None] = checks_problem,
 ) -> int:
     command = argv[1] if len(argv) > 1 else ""
     try:
@@ -301,16 +381,24 @@ def main(
             return 1
         if command == "release-guard" and len(argv) == 2:
             ref_set = read_ref(root) is not None
-            _write_output("ref_set", "true" if ref_set else "false")
             if ref_set:
                 print(f"{REF_FILE} is set: release-please tags nothing on this run")
-            repo = os.environ.get("GITHUB_REPOSITORY")
-            if not repo:
-                raise RefError("GITHUB_REPOSITORY is not set")
-            refusals = release_violations(root, pending(repo))
+            repo = _repository()
+            prs = pending(repo)
+            refusals = release_violations(root, prs)
+            if not refusals and not ref_set:
+                refusals = unchecked_releases(prs, lambda commit: problem(repo, commit))
             for refusal in refusals:
                 print(f"error: {refusal}", file=sys.stderr)
+            # Without a pending release too: one merged from here on is left to its own run.
+            may_tag = bool(prs) and not ref_set and not refusals
+            _write_output("may_tag", "true" if may_tag else "false")
             return 1 if refusals else 0
+        if command == "commit-checks" and len(argv) == 3:
+            found = problem(_repository(), argv[2])
+            if found is not None:
+                print(f"error: {argv[2]}: {found}", file=sys.stderr)
+            return 1 if found is not None else 0
     except RefError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
