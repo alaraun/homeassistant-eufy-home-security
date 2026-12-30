@@ -1,9 +1,10 @@
 name: Release
 
 # release-please keeps a release PR open on main; merging it bumps CHANGELOG.md and
-# manifest.json, tags vX.Y.Z and creates the GitHub release the Marketplace offers. A tag
-# pushed by hand (the first release, v0.1.0) gets its GitHub release from CHANGELOG.md. A tag that
-# release-please creates does not start this workflow: GITHUB_TOKEN events trigger no runs.
+# manifest.json, tags vX.Y.Z and creates the GitHub release the Marketplace offers, once the
+# required checks passed on the merge commit. A tag pushed by hand (the first release, v0.1.0)
+# gets its GitHub release from CHANGELOG.md, after the same checks. A tag that release-please
+# creates does not start this workflow: GITHUB_TOKEN events trigger no runs.
 on:
   push:
     branches: [main]
@@ -12,14 +13,16 @@ on:
 permissions: {}
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   release-please:
     if: github.ref_type == 'branch'
     runs-on: ubuntu-latest
+    timeout-minutes: 60 # the guard waits up to 45
     permissions:
+      checks: read # the results on the release commit
       contents: write # release commit, tag and GitHub release
       issues: write # release PR labels
       pull-requests: write # the release PR
@@ -29,23 +32,27 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # Main needs an unreleased library commit while .github/library-ref exists: the
-      # release PR stays updated (while no merged release PR awaits its tag), but nothing
-      # is tagged. A merged release PR whose merge commit carries the ref fails the guard,
-      # and release-please does not run.
-      - name: Library ref guard
+      # A merged release PR gets its tag only here, after the required checks passed on its
+      # merge commit: the guard waits for them, and fails when one did not pass. A push with
+      # no merged release PR awaiting its tag goes on at once. Main needs an unreleased
+      # library commit while .github/library-ref exists: the release PR stays updated (while
+      # no merged release PR awaits its tag), but nothing is tagged. A merge commit that
+      # carries the ref fails the guard. After a failed guard release-please does not run.
+      - name: Release guard
         id: guard
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/library_ref.py release-guard
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
-          skip-github-release: ${{ steps.guard.outputs.ref_set != 'false' }}
+          skip-github-release: ${{ steps.guard.outputs.may_tag != 'true' }}
 
   github-release:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    timeout-minutes: 60 # the wait for the checks takes up to 45
     permissions:
+      checks: read # the results on the tagged commit
       contents: write # create the release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,6 +69,10 @@ jobs:
           if [ -e .github/library-ref ]; then
             echo "the tagged commit carries .github/library-ref"; exit 1
           fi
+      - name: The tagged commit passed the required checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/library_ref.py commit-checks "$(git rev-parse HEAD)"
       - name: Release notes from CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
