@@ -457,7 +457,7 @@ def test_a_release_pr_merged_with_a_ref_is_refused_however_main_moved_on(
     )
     assert f"release PR #8 was merged at {commit}" in violation
     assert "must not be tagged" in violation
-    assert f"label from #8 and revert {commit}" in violation
+    assert violation.index(f"Revert {commit}") < violation.index("label from #8")
 
 
 def test_a_merge_commit_missing_from_the_clone_fails_closed(history: dict[str, str]) -> None:
@@ -623,6 +623,16 @@ def test_check_results_that_cannot_be_read_are_a_ref_error(
         lr.check_results(REPO, SHA)
 
 
+@pytest.mark.parametrize("answer", ["", "[]", "{}", '{"check_runs": [{"name": "checks"}]}'])
+def test_an_answer_of_another_shape_is_a_ref_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """So the wait looks again instead of ending in a traceback."""
+    _fake_gh(tmp_path, monkeypatch, answer)
+    with pytest.raises(lr.RefError, match="check runs"):
+        lr.check_results(REPO, SHA)
+
+
 def _guard(
     root: Path,
     prs: list[tuple[int, str]],
@@ -670,7 +680,8 @@ def test_release_guard_refuses_a_red_release_commit_however_main_moved_on(
     error = capsys.readouterr().err
     assert f"release PR #7, merged at {red}: checks ended with failure" in error
     assert "Re-run failed jobs" in error
-    assert f"label from #7 and revert {red}" in error
+    # The label goes last: without it, an unreverted version has no tag to count from.
+    assert error.index(f"revert {red}") < error.index("label from #7")
 
 
 def test_release_guard_asks_each_pending_release(output: Path, history: dict[str, str]) -> None:
@@ -680,9 +691,12 @@ def test_release_guard_asks_each_pending_release(output: Path, history: dict[str
     assert output.read_text() == "may_tag=false\n"
 
 
-def test_release_guard_without_a_pending_release_tags_nothing(output: Path, tmp_path: Path) -> None:
+def test_release_guard_without_a_pending_release_tags_nothing(
+    output: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A release PR merged after the look is left to the run of its own merge."""
     assert _guard(_tree(tmp_path), [], {}) == 0
+    assert "no merged release PR awaits its tag" in capsys.readouterr().out
     assert output.read_text() == "may_tag=false\n"
 
 
@@ -779,6 +793,12 @@ def test_release_please_tags_only_what_the_guard_allows() -> None:
     # Anything but an explicit "true" skips tagging: a missing output fails closed.
     assert "skip-github-release: ${{ steps.guard.outputs.may_tag != 'true' }}" in job
     assert "fetch-depth: 0" in job[:please]
+
+
+def test_a_push_to_main_cancels_no_waiting_tag_run() -> None:
+    """GitHub drops the waiting run of a concurrency group when another one queues up."""
+    release = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "\n  group: release-${{ github.ref }}\n  cancel-in-progress: false\n" in release
 
 
 def test_a_tag_pushed_by_hand_gets_no_release_before_the_checks_passed() -> None:

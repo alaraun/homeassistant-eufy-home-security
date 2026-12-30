@@ -13,7 +13,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -33,11 +33,11 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       # A merged release PR gets its tag only here, after the required checks passed on its
-      # merge commit: the guard waits for them, and fails when one did not pass. Any other
-      # push goes on at once. Main needs an unreleased library commit while
-      # .github/library-ref exists: the release PR stays updated (while no merged release PR
-      # awaits its tag), but nothing is tagged. A merge commit that carries the ref fails the
-      # guard. After a failed guard release-please does not run.
+      # merge commit: the guard waits for them, and fails when one did not pass. A push with
+      # no merged release PR awaiting its tag goes on at once. Main needs an unreleased
+      # library commit while .github/library-ref exists: the release PR stays updated (while
+      # no merged release PR awaits its tag), but nothing is tagged. A merge commit that
+      # carries the ref fails the guard. After a failed guard release-please does not run.
       - name: Release guard
         id: guard
         env:

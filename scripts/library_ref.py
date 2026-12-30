@@ -248,8 +248,8 @@ def release_violations(root: Path, prs: Iterable[tuple[int, str]]) -> list[str]:
             violations.append(
                 f"release PR #{number} was merged at {commit}, which carries {REF_FILE}: its "
                 f"code needs a library commit that is not released, so it must not be "
-                f"tagged. Remove the '{PENDING_LABEL}' label from #{number} and revert "
-                f"{commit}; release-please then opens a new release PR"
+                f"tagged. Revert {commit}, and only then remove the '{PENDING_LABEL}' label "
+                f"from #{number}; the next push opens a new release PR"
             )
     return violations
 
@@ -261,15 +261,18 @@ def check_results(repo: str, commit: str) -> dict[str, str | None]:
     result = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise RefError(f"the check runs of {commit} could not be read: {result.stderr.strip()}")
-    runs = [
-        run
-        for run in json.loads(result.stdout)["check_runs"]
-        if run["name"] in REQUIRED_CHECKS and run["app"]["slug"] == "github-actions"
-    ]
-    return {
-        run["name"]: run["conclusion"] if run["status"] == "completed" else None
-        for run in sorted(runs, key=lambda run: run["started_at"] or "")
-    }
+    try:
+        runs = [
+            run
+            for run in json.loads(result.stdout)["check_runs"]
+            if run["name"] in REQUIRED_CHECKS and run["app"]["slug"] == "github-actions"
+        ]
+        return {
+            run["name"]: run["conclusion"] if run["status"] == "completed" else None
+            for run in sorted(runs, key=lambda run: run["started_at"] or "")
+        }
+    except (ValueError, KeyError, TypeError) as err:
+        raise RefError(f"the check runs of {commit} have an unknown form: {err!r}") from err
 
 
 def checks_problem(
@@ -307,9 +310,10 @@ def unchecked_releases(
     """The merged release PRs whose merge commit did not pass the checks."""
     return [
         f"release PR #{number}, merged at {commit}: {found}. Nothing is tagged. After a test "
-        f"that fails at random: 'Re-run failed jobs' on that commit's CI run, then on this "
-        f"run once CI is green. For a real fault: remove the '{PENDING_LABEL}' label from "
-        f"#{number} and revert {commit}; release-please then opens a new release PR"
+        f"that fails at random: 'Re-run failed jobs' on the failed run of that commit, then on "
+        f"this run once that one is green. For a real fault: merge the fix, revert {commit}, "
+        f"and only then remove the '{PENDING_LABEL}' label from #{number}; the next push, or "
+        f"a re-run of the newest release run, opens a new release PR"
         for number, commit in prs
         if (found := problem(commit)) is not None
     ]
@@ -385,6 +389,8 @@ def main(
                 print(f"{REF_FILE} is set: release-please tags nothing on this run")
             repo = _repository()
             prs = pending(repo)
+            if not prs:
+                print("no merged release PR awaits its tag: nothing is tagged on this run")
             refusals = release_violations(root, prs)
             if not refusals and not ref_set:
                 refusals = unchecked_releases(prs, lambda commit: problem(repo, commit))

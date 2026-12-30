@@ -78,8 +78,9 @@ workflow then waits until `checks`, `validate` and `validate-hacs` have passed o
 commit, and only then creates the tag and the GitHub release. If one of them fails, nothing is
 released, however green later commits are, and the release run says what to do:
 
-- a test that fails at random: *Re-run failed jobs* on the CI run of that commit, then on the
-  release run once CI is green;
-- a real fault: remove the `autorelease: pending` label from the release pull request and
-  revert its merge commit. release-please then opens a new release pull request, which the fix
-  joins when it is merged.
+- a test that fails at random: *Re-run failed jobs* on the failed run of that commit, then on
+  the release run once that one is green;
+- a real fault: merge the fix, then revert the merge commit of the release pull request, and
+  only then remove its `autorelease: pending` label. The next push to `main`, or a re-run of
+  the newest release run, opens a new release pull request. Without the label and before the
+  revert, release-please would propose a wrong version.
