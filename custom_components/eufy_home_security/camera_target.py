@@ -1,12 +1,15 @@
-"""Resolve a registered camera to its loaded account and station."""
+"""Resolve a registered camera to its loaded account and station, and check a user's
+permission on it."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
+from homeassistant.auth.models import User
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry as er
 
 from eufy_home_security import entity_unique_id
@@ -29,6 +32,16 @@ class CameraTargetError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+def check_entity_access(user: User, entity_id: str, permission: str) -> None:
+    """Raise ``Unauthorized`` unless ``user`` has ``permission`` on ``entity_id``.
+
+    Call it before any lookup: the answer then tells nothing about the entity. The
+    websocket API answers it ``unauthorized``.
+    """
+    if not user.permissions.check_entity(entity_id, permission):
+        raise Unauthorized(user_id=user.id, entity_id=entity_id, permission=permission)
 
 
 def get_camera_target(hass: HomeAssistant, entity_id: str) -> tuple[EufyConfigEntry, Station, str]:

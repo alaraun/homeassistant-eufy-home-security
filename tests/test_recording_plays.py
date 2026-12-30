@@ -368,7 +368,7 @@ async def test_the_url_comes_with_the_first_segment_and_complete_after_the_last(
         "video/mp4",
         "video/iso.segment",
     )
-    assert "immutable" in seg_headers["Cache-Control"]
+    assert seg_headers["Cache-Control"] == "private, max-age=3600, immutable"
     counts = _plays(entry).diagnostics()
     assert (counts["started"], counts["complete"], counts["active"]) == (1, 1, 1)
     assert _plays(entry)._threads == set()

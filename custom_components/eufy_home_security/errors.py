@@ -701,7 +701,7 @@ def lock_command_cancelled() -> HomeAssistantError:
 def lock_failed(
     hass: HomeAssistant,
     entry: ConfigEntry[Any],
-    err: EufySecurityError,
+    err: EufySecurityError | ValueError,
     *,
     station_name: str,
     station_target: str,
@@ -731,7 +731,8 @@ def lock_failed(
     - ``DeviceTimeoutError`` (a wait, or the cap on the whole call); any other
       ``CommunicationError`` (also an MQTT lock while its connection is not up, nothing
       sent) or ``HandshakeError``: the lock or the way to it was not reached. Anything
-      else: a generic failure.
+      else, a ``ValueError`` of a command the library cannot build included: a generic
+      failure.
 
     A cloud error is routed for a session replaced too. Never the library's message text,
     never a serial.

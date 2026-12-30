@@ -25,7 +25,8 @@ from ipaddress import IPv4Network
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import network
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_USER, ConfigEntry
+from homeassistant.const import CONF_EMAIL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
@@ -47,6 +48,7 @@ from eufy_home_security import (
     RateLimitedError,
     Reach,
     StationClaims,
+    async_forget_account,
 )
 from eufy_home_security.cloud.const import scope_region
 from eufy_home_security.mqtt.account import EufyMqttAccount
@@ -117,6 +119,27 @@ def cache_store(hass: HomeAssistant, email: str) -> Store[dict[str, Any]]:
     identity.
     """
     return Store(hass, _STORE_VERSION, store_key(email), private=True, atomic_writes=True)
+
+
+async def async_forget_unused_account(hass: HomeAssistant, email: str) -> None:
+    """Forget the account's secrets when no entry holds the account any more.
+
+    For after the close of a client that may outlive its entry: the close saves the
+    store again, secrets included, after ``async_remove_entry`` forgot it. A store an entry
+    or the sign-in of an account being added uses is left alone: that flow carries the
+    e-mail as its unique id from its sign-in until its entry exists or it forgets the store.
+    """
+    key = store_key(email)
+    if any(
+        store_key(entry.data.get(CONF_EMAIL, "")) == key
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    ) or hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN,
+        include_uninitialized=True,
+        match_context={"source": SOURCE_USER, "unique_id": email},
+    ):
+        return
+    await async_forget_account(cache_store(hass, email))
 
 
 def login_country(hass: HomeAssistant, options: Mapping[str, Any]) -> str:
@@ -499,6 +522,11 @@ class PendingVerification:
     scope: str | None = None
     captcha_id: str = ""
     captcha_image: str = field(default="", repr=False)
+
+    @property
+    def account(self) -> str:
+        """The normalised e-mail whose store the held client uses."""
+        return self.eufy.cache.account
 
     @classmethod
     def for_challenge(

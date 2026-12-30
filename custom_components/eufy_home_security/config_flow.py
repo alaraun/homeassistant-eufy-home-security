@@ -595,8 +595,12 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
                             ERROR_SESSION_REJECTED_KEPT if kept else errors.flow_error_key(err)
                         )
                     finally:
-                        if challenge is None and not kept:
+                        if self._removed or (challenge is None and not kept):
                             await eufy.async_close()
+                    if self._removed:
+                        # Closed while eufy answered: no entry and no later step follows.
+                        await runtime.async_forget_unused_account(self.hass, email)
+                        raise UnknownFlow
                     if challenge is not None or kept:
                         self._new_account = email
                         self._new_password = user_input[CONF_PASSWORD]
@@ -616,6 +620,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
                         # the client's document. The hold-offs and the install identity
                         # stay, so the login budget is not reset; and with no cached
                         # session the next submit checks the typed password with eufy.
+                        await self.async_set_unique_id(None)  # the store is not in use
                         await async_forget_account(
                             runtime.cache_store(self.hass, email), keep_install_identity=True
                         )
@@ -665,6 +670,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         """Close the held client, then forget what its sign-in cached: no entry holds it."""
         email = self._new_account or ""
         await self._async_release_pending()
+        await self.async_set_unique_id(None)  # the store is not in use
         await async_forget_account(
             runtime.cache_store(self.hass, email), keep_install_identity=True
         )
@@ -742,7 +748,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
                     await eufy.async_reauthenticate(password, take_over=take_over, scope=scope)
             except LoginChallengeError as err:
                 step = _challenge_step(err)
-                if step is None:
+                if step is None or self._removed:  # a closed dialog cannot be answered
                     return errors.flow_error_key(err)
                 held = True
                 self._pending = runtime.PendingVerification.for_challenge(
@@ -832,9 +838,25 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             self._unloaded_entry = False
             if entry.state is ConfigEntryState.NOT_LOADED:
                 self.hass.async_create_task(
-                    self.hass.config_entries.async_setup(entry.entry_id),
+                    self._async_set_up_again(entry.entry_id),
                     f"{DOMAIN} set up again after reauth",
                 )
+
+    async def _async_set_up_again(self, entry_id: str) -> None:
+        """Set up an entry this flow unloaded, unless it was removed or set up meanwhile.
+
+        Looked up under the setup lock: Home Assistant's own set-up looks before it waits
+        for the lock, and would set up an entry whose removal holds it.
+        """
+        entries = self.hass.config_entries
+        if (entry := entries.async_get_entry(entry_id)) is None:
+            return
+        async with entry.setup_lock:
+            if (
+                entries.async_get_entry(entry_id) is not None
+                and entry.state is ConfigEntryState.NOT_LOADED
+            ):
+                await entries.async_setup(entry_id, _lock=False)
 
     def _credentials_form(
         self, entry: ConfigEntry, form_errors: dict[str, str]
@@ -1141,7 +1163,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self._async_answer_entry(guarded)
         finally:
             if self._removed and (held := self._take_held()) is not None:
-                await self._async_abandon(*held, self._new_account)
+                await self._async_abandon(*held)
 
     async def _async_answer_new_account(
         self, act: Callable[[], Awaitable[_Outcome]]
@@ -1256,50 +1278,46 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         refused session: close its client, then undo what the step held.
 
         Home Assistant calls this whenever the flow ends; after a finished sign-in
-        nothing is pending. A new account's store is forgotten (no entry holds it); an
-        entry this flow unloaded is set up again. While an answer runs, that step does
-        all this when eufy has answered (``_async_answer``).
+        nothing is pending. The store of an account no entry holds (a new one, or that of
+        an entry removed meanwhile) is forgotten; an entry this flow unloaded is set up
+        again. While an answer runs, that step does all this when eufy has answered
+        (``_async_answer``).
         """
         self._removed = True
         errors.forget_sign_in_form(self.hass, self.flow_id)
         if self._acting or (held := self._take_held()) is None:
             return
         self.hass.async_create_task(
-            self._async_abandon(*held, self._new_account),
+            self._async_abandon(*held),
             f"{DOMAIN} close an unfinished sign-in challenge",
         )
 
-    def _take_held(self) -> tuple[runtime.PendingVerification, ConfigEntry | None] | None:
-        """The held sign-in, now released by the flow, and the entry this flow unloaded.
+    def _take_held(self) -> tuple[runtime.PendingVerification, str | None] | None:
+        """The held sign-in, now released by the flow, and the id of the entry this flow
+        unloaded.
 
-        The entry is looked up, not required: Home Assistant removes an entry before it
-        aborts the entry's reauth flow, and the client must be closed then too.
+        The entry may be gone: Home Assistant removes an entry before it aborts the
+        entry's reauth flow, and the client must be closed then too.
         """
         pending, self._pending = self._pending, None
         self._new_password = None
         if pending is None:
             return None
-        entry: ConfigEntry | None = None
-        entry_id = self.context.get("entry_id")
-        if self.source != SOURCE_USER and self._unloaded_entry and entry_id:
-            entry = self.hass.config_entries.async_get_entry(entry_id)
-            self._unloaded_entry = False
-        return pending, entry
+        unloaded = self.context.get("entry_id") if self._unloaded_entry else None
+        self._unloaded_entry = False
+        return pending, unloaded
 
     async def _async_abandon(
         self,
         pending: runtime.PendingVerification,
-        entry: ConfigEntry | None,
-        new_account: str | None,
+        unloaded: str | None,
     ) -> None:
-        """Close ``pending``, then forget a new account's store or set ``entry`` up again."""
+        """Close ``pending``, then forget the account when no entry holds it, or set the
+        entry ``unloaded`` names up again."""
         await pending.async_close()
-        if self.source == SOURCE_USER and new_account:
-            await async_forget_account(
-                runtime.cache_store(self.hass, new_account), keep_install_identity=True
-            )
-        elif entry is not None and entry.state is ConfigEntryState.NOT_LOADED:
-            await self.hass.config_entries.async_setup(entry.entry_id)
+        await runtime.async_forget_unused_account(self.hass, pending.account)
+        if unloaded is not None:
+            await self._async_set_up_again(unloaded)
 
 
 class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):

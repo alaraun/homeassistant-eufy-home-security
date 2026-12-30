@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import gc
 import json
 import logging
 import re
@@ -29,11 +31,19 @@ from eufy_home_security import (
 from eufy_home_security.cloud import const as cloud_const
 from eufy_home_security.cloud.api import _ScopeRefusedError
 from eufy_home_security.testing import SYNTHETIC, FakeCloud
-from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    SOURCE_USER,
+    ConfigEntry,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+    UnknownEntry,
+)
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.helpers.selector import BooleanSelector, TextSelector, TextSelectorType
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.eufy_home_security import runtime
 from custom_components.eufy_home_security.const import DOMAIN
@@ -66,7 +76,7 @@ class Captcha:
     Each challenge and each picture fetch hands out the next picture (``cap-<n>``,
     :func:`picture`, or the next of ``images``). ``answer_errors`` and ``fetch_errors``
     are raised by the next answers and fetches, one each; ``code_errors`` by the next
-    code answers. ``code_first`` asks for a
+    code answers, ``login_errors`` by the next logins. ``code_first`` asks for a
     two-step code before the captcha, ``code_after`` after the right answer.
     """
 
@@ -80,6 +90,7 @@ class Captcha:
         self.fetches = 0
         self.answer_errors: list[EufySecurityError] = []
         self.code_errors: list[EufySecurityError] = []
+        self.login_errors: list[EufySecurityError] = []
         self.fetch_errors: list[EufySecurityError] = []
         self.code_first = False
         self.code_after = False
@@ -109,6 +120,8 @@ class Captcha:
         if path != cloud_const.LOGIN_PATH or self.cloud.calls[-1] not in self.login_calls:
             return result
         call = self.cloud.calls[-1]
+        if self.login_errors:
+            raise self.login_errors.pop(0)
         given = str(payload.get("answer") or "")
         if given:
             self.answers.append((str(payload.get("captcha_id") or ""), given))
@@ -1315,6 +1328,320 @@ async def test_removing_the_entry_at_a_reauth_challenge_closes_the_client(
     assert hass.config_entries.flow.async_progress() == []
     assert hass.config_entries.async_entries(DOMAIN) == []
     assert len(built_clients) == built
+
+
+async def _held_by(hass: HomeAssistant, entry: MockConfigEntry, source: str) -> Any:
+    """The entry's re-authentication or Reconfigure, up to eufy's challenge."""
+    if source == "reauth":
+        result = await entry.start_reauth_flow(hass)
+    else:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
+        )
+    return await _submit(hass, result, {CONF_PASSWORD: NEW_PASSWORD})
+
+
+def _errors_logged(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What was logged at ERROR, a finished task's unread exception included."""
+    gc.collect()
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+async def _assert_forgotten(hass: HomeAssistant) -> None:
+    """No secret is left in the account store; the sign-in record is."""
+    stored = await runtime.cache_store(hass, SYNTHETIC.email).async_load()
+    assert stored is not None
+    assert not {"password", "devices", "stations"} & set(stored)
+    assert "sessions" not in stored.get("cloud", {})
+    assert {"openudid", "throttle"} <= set(stored)
+
+
+@pytest.mark.parametrize("code_first", [False, True], ids=["captcha", "code"])
+@pytest.mark.parametrize("source", ["reauth", "reconfigure"])
+async def test_an_entry_removed_at_a_challenge_leaves_no_secret(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+    source: str,
+    code_first: bool,
+) -> None:
+    """The held client's close saves the store after the removal forgot it; Home Assistant
+    ends a re-authentication itself, a Reconfigure dialog only when the user closes it."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    captcha(monkeypatch, fake_cloud).code_first = code_first
+    result = await _held_by(hass, entry, source)
+    assert result["step_id"] == ("verify_code" if code_first else "captcha")
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    if source == "reconfigure":
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress() == []
+    await _assert_forgotten(hass)
+    assert _errors_logged(caplog) == []
+
+
+async def test_a_dialog_closed_once_its_entry_is_set_up_again_leaves_the_entry_alone(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    entry = await set_up_warm(hass, seed_warm_cache)
+    captcha(monkeypatch, fake_cloud)
+    result = await _held_by(hass, entry, "reauth")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    built = len(built_clients)
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
+
+    assert _state(entry) is ConfigEntryState.LOADED
+    assert len(built_clients) == built
+    assert _errors_logged(caplog) == []
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+@pytest.mark.parametrize("answered", ["signed_in", "refused"])
+@pytest.mark.parametrize("source", ["reauth", "reconfigure"])
+async def test_an_entry_removed_while_eufy_answers_leaves_no_secret_and_no_client(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+    source: str,
+    answered: str,
+    closed: bool,
+) -> None:
+    """The removal waits for the answer's lock: nothing is set up for the entry after it,
+    also when the dialog was closed meanwhile."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    fake = captcha(monkeypatch, fake_cloud)
+    result = await _held_by(hass, entry, source)
+    built = len(built_clients)
+    real_reload = hass.config_entries.async_reload
+
+    async def reload(entry_id: str) -> bool:
+        # Home Assistant's reload of an entry removed while it waits for the lock.
+        with contextlib.suppress(UnknownEntry):
+            return await real_reload(entry_id)
+        return False
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", reload)
+    fake.gate = asyncio.Event()
+    if answered == "refused":
+        fake.answer_errors.append(CommunicationError("down"))
+    answer = asyncio.ensure_future(
+        hass.config_entries.flow.async_configure(result["flow_id"], {"captcha_answer": ANSWER})
+    )
+    await fake.waiting.wait()
+
+    removal = asyncio.ensure_future(hass.config_entries.async_remove(entry.entry_id))
+    await asyncio.sleep(0)
+    if closed:
+        hass.config_entries.flow.async_abort(result["flow_id"])
+    fake.gate.set()
+    await asyncio.gather(answer, return_exceptions=True)
+    await removal
+    await hass.async_block_till_done()
+
+    assert len(built_clients) == built
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    await _assert_forgotten(hass)
+    assert _errors_logged(caplog) == []
+
+
+@pytest.mark.parametrize("added", ["entry", "challenge", "refused", "refused_at_once"])
+async def test_a_late_close_leaves_the_store_of_an_account_added_again(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    added: str,
+) -> None:
+    """A Reconfigure dialog of the removed entry closes once the account is added again:
+    the new entry's store, or that of a sign-in still open, is not forgotten. A new sign-in
+    eufy refused uses none, so nothing is left of the account."""
+    monkeypatch.setattr(cloud_const, "LOGIN_BUDGET", 9)
+    entry = await set_up_warm(hass, seed_warm_cache)
+    fake = captcha(monkeypatch, fake_cloud)
+    held = await _held_by(hass, entry, "reconfigure")
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    if added == "refused_at_once":
+        fake.login_errors.append(CommunicationError("down"))
+    result = await _add(hass)
+    assert result["step_id"] == ("user" if added == "refused_at_once" else "captcha")
+    if added == "refused":
+        fake.answer_errors.append(CommunicationError("down"))
+    if added in ("entry", "refused"):
+        result = await _answer(hass, result)
+    if added == "entry":
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    hass.config_entries.flow.async_abort(held["flow_id"])
+    await hass.async_block_till_done()
+
+    if added.startswith("refused"):
+        assert result["step_id"] == "user"
+        await _assert_forgotten(hass)
+        return
+    assert (await _cached(hass)).password is not None
+    if added == "challenge":
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        await hass.async_block_till_done()
+        await _assert_forgotten(hass)
+    await _unload_all(hass)
+
+
+@pytest.mark.parametrize("added", [False, True], ids=["removed", "added_again"])
+async def test_an_entrys_own_client_that_closes_after_the_removal_leaves_no_secret(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    added: bool,
+) -> None:
+    """Home Assistant gives an unload ten seconds and then removes the entry beside it."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    release = asyncio.Event()
+    real_close = EufySecurity.async_close
+    first = built_clients[0]
+
+    async def close(self: EufySecurity) -> None:
+        if self is first:
+            await release.wait()
+        await real_close(self)
+
+    async def unload_without_waiting(self: ConfigEntry, hass: HomeAssistant) -> None:
+        while self._on_unload:
+            if job := self._on_unload.pop()():
+                hass.async_create_task(job)
+
+    monkeypatch.setattr(EufySecurity, "async_close", close)
+    with monkeypatch.context() as patched:
+        patched.setattr(ConfigEntry, "_async_process_on_unload", unload_without_waiting)
+        await hass.config_entries.async_remove(entry.entry_id)
+    await _assert_forgotten(hass)
+    if added:
+        assert (await _add(hass))["type"] is FlowResultType.CREATE_ENTRY
+
+    release.set()
+    await hass.async_block_till_done()
+
+    if added:
+        assert (await _cached(hass)).password == SYNTHETIC.password
+    else:
+        await _assert_forgotten(hass)
+    await _unload_all(hass)
+
+
+def _hold_first_sign_in(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold each ``method`` sign-in at eufy: the event set once it waits, and its release."""
+    waiting, release = asyncio.Event(), asyncio.Event()
+    real = getattr(EufySecurity, method)
+
+    async def held(self: EufySecurity, *args: Any, **kwargs: Any) -> Any:
+        waiting.set()
+        await release.wait()
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(EufySecurity, method, held)
+    return waiting, release
+
+
+@pytest.mark.parametrize("asked", [False, True], ids=["signed_in", "captcha"])
+async def test_an_add_dialog_closed_during_its_first_sign_in_leaves_no_secret_and_no_client(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    client_events: list[tuple[Any, ...]],
+    asked: bool,
+) -> None:
+    if asked:
+        captcha(monkeypatch, fake_cloud)
+    waiting, release = _hold_first_sign_in(monkeypatch, "async_login")
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    submit = asyncio.ensure_future(
+        hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_EMAIL: SYNTHETIC.email, CONF_PASSWORD: SYNTHETIC.password}
+        )
+    )
+    await waiting.wait()
+
+    hass.config_entries.flow.async_abort(flow["flow_id"])
+    release.set()
+    with pytest.raises(UnknownFlow):
+        await submit
+    await hass.async_block_till_done()
+
+    assert client_events.count(("close", 0)) == 1
+    assert len(built_clients) == 1
+    await _assert_forgotten(hass)
+
+
+async def test_a_reconfigure_dialog_closed_during_its_first_sign_in_brings_the_entry_back(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    client_events: list[tuple[Any, ...]],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """eufy asks for a captcha nobody can answer any more."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    captcha(monkeypatch, fake_cloud)
+    waiting, release = _hold_first_sign_in(monkeypatch, "async_reauthenticate")
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
+    )
+    submit = asyncio.ensure_future(
+        hass.config_entries.flow.async_configure(flow["flow_id"], {CONF_PASSWORD: NEW_PASSWORD})
+    )
+    await waiting.wait()
+
+    hass.config_entries.flow.async_abort(flow["flow_id"])
+    release.set()
+    with pytest.raises(UnknownFlow):
+        await submit
+    await hass.async_block_till_done()
+
+    assert ("close", 1) in client_events
+    assert _state(entry) is ConfigEntryState.LOADED
+    await _unload_all(hass)
+
+
+async def test_a_disabled_entry_keeps_its_account_store(
+    hass: HomeAssistant,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """Its client closes with the entry disabled, and enabling it needs no sign-in."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert (await _cached(hass)).password is not None
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert _state(entry) is ConfigEntryState.LOADED
+    await _unload_all(hass)
 
 
 async def test_the_captcha_step_reached_without_a_challenge_goes_to_the_first_step(
