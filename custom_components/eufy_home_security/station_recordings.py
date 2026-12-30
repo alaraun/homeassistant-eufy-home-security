@@ -48,6 +48,9 @@ Four websocket commands and one view, registered once per Home Assistant instanc
   auth (the listing hands out signed paths), kept in a small in-memory LRU; 404 for a
   still that is obfuscated or absent.
 
+A request needs read permission on the camera, ``fetch`` (it writes files) control;
+without it the answer is ``unauthorized`` (403 from the view), whatever the entity is.
+
 Errors carry a code: ``not_found``, ``not_settled``, ``unavailable``, ``busy`` (the
 station's session budget is spent), ``account_rejected`` (the station refuses this eufy
 account, -104; the message is the sharing hint), ``codec_change`` (a download the
@@ -74,8 +77,10 @@ from typing import TYPE_CHECKING, Any, Final
 
 import probatio as vol
 from aiohttp import hdrs, web
+from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
+from homeassistant.components.http import KEY_HASS_USER
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.media_player.browse_media import async_process_play_media_url
 from homeassistant.components.media_source import Unresolvable, async_resolve_media
@@ -104,6 +109,7 @@ from eufy_home_security import (
 )
 
 from . import detections, errors, history
+from .camera_target import check_entity_access
 from .const import (
     CAMERA_KEY,
     CONF_EVENT_HISTORY_DAYS,
@@ -695,6 +701,7 @@ async def _ws_list(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """List a camera's recordings on its station: the whole window, or one page."""
+    check_entity_access(connection.user, msg[ATTR_ENTITY_ID], POLICY_READ)
     try:
         camera = _camera(hass, msg[ATTR_ENTITY_ID])
         camera.recordings.stats.list_calls += 1
@@ -747,6 +754,7 @@ async def _ws_days(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """The days of one month, up to today, with any history on the camera's station."""
+    check_entity_access(connection.user, msg[ATTR_ENTITY_ID], POLICY_READ)
     try:
         camera = _camera(hass, msg[ATTR_ENTITY_ID])
         if camera.station.is_standalone:
@@ -778,6 +786,7 @@ async def _ws_fetch(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Store one recording in the history; respond with its media id and play URL."""
+    check_entity_access(connection.user, msg[ATTR_ENTITY_ID], POLICY_CONTROL)
     try:
         camera = _camera(hass, msg[ATTR_ENTITY_ID])
         if camera.station.is_standalone:
@@ -802,6 +811,7 @@ async def _ws_play(
 ) -> None:
     """Play one recording as HLS: its playlist URL comes as the first event, then one
     event ends the play (``recording_plays``)."""
+    check_entity_access(connection.user, msg[ATTR_ENTITY_ID], POLICY_READ)
     msg_id: int = msg["id"]
     left = False
 
@@ -838,8 +848,12 @@ class RecordingThumbView(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request: web.Request, entity_id: str, ref: str) -> web.Response:
-        """The still as ``image/jpeg``; 404 for none, 403 when the station refuses this
-        account, 503 while the station is away."""
+        """The still as ``image/jpeg``; 404 for none, 403 for a user without read permission
+        on the camera or when the station refuses this account, 503 while the station is
+        away."""
+        if not request[KEY_HASS_USER].permissions.check_entity(entity_id, POLICY_READ):
+            # Not 401: Home Assistant counts that as a failed sign-in.
+            raise web.HTTPForbidden
         hass = request.app[KEY_HASS]
         try:
             camera = _camera(hass, entity_id)

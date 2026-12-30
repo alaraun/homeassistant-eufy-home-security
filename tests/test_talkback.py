@@ -283,6 +283,7 @@ async def test_supported_doorbell_receives_browser_audio_on_the_shared_live_view
     fake_cloud: FakeCloud,
     fake_station: FakeStation,
     monkeypatch: pytest.MonkeyPatch,
+    hass_read_only_access_token: str,
 ) -> None:
     """The registered camera uses the SDK's capability data, encoder format and lease."""
     serial = "T8210P2000054321"
@@ -295,6 +296,10 @@ async def test_supported_doorbell_receives_browser_audio_on_the_shared_live_view
     await client.send_json({"id": 1, "type": f"{_API}/status", "entity_id": entity})
     result = (await client.receive_json())["result"]
     assert result == {"available": True, "mode": "full", "talk_limit": None, "blocked": None}
+    # Read permission lets a user ask, but Talk needs control.
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    await reader.send_json({"id": 1, "type": f"{_API}/status", "entity_id": entity})
+    assert (await reader.receive_json())["result"] == {"available": False}
 
     commands: list[tuple[int, int]] = []
     audio: list[tuple[int, bytes]] = []

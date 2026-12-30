@@ -553,7 +553,8 @@ such sensor: whether their Notification switch holds detections back is not know
 
 The `eufy_home_security.set_mode_actions` action turns a security mode's per-device
 actions on or off from an automation: the same switches as the
-[HomeBase card](homebase-card.md)'s **Devices** and the eufy app's mode editor.
+[HomeBase card](homebase-card.md)'s **Devices** and the eufy app's mode editor. As on the
+card, only an administrator can call it, also through a script; an automation may always.
 
 | Field | Value |
 |---|---|
@@ -777,14 +778,18 @@ media → eufy_home_security**, and so are event videos and recorded clips:
 - `<camera>`: the camera's name in Home Assistant, made file-safe. Two cameras of one
   account whose names come out the same each get `_` and the last 4 characters of
   their serial (`Front_1234`); the camera card asks for that folder (websocket
-  `eufy_home_security/history_folder`, `{entity_id}`, answers `{folder}`).
+  `eufy_home_security/history_folder`, `{entity_id}`, answers `{folder}`). Cameras of two
+  accounts with the same name share one folder.
 - `<kind>`: `motion`, `person`, `identified_person`, `stranger`, `pet`, `vehicle`,
   `event`, `live` or `preset_<n>`.
 - A detection keeps one image, its best: the HD image replaces the thumbnail. A camera
   without a HomeBase also keeps its event thumbnail beside the live picture, as
   `<kind>_thumbnail` (for example `person_thumbnail`): the two show different moments.
 - About 1 MB per image; 100 detections a day for 7 days is about 700 MB per camera.
-- Files older than the kept days are deleted once a day, images and videos alike.
+- Files older than the kept days are deleted once a day, images and videos alike. With
+  several accounts each camera's folder goes by its own account's days, a shared folder
+  by the longer of the two. The folder of a renamed or removed camera goes by the longest
+  days of all accounts.
 - **Home Assistant Container** keeps `/media` only when a host directory is mounted
   there. Without one a repair issue says so. Mount one and recreate the container:
 
@@ -895,6 +900,9 @@ can be played or saved:
   refused: the card shows "Protected by Local Advanced Encryption" and, under that
   recording's row, how to turn it off. Needs **Event history** above 0 days.
 
+A user needs read permission on the camera to list and play its recordings, and control
+permission to save one.
+
 A recording still running can be played or saved once it has finished. A HomeBase 2's
 recordings are listed, played and saved the same way (the library's HomeBase 2 listing, playback and download checked on a
 HomeBase 2 by a contributor; the Station list with a HomeBase 2 tested on the fake
@@ -993,7 +1001,7 @@ Which cameras get these: [devices.md](devices.md#pan-tilt-presets-and-zoom).
 | `eufy_home_security.zoom` | `direction`: `in`, `out` |
 | `eufy_home_security.save_preset` | optional `preset` (overwrite a slot) and `make_default`; returns `{"preset": n}` |
 | `eufy_home_security.delete_preset` | clear slot `preset` |
-| `eufy_home_security/preset_image` (websocket) | `entity_id`, `preset`, `image` (base64 JPEG, at most 2 MB): keeps the picture as that set slot's **Preset n image**, as a capture does; no camera I/O. The camera card's **Save view** sends its frame of the live video here |
+| `eufy_home_security/preset_image` (websocket) | `entity_id`, `preset`, `image` (base64 JPEG, at most 2 MB): keeps the picture as that set slot's **Preset n image**, as a capture does; no camera I/O. Needs control permission on the camera. The camera card's **Save view** sends its frame of the live video here |
 
 - Every press and action wakes the camera.
 - A saved view's slot shows no image until it is captured, unless the camera card
@@ -1042,7 +1050,7 @@ on a doorbell.
 | Entity or action | Effect |
 |---|---|
 | **Quick response** select | Picking a response plays it. Shows no current option: playing is an action. Its `voice_ids` attribute maps each option to its id |
-| `eufy_home_security.play_quick_response` | `device_id` (the doorbell's device) and `voice_id`: plays that response, also on a doorbell without a list (T8221) |
+| `eufy_home_security.play_quick_response` | `device_id` (the doorbell's device) and `voice_id`: plays that response, also on a doorbell without a list (T8221). A user needs control permission on the doorbell's camera |
 
 - The select reads the doorbell's list once after Home Assistant starts and after each
   reload of the entry, and again on `homeassistant.update_entity` for it (after recording

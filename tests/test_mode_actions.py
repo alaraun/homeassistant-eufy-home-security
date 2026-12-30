@@ -45,11 +45,14 @@ from eufy_home_security.testing import (
     FakeStation,
     camera_device,
 )
+from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.const import ATTR_AREA_ID, ATTR_DEVICE_ID, ATTR_ENTITY_ID
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.eufy_home_security import homebase, mode_actions
@@ -166,6 +169,50 @@ async def test_a_paired_cameras_flags_reach_the_library_and_one_table_is_written
     assert len(fake_station.mode_tables_received) == 1
     # record (1) kept, notification (8) cleared, camera siren (2) set
     assert fake_station.params[0][setting_param(_CAMERA_ACTION_AWAY)] == "3"
+
+
+@pytest.mark.usefixtures("away_table")
+async def test_only_an_admin_or_an_automation_sets_a_modes_actions(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_admin_user: MockUser,
+) -> None:
+    """As for the same write from the HomeBase card. A script runs as the user who starts
+    it; an automation runs as nobody, also when a user's change triggered it."""
+    calls = _record_calls(monkeypatch)
+    await set_up_warm(hass, seed_warm_cache)
+    group = await hass.auth.async_get_group(GROUP_ID_USER)
+    assert group is not None
+    user = Context(user_id=MockUser(groups=[group]).add_to_hass(hass).id)
+    data = {
+        ATTR_DEVICE_ID: _device_id(hass, SYNTHETIC.camera_sn),
+        ATTR_MODE: "away",
+        "notification": False,
+    }
+    action = {"action": f"{DOMAIN}.{SERVICE_SET_MODE_ACTIONS}", "data": data}
+    assert await async_setup_component(hass, "script", {"script": {"mute": {"sequence": [action]}}})
+    trigger = {"trigger": "event", "event_type": "mute"}
+    assert await async_setup_component(
+        hass, "automation", {"automation": {"triggers": [trigger], "actions": [action]}}
+    )
+
+    for domain, service, fields in (
+        (DOMAIN, SERVICE_SET_MODE_ACTIONS, data),
+        ("script", "mute", {}),
+    ):
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(domain, service, fields, blocking=True, context=user)
+    assert calls == []
+
+    hass.bus.async_fire("mute", context=user)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    await hass.services.async_call(
+        "script", "mute", {}, blocking=True, context=Context(user_id=hass_admin_user.id)
+    )
+    assert len(calls) == 2
 
 
 @pytest.mark.usefixtures("away_table")

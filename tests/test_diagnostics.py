@@ -20,12 +20,14 @@ from typing import Any, Final
 
 import pytest
 from conftest import (
+    add_entry,
     detection_event,
     entity_id_for,
     now_ms,
     panel_entity_id,
     set_up_warm,
     setting_param,
+    setup_entry,
     wait_until,
 )
 from eufy_home_security import (
@@ -40,7 +42,7 @@ from eufy_home_security.diagnostics import (
     SECURITY_DEVICES,
     SECURITY_STATIONS,
 )
-from eufy_home_security.exceptions import CommunicationError
+from eufy_home_security.exceptions import AuthenticationError, CommunicationError
 from eufy_home_security.p2p import FrameType
 from eufy_home_security.rtc.live_media import PacketGroup, ReceiverStats
 from eufy_home_security.testing import (
@@ -61,7 +63,11 @@ from pytest_homeassistant.components.diagnostics import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.eufy_home_security.const import DOMAIN
+from custom_components.eufy_home_security.const import (
+    CONF_CLOUD_PUSH,
+    CONF_STATION_HOSTS,
+    DOMAIN,
+)
 
 _TOP_LEVEL_KEYS = frozenset(
     {
@@ -527,6 +533,64 @@ async def test_diagnostics_spend_no_sign_in_and_never_load_the_account_store(
     assert account_loads == 0
 
     await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "state", "reason"),
+    [
+        ("unloaded", "not_loaded", None),
+        ("no password", "setup_error", "auth_failed"),
+        ("no cache", "setup_retry", "cache_unavailable"),
+    ],
+)
+async def test_an_entry_that_is_not_loaded_downloads_its_state_and_options(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cloud: FakeCloud,
+    fake_station: FakeStation,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    outcome: str,
+    state: str,
+    reason: str | None,
+) -> None:
+    """Its state, the translation key of its reason and the options as a loaded entry's
+    download shows them; nothing is sent and no store of the integration is loaded."""
+    options = {CONF_STATION_HOSTS: {SYNTHETIC.station_sn: "192.0.2.7"}, CONF_CLOUD_PUSH: False}
+    if outcome == "unloaded":
+        entry = await set_up_warm(hass, seed_warm_cache, options=options)
+        await _unload(hass, entry)
+    else:
+        error = AuthenticationError if outcome == "no password" else CommunicationError
+
+        async def refuse(self: EufySecurity, **kwargs: Any) -> None:
+            raise error(f"{SYNTHETIC.email} refused")
+
+        monkeypatch.setattr(EufySecurity, "async_login", refuse)
+        monkeypatch.setattr(EufySecurity, "async_discover", refuse)
+        entry = add_entry(hass, options=options)
+        assert not await setup_entry(hass, entry)
+        await hass.async_block_till_done()
+    original_load = Store.async_load
+    loads: list[str] = []
+
+    async def counting_load(self: Store[Any]) -> Any:
+        loads.append(self.key)
+        return await original_load(self)
+
+    monkeypatch.setattr(Store, "async_load", counting_load)
+    calls, built = len(fake_cloud.calls), len(built_clients)
+
+    data = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert data == {
+        "state": state,
+        "reason": reason,
+        "options": {CONF_STATION_HOSTS: 1, CONF_CLOUD_PUSH: False},
+    }
+    assert [key for key in loads if key.startswith(DOMAIN)] == []
+    assert (len(fake_cloud.calls), len(built_clients)) == (calls, built)
 
 
 async def test_the_account_report_names_a_station_only_the_security_lists_name(

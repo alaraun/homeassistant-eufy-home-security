@@ -9,6 +9,7 @@ per lock at a time; refusals send nothing.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from typing import Any, Final
 
@@ -514,6 +515,7 @@ _ERRORS: Final = (
     (CameraWakeError(1940, -204), EXC_LOCK_UNREACHABLE, None, False),
     (CommunicationError("closed"), EXC_LOCK_UNREACHABLE, None, False),
     (EufySecurityError("other"), EXC_LOCK_COMMAND_FAILED, None, False),
+    (ValueError("a field of the lock's record"), EXC_LOCK_COMMAND_FAILED, None, False),
 )
 
 
@@ -528,7 +530,7 @@ async def test_each_library_error_maps_to_its_own_message(
     fake_lock: FakeLock,
     seed_warm_cache: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
-    error: EufySecurityError,
+    error: EufySecurityError | ValueError,
     key: str,
     placeholders: dict[str, str] | None,
     refused: bool,
@@ -551,6 +553,33 @@ async def test_each_library_error_maps_to_its_own_message(
     assert raised.value.translation_placeholders == placeholders
     assert isinstance(raised.value, ServiceValidationError) is refused
     assert state_of(hass, _lock_id(hass)) == HALockState.LOCKED
+
+
+async def test_a_command_the_library_cannot_build_logs_its_type_and_never_its_text(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_lock: FakeLock,
+    seed_warm_cache: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The library's ``ValueError`` can quote the lock's cloud record, so its text is in no
+    log line and not chained to the raised error, whose traceback Home Assistant logs."""
+    _seed(fake_station, fake_lock, LOCKED)
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    async def fails(device_sn: str, *, timeout: float | None = None) -> LockState:
+        raise ValueError("user id is not hex: 'record-text'")
+
+    monkeypatch.setattr(entry.runtime_data.eufy, "async_unlock", fails)
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(HomeAssistantError) as raised:
+        await _call(hass, "unlock")
+
+    assert "the unlock command failed: ValueError" in caplog.text
+    assert "record-text" not in caplog.text
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
 
 
 async def test_an_unload_cancels_a_waiting_command_and_leaves_no_task(
