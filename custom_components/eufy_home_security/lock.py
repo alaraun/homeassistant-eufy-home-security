@@ -113,7 +113,8 @@ _UNLOCK: Final = "unlock"
 
 type _Send = Callable[..., Coroutine[Any, Any, LockState]]
 # A command's end: the library's error, or None once the lock reported the asked state.
-type _Outcome = EufySecurityError | None
+type _Failure = EufySecurityError | ValueError
+type _Outcome = _Failure | None
 
 
 async def async_setup_entry(
@@ -151,7 +152,7 @@ class _EufyLockBase(LockEntity):
     def _entry(self) -> EufyConfigEntry:
         raise NotImplementedError
 
-    def _failed(self, err: EufySecurityError) -> HomeAssistantError:
+    def _failed(self, err: _Failure) -> HomeAssistantError:
         """The translated error for ``err``."""
         raise NotImplementedError
 
@@ -274,15 +275,20 @@ class _EufyLockBase(LockEntity):
             raise errors.lock_command_cancelled()
         failure = task.result()
         if failure is not None:
-            raise self._failed(failure) from failure
+            # A ValueError's text can quote the lock's record, and Home Assistant logs the
+            # traceback with its causes.
+            raise self._failed(failure) from (
+                failure if isinstance(failure, EufySecurityError) else None
+            )
 
     async def _async_run(self, send: _Send, action: str) -> _Outcome:
         """Send the command and wait for the lock, the whole call capped by the library at
-        ``LOCK_COMMAND_TIMEOUT_SECONDS`` (``DeviceTimeoutError``); the library's error is
-        returned, so a caller that stopped waiting leaves no unretrieved exception."""
+        ``LOCK_COMMAND_TIMEOUT_SECONDS`` (``DeviceTimeoutError``); the library's error, or
+        the ``ValueError`` of a command it cannot build, is returned, so a caller that
+        stopped waiting leaves no unretrieved exception."""
         try:
             await send(self._serial, timeout=LOCK_COMMAND_TIMEOUT_SECONDS)
-        except EufySecurityError as err:
+        except (EufySecurityError, ValueError) as err:
             _LOGGER.debug(
                 "%s: the %s command failed: %s", self.entity_id, action, type(err).__name__
             )
@@ -310,7 +316,7 @@ class EufyLock(EufyPushAvailability, EufyDeviceEntity, _EufyLockBase):
         return self.coordinator.config_entry
 
     @override
-    def _failed(self, err: EufySecurityError) -> HomeAssistantError:
+    def _failed(self, err: _Failure) -> HomeAssistantError:
         """The translated error for ``err``; a message naming the station names this lock
         with its device's name, never a serial."""
         own = self.name
@@ -395,7 +401,7 @@ class EufyStationLessLock(_EufyLockBase):
             self._cancel_loss = None
 
     @override
-    def _failed(self, err: EufySecurityError) -> HomeAssistantError:
+    def _failed(self, err: _Failure) -> HomeAssistantError:
         """The translated error for ``err``; the lock is its own station in a message that
         names one."""
         own = self.name
