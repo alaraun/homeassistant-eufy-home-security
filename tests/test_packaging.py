@@ -61,7 +61,7 @@ _REQUIRED_MANIFEST_KEYS = (
 # An exact pin: Home Assistant installs a requirement only when the installed
 # version does not satisfy it, so a wildcard never upgrades an existing install.
 # The `mqtt` extra brings the MQTT client the locks served over eufy's broker need, the
-# `rtc` extra the WebRTC link of the experimental WebRTC stations option (aioice).
+# `rtc` extra the WebRTC link of the WebRTC stations option (aioice).
 # Extras sorted, as `packaging` writes them.
 _LIBRARY_REQUIREMENT = "eufy-home-security[mqtt,rtc]==0.4.32"
 # aioice again, on its own: Home Assistant's is_installed ignores extras, so an install
@@ -768,8 +768,8 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
     folder. Event videos are off by default (storage) and
     the recording length defaults to 30 s, HA's own camera.record default. The
     sessions per HomeBase take the library's range and default, applied to running
-    stations. The WebRTC stations are off by default, in the experimental section: the
-    link is not tested on hardware. No config entry update listener is registered beside
+    stations. The WebRTC stations are off by default, in the experimental section:
+    parts of them are not tested on hardware. No config entry update listener is registered beside
     the reloading options flow.
     """
     from eufy_home_security import DEFAULT_STATION_SESSIONS
@@ -947,9 +947,20 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
                 f"{path.name}: the accessory sirens section does not say {fact!r}"
             )
         experimental = step["sections"][OPTIONS_SECTION_EXPERIMENTAL]
-        assert "(experimental)" in experimental["name"], (
-            f"{path.name}: the experimental section's title does not say (experimental)"
-        )
+        option_repair = document["issues"]["station_webrtc_option"]
+        for title in (experimental["name"], option_repair["title"]):
+            assert "WebRTC" in title and "experimental" not in title.lower(), (
+                f"{path.name}: {title!r} calls the parts that work for users experimental"
+            )
+        for text in (experimental["description"], option_repair["description"]):
+            _, _, untested = text.partition("Still experimental")
+            for part in (
+                *("arming", "sound", "Talk", "lock on its own", "NVR"),
+                *("T7000", "T8040", "HomeBase Mini", "a HomeBase 3"),
+            ):
+                assert part in untested, (
+                    f"{path.name}: {part!r} is not named as still experimental in {text!r}"
+                )
         webrtc_text = experimental["data_description"][CONF_WEBRTC_STATIONS]
         for fact in (
             "HomeBase Professional S1",
@@ -990,9 +1001,8 @@ def test_the_options_flow_offers_exactly_its_twenty_one_options() -> None:
             assert part in webrtc_label.lower(), (
                 f"{path.name}: the WebRTC option's label {webrtc_label!r} does not name {part!r}"
             )
-        option_repair = document["issues"]["station_webrtc_option"]["description"]
         for needed in (webrtc_label, "Configure", "no recordings", "not tested"):
-            assert needed.lower() in option_repair.lower(), (
+            assert needed.lower() in option_repair["description"].lower(), (
                 f"{path.name}: the station_webrtc_option repair does not say {needed!r}"
             )
         unavailable = document["issues"]["station_webrtc_unavailable"]["description"]

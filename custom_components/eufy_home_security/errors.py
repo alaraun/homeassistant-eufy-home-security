@@ -2284,7 +2284,7 @@ def sync_no_devices_issue(
 # None for ``no_did`` (no station, paired to none: another eufy product, no fault) or
 # ``orphan`` (a skipped station's issue says its paired devices are left out with it;
 # one paired to an unlisted station shows in diagnostics only). ``rtc_unavailable`` is a
-# WebRTC-only station whose entry has the WebRTC inputs: the experimental WebRTC option
+# WebRTC-only station whose entry has the WebRTC inputs: the WebRTC option
 # serves it. ``webrtc_only`` lacks those inputs, so the option cannot.
 _SKIP_ISSUES: Final[Mapping[str, str]] = {
     "bad_did": ISSUE_STATION_P2P_ID_UNSUPPORTED,

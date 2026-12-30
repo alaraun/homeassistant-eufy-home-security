@@ -1,4 +1,4 @@
-"""A station the eufy app reaches only over WebRTC, served with the experimental option.
+"""A station the eufy app reaches only over WebRTC, served with the WebRTC option.
 
 End to end on the library's loopback ``FakeRtcStation`` (signaling server, ICE pipe and
 the station's data channel) beside the usual P2P ``FakeStation``. The library serves
