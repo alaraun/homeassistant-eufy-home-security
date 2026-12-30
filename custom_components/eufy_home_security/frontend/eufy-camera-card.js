@@ -2020,6 +2020,8 @@ class EufyCameraCard extends HTMLElement {
     // A talk still held: its release may never reach the card
     L?.talkRelease?.();
     L?.talkback?.stop();
+    // Missing in a talkback file the browser cached from an older version
+    L?.talkback?.unwatch?.();
     this._moves = this._moves.slice(0, 1);
     this._atPreset = null;
     this._preOpen = false;

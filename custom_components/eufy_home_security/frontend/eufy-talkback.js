@@ -44,17 +44,22 @@ export class Talkback {
     this.state = 'idle';
     // The browser's microphone permission ('granted', 'prompt', 'denied'), or null where it does not say
     this.permission = null;
+    // The watched PermissionStatus: the browser keeps it, and all its handler reaches, while the handler is set
+    this.watched = null;
+    this.ended = false;
     this.allowing = false;
     this.onHidden = () => { if (document.hidden) this.stop(); };
     this.onLeaving = () => this.stop();
     this.onDisconnect = () => this.stop('Home Assistant disconnected.');
   }
 
-  // Follow the browser's microphone permission (where it reports one) until the page goes
+  // Follow the browser's microphone permission (where it reports one) until unwatch()
   async watchPermission() {
     try {
       const status = await navigator.permissions.query({ name: 'microphone' });
+      if (this.ended) return;
       this.permission = status.state;
+      this.watched = status;
       status.onchange = () => {
         this.permission = status.state;
         this.changed();
@@ -62,6 +67,13 @@ export class Talkback {
     } catch {
       this.permission = null;
     }
+  }
+
+  // The live view ended (stop() ends one talk): also for a permission query still on its way
+  unwatch() {
+    this.ended = true;
+    if (this.watched) this.watched.onchange = null;
+    this.watched = null;
   }
 
   // Ask for the microphone with a tap (the browser may prompt) and close it again: the next press talks
