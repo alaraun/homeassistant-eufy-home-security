@@ -89,8 +89,8 @@ shows or what the user must be told:
   and only for a device belonging to the delivering station. The library tracks
   baselines. These events have no detection or event-bus fallback.
 - ``AlarmChanged`` goes to that station's panel and alarm event on its alarm signal,
-  inside the consuming window. The library has already authenticated and ordered
-  it, so it needs no check here. Outside the window it is dropped: it is not a push,
+  inside the consuming window. The library has already ordered it, and one that was not
+  authenticated counts too. Outside the window it is dropped: it is not a push,
   so it has no fallback bus event.
 - ``AlarmDelayChanged`` goes to that station's panel on its alarm delay signal, as
   ``AlarmChanged``. Its channel is the frame's (255, the station), never mapped to a

@@ -118,8 +118,9 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
 
   The panel does not say which sensor started the delay; the sensor's door entity
   turns on at the same moment.
-- **Alarm event:** the event entity of each station fires `alarm_triggered`,
-  `alarm_stopped` and `alarm_delay`. Its `authenticated` attribute says whether the
+- **Alarm event:** the event entity of each station fires `alarm_triggered` and
+  `alarm_stopped`, and `alarm_delay` only with [Cloud push](#cloud-push) on; without it,
+  the panel's Pending shows the delay. Its `authenticated` attribute says whether the
   message behind the event is proven to come from the station or from eufy. `false` is
   common and no sign of a forgery: with some stations every alarm over the local network
   reads so. An automation that must not miss an alarm does not filter on it.

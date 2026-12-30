@@ -22,7 +22,9 @@ Errors: ``UnsupportedConnInitError`` -> ``connection_unsupported``; ``ValueError
 that clash) -> ``mode_actions_invalid``; ``AccountRejectedError`` and ``CameraWakeError``
 as a setting write's; any other station refusal (``CommandRejectedError``) ->
 ``mode_actions_rejected`` (its code); ``CurrentValueUnknownError`` (the fresh read lacks a
-device or its current actions; nothing sent) -> ``mode_actions_value_unknown``; any other
+device or its current actions; nothing sent) -> ``mode_actions_value_unknown``, naming the
+devices of ``device_sns`` (one of the mode's table, not always a target), else the targets,
+since the library's text has channel numbers only; any other
 ``CommandError`` (``CommandNotAppliedError``: the read-back lacks the write) ->
 ``mode_actions_not_applied``; any other ``UnsupportedError`` (the library's refusal before
 sending: a custom mode the station stores no table for, a standalone camera whose actions
@@ -299,12 +301,19 @@ def write_failed(
                     "code": str(err.code),
                 },
             )
-        unknown = isinstance(err, CurrentValueUnknownError)
+        if isinstance(err, CurrentValueUnknownError):
+            listed = name_devices(hass, target, ", ".join(err.device_sns), err.device_sns)
+            return HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=EXC_MODE_ACTIONS_VALUE_UNKNOWN,
+                translation_placeholders={
+                    "station": station,
+                    "devices": listed or ", ".join(write.names),
+                },
+            )
         return HomeAssistantError(
             translation_domain=DOMAIN,
-            translation_key=(
-                EXC_MODE_ACTIONS_VALUE_UNKNOWN if unknown else EXC_MODE_ACTIONS_NOT_APPLIED
-            ),
+            translation_key=EXC_MODE_ACTIONS_NOT_APPLIED,
             translation_placeholders={"station": station, "reason": reason},
         )
     if isinstance(err, UnsupportedError):

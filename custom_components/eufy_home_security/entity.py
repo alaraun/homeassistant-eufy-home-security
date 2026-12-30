@@ -19,6 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from eufy_home_security import (
     CommandError,
+    DeviceChannelError,
     DeviceTimeoutError,
     EufySecurityError,
     StationState,
@@ -486,6 +487,9 @@ class EufySettingEntity(EufyDeviceEntity):
             await self.coordinator.station.async_set_setting(
                 key, value, device_sn=self._spec.device_sn
             )
+        except DeviceChannelError as err:
+            # Before ValueError: the device's channel, not the value; nothing was sent.
+            raise errors.setting_device_unavailable(self._write_target()) from err
         except ValueError as err:
             raise errors.setting_value_invalid(self._write_target()) from err
         except CommandError as err:

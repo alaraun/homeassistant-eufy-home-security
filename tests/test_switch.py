@@ -25,7 +25,7 @@ from eufy_home_security import DeviceTimeoutError, EufySecurity, Station, entity
 from eufy_home_security.devices import Setting
 from eufy_home_security.devices.model_settings import settings_of
 from eufy_home_security.p2p import session as session_module
-from eufy_home_security.testing import SYNTHETIC, FakeStation
+from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from eufy_home_security.testing.station import request_params
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
@@ -444,6 +444,29 @@ async def test_a_shared_bit_switch_keeps_the_other_bits_of_its_parameter(
     await hass.async_block_till_done()
     assert request_params(fake_station.received[-1]) == {"arm_push_mode": 208}
     assert state_of(hass, entity_id) == STATE_OFF
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_a_write_to_a_channel_the_command_cannot_carry_does_not_blame_the_value(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A camera on a channel above 50: nothing is sent, and the device is named, not the
+    value, as the cause."""
+    camera = next(d for d in fake_cloud.devices if d["device_sn"] == SYNTHETIC.camera_sn)
+    camera["device_channel"] = 60
+    fake_station.params[60] = fake_station.params.pop(_CAMERA_CHANNEL)
+    entry = await set_up_warm(hass, seed_warm_cache)
+
+    with pytest.raises(HomeAssistantError) as raised:
+        await set_switch(hass, _switch_id(hass, _STATUS_LED), True)
+
+    assert raised.value.translation_key == "setting_device_unavailable"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

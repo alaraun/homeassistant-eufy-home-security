@@ -72,6 +72,7 @@ from eufy_home_security import (
     CloudDevice,
     CommandNotAppliedError,
     ConfigChangedError,
+    CurrentValueUnknownError,
     EufySecurityError,
     GuardMode,
     LoginNeed,
@@ -677,6 +678,9 @@ def _error(err: EufySecurityError, serials: _Serials) -> tuple[str, str]:
     if isinstance(err, UnsupportedError):
         return websocket_api.ERR_NOT_SUPPORTED, text
     if isinstance(err, CommandNotAppliedError):
+        if isinstance(err, CurrentValueUnknownError) and err.device_sns:
+            # The library's text has the channels of the devices only.
+            text = f"{serials.message(', '.join(err.device_sns), err.device_sns)}: {text}"
         return ERR_NOT_APPLIED, text
     if isinstance(err, AccountRejectedError):
         return ERR_ACCOUNT_REJECTED, _account_hint(serials, serials.station_sn)

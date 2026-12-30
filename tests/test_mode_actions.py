@@ -600,6 +600,42 @@ async def test_a_read_back_that_does_not_show_the_write_names_the_device_by_its_
     _no_serial(json.dumps(placeholders))
 
 
+@pytest.mark.usefixtures("away_table")
+@pytest.mark.parametrize("missing", [SENSOR_SN, SYNTHETIC.camera_sn])
+async def test_an_unknown_current_action_names_the_device_it_is_unknown_of(
+    hass: HomeAssistant,
+    fake_station: FakeStation,
+    fake_cloud: FakeCloud,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    missing: str,
+) -> None:
+    """The camera's write needs the whole table: a sensor missing from the station's read is
+    named, not the camera; the camera itself when its own actions are not reported."""
+    add_motion_sensor(fake_station, fake_cloud)
+    fake_station.params[1].update({_AWAY_PARAM: "8", 1167: "0", 1172: "0"})
+    await set_up_warm(hass, seed_warm_cache)
+    if missing == SENSOR_SN:
+        del fake_station.params[1]
+    else:
+        del fake_station.params[0][_AWAY_PARAM]
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(
+            hass,
+            {ATTR_DEVICE_ID: _device_id(hass, SYNTHETIC.camera_sn)},
+            mode="away",
+            camera_siren=True,
+        )
+
+    assert err.value.translation_key == "mode_actions_value_unknown"
+    assert err.value.translation_placeholders == {
+        "station": _name(hass, SYNTHETIC.station_sn),
+        "devices": _name(hass, missing),
+    }
+    assert fake_station.mode_tables_received == []
+
+
 async def test_flags_that_clash_are_refused_by_the_library_before_sending(
     hass: HomeAssistant,
     fake_station: FakeStation,
