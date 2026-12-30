@@ -69,7 +69,7 @@ def sign_in_helps(status: CountryStatus) -> bool:
 def _reasons(
     hass: HomeAssistant, entry_id: str, waiting: Mapping[str, CountryStatus]
 ) -> dict[str, str]:
-    """The reason per country. One eufy gives no reason for now (a wait is over, no network)
+    """The reason per country. One without a reason (its wait is over, no network)
     keeps the one shown before, so the same case stays the same issue."""
     before: dict[str, str] = {}
     for issue_id in _issue_ids(hass, entry_id):

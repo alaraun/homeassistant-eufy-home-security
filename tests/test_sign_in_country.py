@@ -426,6 +426,9 @@ async def test_a_needed_sign_in_asks_for_the_country_it_is_about(
     (flow,) = reauth_flows(hass)
     assert flow["flow_id"] != fix
     assert flow["step_id"] == step
+    # The login country is named by no scope: the library then signs in to every lapsed one.
+    dialog: Any = hass.config_entries.flow._progress[flow["flow_id"]]
+    assert dialog._scope == ("eu:CH" if step == "reauth_country" else None)
     assert countries.logins == []
     await _unload(hass, entry)
 

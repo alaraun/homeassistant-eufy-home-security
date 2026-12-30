@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -143,7 +144,7 @@ async def test_an_added_country_that_asks_a_question_is_signed_in_to_from_its_re
     assert issue.is_fixable
     assert issue.issue_id.startswith(f"country_sign_in_{entry.entry_id}_CH.")
     assert _lines(issue)[0].startswith("- Switzerland: eufy asks for ")
-    assert "tries again" not in _lines(issue)[0]
+    assert "Home Assistant" not in _lines(issue)[0]  # it says nothing on trying again
     assert reauth_flows(hass) == []
     assert device_rows(hass, entry) == old
     assert (countries.logins, countries.codes) == (["CH"], [])
@@ -497,6 +498,26 @@ async def test_the_repair_outlives_an_unload_and_goes_with_the_entry(
     await hass.async_block_till_done()
 
     assert _notices(hass) == []
+
+
+async def test_an_ignore_kept_over_a_restart_goes_with_the_removed_entry(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    """Home Assistant restores it without its link to the entry."""
+    entry = await set_up_countries(hass, hass_storage, countries, "EE")
+    countries.answer["CH"] = "login"
+    await change_countries(hass, entry, "EE", "CH")
+    issue_id = _notice(hass).issue_id
+    ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
+    await _unload(hass, entry)
+    registry = ir.async_get(hass)
+    registry.issues[DOMAIN, issue_id] = replace(
+        registry.issues[DOMAIN, issue_id], active=False, config_entry_id=None
+    )
+
+    await hass.config_entries.async_remove(entry.entry_id)
+
+    assert (DOMAIN, issue_id) not in registry.issues
 
 
 async def test_continue_after_the_country_is_served_opens_no_dialog(
