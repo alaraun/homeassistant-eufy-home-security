@@ -290,6 +290,9 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
     permission to save.
   - Files come from the integration's history in HA's media folder (`Media › eufy_home_security › <camera>`).
     A missing folder (history off, or nothing saved yet) reads as empty.
+    A listed file that Home Assistant cannot open (deleted since, for one) shows no picture on its tile and reads
+    `Unavailable` when opened; the card asks for it again when it is opened, when the connection to Home Assistant
+    comes back, or else after a minute at the earliest.
 - **Settings:** the camera device's settings (its `select`, `number`, `switch` and `light` entities), so a new
   camera model needs no card change. Entities hidden or disabled in HA are left out.
   - A camera's lamp is its `light` entity: a toggle row like a switch (`light.turn_on` / `light.turn_off`), where

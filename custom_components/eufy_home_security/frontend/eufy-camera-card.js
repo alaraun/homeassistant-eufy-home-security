@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.29-1';
+const CARD_VERSION = '2026.12.30-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -145,6 +145,8 @@ const dateInputReady = () => {
 };
 // Resolved media URLs carry a signature HA accepts for a limited time: resolve again after this
 const RESOLVE_MS = 30 * 60 * 1000;
+// A history file that did not resolve is asked for again by a render after this
+const RESOLVE_RETRY_MS = 60 * 1000;
 // <date>_<time>_<camera>_<kind>.<ext>, date and time in HA's time zone; pictures and videos
 const HISTORY_FILE = /^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})_(.+)\.(jpe?g|png|webp|mp4|m4v|webm|mov)$/i;
 const VIDEO_EXT = /^(mp4|m4v|webm|mov)$/i;
@@ -426,7 +428,7 @@ class EufyCameraCard extends HTMLElement {
     this._shown = {};       // picture slot -> last URL that loaded
     this._smalls = new Map(); // small picture path -> { url: object URL, '' after a failed fetch, null while loading }
     this._hist = null;      // { folder, items: [{ id, title, date, time, kind }], at, err } for the History section
-    this._histUrls = new Map(); // media content id -> { url, at }
+    this._histUrls = new Map(); // media content id -> { url, at, err: did not resolve, pending: a request runs }
     this._view = null;      // history item shown in the picture
     this._htab = 'events';  // open History sub-tab
     this._hn = HISTORY_PAGE; // tiles shown in the open sub-tab (Show more adds HISTORY_PAGE)
@@ -444,6 +446,7 @@ class EufyCameraCard extends HTMLElement {
     this._rpHidT = null;    // ends the play once the tab was hidden PLAY_HIDDEN_SECONDS
     this._thumbs = new Set(); // station thumbnail URLs already shown (rendered with src at once)
     this._onVis = () => this._visibility();
+    this._onFs = () => { this._fsAt = Date.now(); this._onFullChange(); };
     this._dd = null;        // setting key whose dropdown is open
     this._ddq = '';         // its filter text
     this._ddAt = null;      // the key whose list was last scrolled to its current option
@@ -629,7 +632,10 @@ class EufyCameraCard extends HTMLElement {
       const ids = TALK_SWITCHES.map(k => this._ents.byKey[k]).filter(Boolean);
       if (ids.some(id => prev.states[id]?.state !== hass.states[id]?.state)) void this._talkStatus(this._live);
     }
-    if (prev && this.content && this._ents && !Object.keys(this._pending).length && !this._changed(prev, hass)) {
+    // Connected again: files refused meanwhile are asked for again
+    const back = !!prev && prev.connected === false && !!hass.connected;
+    if (back) this._histAgain();
+    if (prev && !back && this.content && this._ents && !Object.keys(this._pending).length && !this._changed(prev, hass)) {
       this._autoTry();
       this._checkDetection(prev);
       return;
@@ -718,6 +724,7 @@ class EufyCameraCard extends HTMLElement {
     this._autoDone = false;
     if (this._ro && this.content) this._ro.observe(this.content);
     document.addEventListener('visibilitychange', this._onVis);
+    document.addEventListener('fullscreenchange', this._onFs);
     if (this.content) this.render();
     this._autoTry();
   }
@@ -755,6 +762,7 @@ class EufyCameraCard extends HTMLElement {
     this._menuOpen = false;
     this._dd = null;
     document.removeEventListener('visibilitychange', this._onVis);
+    document.removeEventListener('fullscreenchange', this._onFs);
     if (this._ro) this._ro.disconnect();
   }
 
@@ -961,20 +969,25 @@ class EufyCameraCard extends HTMLElement {
     });
   }
 
-  // A signed URL for a history file; null until resolved (resolving renders again)
+  // A signed URL for a history file; null until resolved (resolving renders again) and while it does not resolve. A URL
+  // that could not be renewed stays: its signature outlasts RESOLVE_MS
   _histUrl(id) {
     const c = this._histUrls.get(id);
-    if (c && c.url && Date.now() - c.at < RESOLVE_MS) return c.url;
-    if (c && c.pending) return c.url || null;
+    if (c && c.url && !c.err && Date.now() - c.at < RESOLVE_MS) return c.url;
+    if (c && (c.pending || (c.err && Date.now() - c.at < RESOLVE_RETRY_MS))) return c.url || null;
     const h = this._hass;
     if (!h || !h.callWS) return null;
     this._histUrls.set(id, { ...(c || {}), pending: true });
-    h.callWS({ type: 'media_source/resolve_media', media_content_id: id }).then((r) => {
-      this._histUrls.set(id, { url: r && r.url, at: Date.now() });
-      this.render();
-    }).catch(() => { this._histUrls.set(id, { url: null, at: Date.now(), err: true }); this.render(); });
+    const done = (url) => { this._histUrls.set(id, { url: url || (c && c.url) || null, at: Date.now(), err: !url }); this.render(); };
+    h.callWS({ type: 'media_source/resolve_media', media_content_id: id }).then(r => done((r && r.url) || null), () => done(null));
     return c ? c.url || null : null;
   }
+
+  // The file's last request failed (also while it is asked for again)
+  _histLost(id) { const c = this._histUrls.get(id); return !!c && !!c.err; }
+
+  // The next render asks again for the file, or without an id for every file, whose last request failed
+  _histAgain(id) { this._histUrls.forEach((c, k) => { if (c.err && (!id || k === id)) c.at = 0; }); }
 
   _histLabel(it) {
     const today = this._today();
@@ -2011,7 +2024,11 @@ class EufyCameraCard extends HTMLElement {
     if (this._stream) { this._stream.remove(); this._stream = null; }
     const L = this._live;
     this._live = null;
+    // A talk still held: its release may never reach the card
+    L?.talkRelease?.();
     L?.talkback?.stop();
+    // Missing in a talkback file the browser cached from an older version
+    L?.talkback?.unwatch?.();
     this._moves = this._moves.slice(0, 1);
     this._atPreset = null;
     this._preOpen = false;
@@ -2562,6 +2579,7 @@ class EufyCameraCard extends HTMLElement {
     if (hv) {
       const id = hv.dataset.hist;
       this._view = this._view === id ? null : id;
+      this._histAgain(id);
       this.render();
       this._focus(this._view ? 'hist-close' : `hist-${id}`);
       return;
@@ -3241,7 +3259,8 @@ class EufyCameraCard extends HTMLElement {
     const recording = avail && this._recording();
     if (!recording) this._recStop = false;
     const recStop = recording && this._recStop;
-    if (recording && !this._recT) this._recT = setInterval(() => this._recTick(), 1000);
+    // Not off the page (a clip that ends after the card was removed): nothing would stop it there
+    if (recording && !this._recT && this.isConnected) this._recT = setInterval(() => this._recTick(), 1000);
     if (!recording && this._recT) { clearInterval(this._recT); this._recT = null; }
 
     // ---- status ----
@@ -3512,8 +3531,11 @@ class EufyCameraCard extends HTMLElement {
     const P = this._rplay;
     // The play's player shows from its URL on, also in the end state (seeking back stays possible)
     const pOn = !!P && !!this._rplayer;
-    const vUrl = vItem && !P ? this._histUrl(vItem.station ? vItem.mcid : vItem.id) : null;
+    const vId = vItem && !P ? (vItem.station ? vItem.mcid : vItem.id) : null;
+    const vUrl = vId ? this._histUrl(vId) : null;
     const vPic = vItem ? (vItem.video ? { src: vUrl } : this._image('view', vUrl)) : null;
+    // Nothing to show for the opened item: no file, one that does not resolve, or a picture that does not load
+    const vLost = !!vItem && !P && (vUrl ? !!vPic.err : !vId || this._histLost(vId));
     this._dzImg = !!vItem && !vItem.video;
     const vPoster = vItem && vItem.video ? (vItem.thumb || (vItem.posterId ? this._histUrl(vItem.posterId) : null)) : null;
     let tl = '';
@@ -3559,7 +3581,8 @@ class EufyCameraCard extends HTMLElement {
       ? `<div class="ctr"><button type="button" class="play" data-ragain data-focus="ragain" aria-label="${escapeHtml(`Play again: ${pWhat}`)}"><ha-icon icon="mdi:play"></ha-icon></button>
             <span class="plbl rend" role="status">${escapeHtml(P.err || 'End of recording')}</span></div>`
       : (P.url ? '' : '<div class="ctr wake" role="status"><i class="spin"></i><span class="wt">Starting the recording…</span></div>'));
-    const centre = vItem ? (P ? pCentre : (vPic && vPic.src ? '' : '<div class="ctr wake" role="status"><i class="spin"></i></div>')) : !avail
+    const centre = vItem ? (P ? pCentre : (vLost ? '<div class="ctr off" role="status"><ha-icon icon="mdi:image-off-outline"></ha-icon><span>Unavailable</span></div>'
+      : (vPic && vPic.src ? '' : '<div class="ctr wake" role="status"><i class="spin"></i></div>'))) : !avail
       ? '<div class="ctr off"><ha-icon icon="mdi:cctv-off"></ha-icon><span>Unavailable</span></div>'
       : (!L && !canLive ? '<div class="ctr off"><ha-icon icon="mdi:video-off-outline"></ha-icon><span>No live view for this model</span></div>'
         : !L ? (!ctls ? '' : `<div class="ctr">
@@ -4048,7 +4071,6 @@ class EufyCameraCard extends HTMLElement {
       if (Math.abs(ev.deltaY) < 4) return;
       this._zoom(ev.deltaY < 0 ? 'in' : 'out');
     }, { passive: false });
-    document.addEventListener('fullscreenchange', () => { this._fsAt = Date.now(); this._onFullChange(); });
     this._vslot.addEventListener('streams', ev => this._onStreams(ev));
     // A press held HOLD_MS on a preset tile asks to replace that preset; the click that ends the hold goes nowhere
     const tileOf = ev => ev.composedPath().find(n => n.classList && n.classList.contains('lp') && n.dataset.goto !== undefined);
