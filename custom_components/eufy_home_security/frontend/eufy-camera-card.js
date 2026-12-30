@@ -446,6 +446,7 @@ class EufyCameraCard extends HTMLElement {
     this._rpHidT = null;    // ends the play once the tab was hidden PLAY_HIDDEN_SECONDS
     this._thumbs = new Set(); // station thumbnail URLs already shown (rendered with src at once)
     this._onVis = () => this._visibility();
+    this._onFs = () => { this._fsAt = Date.now(); this._onFullChange(); };
     this._dd = null;        // setting key whose dropdown is open
     this._ddq = '';         // its filter text
     this._ddAt = null;      // the key whose list was last scrolled to its current option
@@ -720,6 +721,7 @@ class EufyCameraCard extends HTMLElement {
     this._autoDone = false;
     if (this._ro && this.content) this._ro.observe(this.content);
     document.addEventListener('visibilitychange', this._onVis);
+    document.addEventListener('fullscreenchange', this._onFs);
     if (this.content) this.render();
     this._autoTry();
   }
@@ -757,6 +759,7 @@ class EufyCameraCard extends HTMLElement {
     this._menuOpen = false;
     this._dd = null;
     document.removeEventListener('visibilitychange', this._onVis);
+    document.removeEventListener('fullscreenchange', this._onFs);
     if (this._ro) this._ro.disconnect();
   }
 
@@ -2014,6 +2017,8 @@ class EufyCameraCard extends HTMLElement {
     if (this._stream) { this._stream.remove(); this._stream = null; }
     const L = this._live;
     this._live = null;
+    // A talk still held: its release may never reach the card
+    L?.talkRelease?.();
     L?.talkback?.stop();
     this._moves = this._moves.slice(0, 1);
     this._atPreset = null;
@@ -3244,7 +3249,8 @@ class EufyCameraCard extends HTMLElement {
     const recording = avail && this._recording();
     if (!recording) this._recStop = false;
     const recStop = recording && this._recStop;
-    if (recording && !this._recT) this._recT = setInterval(() => this._recTick(), 1000);
+    // Not off the page (a clip that ends after the card was removed): nothing would stop it there
+    if (recording && !this._recT && this.isConnected) this._recT = setInterval(() => this._recTick(), 1000);
     if (!recording && this._recT) { clearInterval(this._recT); this._recT = null; }
 
     // ---- status ----
@@ -4055,7 +4061,6 @@ class EufyCameraCard extends HTMLElement {
       if (Math.abs(ev.deltaY) < 4) return;
       this._zoom(ev.deltaY < 0 ? 'in' : 'out');
     }, { passive: false });
-    document.addEventListener('fullscreenchange', () => { this._fsAt = Date.now(); this._onFullChange(); });
     this._vslot.addEventListener('streams', ev => this._onStreams(ev));
     // A press held HOLD_MS on a preset tile asks to replace that preset; the click that ends the hold goes nowhere
     const tileOf = ev => ev.composedPath().find(n => n.classList && n.classList.contains('lp') && n.dataset.goto !== undefined);
