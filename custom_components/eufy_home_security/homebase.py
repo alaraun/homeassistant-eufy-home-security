@@ -816,10 +816,14 @@ async def _async_refresh_cloud_copy(hass: HomeAssistant, entry: EufyConfigEntry)
         if eufy.device_list_source != "fetched":
             _LOGGER.debug("HomeBase card: cloud refresh not answered, the saved list stays")
         elif scopes is not None and not scopes.complete:
-            _LOGGER.debug(
-                "HomeBase card: cloud refresh answered in part, %d sign-in scope(s) left out",
-                len(scopes.failed) + len(scopes.not_asked),
-            )
+            # A country that is not in use yet has nothing in the list.
+            in_use = (await eufy.async_cloud_status()).regions
+            left_out = [s for s in (*scopes.failed, *scopes.not_asked) if s in in_use]
+            if left_out:
+                _LOGGER.debug(
+                    "HomeBase card: cloud refresh answered in part, %d sign-in scope(s) left out",
+                    len(left_out),
+                )
     except EufySecurityError as err:
         _LOGGER.debug("HomeBase card: cloud refresh failed: %s", type(err).__name__)
     except Exception:

@@ -504,6 +504,10 @@ ISSUE_SESSION_REPLACED: Final = "session_replaced"
 # eufy refuses the session of a sign-in that needed an e-mailed code, and nothing signs in
 # again by itself; fixable by a sign-in the user makes.
 ISSUE_SESSION_REFUSED: Final = "session_refused"
+# A sign-in country asked for that eufy does not serve yet, while the countries before it
+# stay in use: with a question only the user can answer (fixable by a sign-in), or not.
+ISSUE_COUNTRY_SIGN_IN: Final = "country_sign_in"
+ISSUE_COUNTRY_WAITING: Final = "country_waiting"
 # eufy is refusing sign-ins, with a known wait.
 ISSUE_LOGIN_LIMITED: Final = "login_limited"
 # The same, when eufy gave no wait: no English is ever passed as a placeholder.

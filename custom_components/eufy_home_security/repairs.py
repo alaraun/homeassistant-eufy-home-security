@@ -67,6 +67,7 @@ from .const import (
     DATA_OPENED_BY,
     DATA_SCOPE,
     DOMAIN,
+    ISSUE_COUNTRY_SIGN_IN,
     ISSUE_KEY_REJECTED,
     ISSUE_PENDING_INVITES,
     ISSUE_PUSH_NEEDED,
@@ -259,6 +260,27 @@ class SessionRefusedFix(_SignInFix):
                 "account": errors.markdown_literal(errors.account_label(entry)),
                 "country": country,
                 _DOCS_URL: errors.issue_docs_url(ISSUE_SESSION_REFUSED),
+            },
+        )
+
+
+class CountrySignInFix(_SignInFix):
+    """Sign in to a country eufy does not serve yet, for the question it asks. The entry then
+    reloads with that country in use."""
+
+    issue_key = ISSUE_COUNTRY_SIGN_IN
+
+    def _confirm_form(self, entry: ConfigEntry, country: str) -> RepairsFlowResult:
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self._issue_id)
+        shown = (issue.translation_placeholders if issue is not None else None) or {}
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "account": errors.markdown_literal(errors.account_label(entry)),
+                "country": country,
+                "countries": shown.get("countries", ""),
+                _DOCS_URL: errors.issue_docs_url(ISSUE_COUNTRY_SIGN_IN),
             },
         )
 
@@ -717,6 +739,8 @@ async def async_create_fix_flow(
         return SessionReplacedFix(str(data["entry_id"]))
     if issue_id.startswith(f"{ISSUE_SESSION_REFUSED}_") and data is not None:
         return SessionRefusedFix(str(data["entry_id"]), issue_id)
+    if issue_id.startswith(f"{ISSUE_COUNTRY_SIGN_IN}_") and data is not None:
+        return CountrySignInFix(str(data["entry_id"]), issue_id)
     if issue_id.startswith(f"{ISSUE_KEY_REJECTED}_") and data is not None:
         return KeyRejectedFix(str(data["entry_id"]), str(data["device_id"]), data)
     if issue_id.startswith(f"{ISSUE_PENDING_INVITES}_") and data is not None:

@@ -64,6 +64,7 @@ from . import (
     still_cache,
     streaming,
     talkback,
+    waiting_countries,
 )
 from .const import (
     ACCOUNT_DEVICE_NAME,
@@ -366,12 +367,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         stop_fired = True
         await _async_close()
 
+    waiting = waiting_countries.WaitingCountries(hass, entry, eufy.async_cloud_status)
+    entry.async_on_unload(waiting.async_close)
+
     @callback
     def _on_list_fetched(event: LibraryEvent) -> None:
         """eufy accepts the session of each sign-in scope that answered the list."""
         scopes = eufy.device_list_scopes
         if isinstance(event, DeviceListFetched) and scopes is not None:
             errors.session_list_fetched(hass, entry, scopes)
+            waiting.async_list_fetched()
 
     # From the start: setup itself may fetch the list.
     entry.async_on_unload(eufy.subscribe(_on_list_fetched))
@@ -439,6 +444,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         raise errors.cache_unavailable(err) from err
     errors.sync_no_devices_issue(hass, entry, (await eufy.async_cloud_status()).regions)
     errors.sync_skipped_devices_issues(hass, entry, eufy.skipped_devices)
+    await waiting.async_sync()
     # A shared home or device shows only once its invitation is accepted. Read on a reload the user
     # started, when the account lists no station, or when this setup fetched the list anyway;
     # otherwise (a warm setup builds from the cached list), and when the read fails, the invitations
@@ -823,7 +829,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> boo
     A successful unload deletes the entry's account-id-mismatch and cipher-unavailable
     issues, so a reload re-evaluates each station's stamps and asks for its key again
     (an ignored cipher-unavailable issue stays, see ``errors.delete_reload_scoped_issues``);
-    with the entry disabled, the session-refused, setting-version reset and
+    with the entry disabled, the session-refused, waiting-country, setting-version reset and
     LAN-reply-blocked issues too (a disabled entry never decides them again).
     A reconnect never clears a mismatch issue: the library reports a mismatch at
     most once per connection.
@@ -838,6 +844,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> boo
         errors.delete_reload_scoped_issues(hass, entry)
         if entry.disabled_by is not None:
             errors.clear_session_refused_issue(hass, entry)
+            waiting_countries.delete_issue(hass, entry.entry_id)
             errors.delete_variant_reset_issue(hass, entry)
             errors.delete_lan_reply_blocked_issue(hass, entry)
     else:
@@ -1798,7 +1805,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry[Any]) -> No
 
     Any account-id-mismatch or cipher-unavailable issue goes too, ignored or not: an entry
     whose setup failed was never unloaded, so nothing else deletes it. So do the
-    session-refused, setting-version reset and LAN-reply-blocked issues, which outlive an
+    session-refused, waiting-country, setting-version reset and LAN-reply-blocked issues, which outlive an
     unload. The entry's cached stills are deleted, and with the last entry the dashboard
     cards' resources. The record of the recordings copied into the history goes too; the
     files stay.
@@ -1812,6 +1819,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry[Any]) -> No
         await card.async_remove_card_resource(hass)
     errors.sync_media_not_persistent_issue(hass, entry, None)
     errors.clear_session_refused_issue(hass, entry)
+    waiting_countries.delete_issue(hass, entry.entry_id)
     errors.delete_variant_reset_issue(hass, entry)
     errors.delete_lan_reply_blocked_issue(hass, entry)
     await async_forget_account(runtime.cache_store(hass, entry.data[CONF_EMAIL]))

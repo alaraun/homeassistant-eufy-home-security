@@ -193,6 +193,9 @@ location /api/hls/ {
   home that is otherwise missing; remove them if the account keeps being signed out.
 - Changing either option reloads the integration, signs in once more with each new
   country and asks eufy once for the devices.
+- Until eufy serves a new country, the countries before the change stay in use with their
+  devices. A [repair](troubleshooting.md#repair-country-waiting) names the country that
+  waits and the reason.
 - Every request also carries Home Assistant's time zone, as the eufy app sends the
   phone's.
 

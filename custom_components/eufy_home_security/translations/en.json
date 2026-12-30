@@ -312,6 +312,19 @@
         "custom_2": "Custom 2",
         "custom_3": "Custom 3"
       }
+    },
+    "country_waiting": {
+      "options": {
+        "verify_code": "eufy asks for a code that it sends by email.",
+        "captcha": "eufy asks for the characters in a picture.",
+        "login": "eufy refused the sign-in with this country.",
+        "session": "eufy accepted the sign-in, but does not list the devices.",
+        "no_cluster": "eufy does not offer this country for the account.",
+        "no_answer": "eufy has not answered yet.",
+        "tries_again": "Home Assistant tries again by itself.",
+        "tries_at_restart": "Home Assistant tries again at a later restart.",
+        "no_retry": "Home Assistant does not try again by itself."
+      }
     }
   },
   "issues": {
@@ -357,6 +370,26 @@
           "entry_not_enabled": "The eufy account is disabled in Home Assistant or no longer set up. Enable it under Settings > Devices & services, then try again."
         }
       }
+    },
+    "country_sign_in": {
+      "title": "eufy asks for a sign-in with {country} for {account}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Sign in to eufy with the new country",
+            "description": "eufy does not serve these sign-in countries of the eufy account {account} yet:\n\n{countries}\n\nThe countries you used before stay in use, and their devices work as before.\n\nSubmit to open the sign-in dialog for {country}. Nothing is sent to eufy until you submit that dialog too.\n\nIf you do not need this country, do not submit. Choose another country in the options of the integration (Configure). Going back to the countries you used before normally needs no new sign-in.\n\nDuring the sign-in the devices of this account are unavailable, until it ends or you close the dialog. eufy allows only a few sign-ins per day.\n\nIgnore hides this repair until the countries or the reason change.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          }
+        },
+        "abort": {
+          "sign_in_opened": "Go on in the sign-in dialog. If it does not open, or you close it, open this repair again. It goes once eufy serves the country.",
+          "repair_gone": "This repair is no longer needed, so Home Assistant did not open the sign-in dialog.",
+          "entry_not_enabled": "The eufy account is disabled in Home Assistant or no longer set up. Enable it under Settings > Devices & services, then try again."
+        }
+      }
+    },
+    "country_waiting": {
+      "title": "eufy does not serve a sign-in country of {account} yet",
+      "description": "These sign-in countries are not in use yet:\n\n{countries}\n\nThe countries you used before stay in use, and their devices work as before.\n\nIf a country is wrong, choose another one in the options of the integration (Configure). Going back to the countries you used before normally needs no new sign-in.\n\nThis notice goes once eufy serves the country, or you remove it. Ignore hides it until the countries or the reason change."
     },
     "key_rejected": {
       "title": "{station} rejects its key",

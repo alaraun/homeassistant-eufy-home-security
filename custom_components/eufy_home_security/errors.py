@@ -207,6 +207,8 @@ from .const import (
     ISSUE_CIPHER_KEY_MISSING,
     ISSUE_CIPHER_UNAVAILABLE,
     ISSUE_CONNECTION_UNSUPPORTED,
+    ISSUE_COUNTRY_SIGN_IN,
+    ISSUE_COUNTRY_WAITING,
     ISSUE_CREDENTIALS_REFRESHED,
     ISSUE_CREDENTIALS_REFRESHED_LOGIN,
     ISSUE_DEVICE_SERIAL_UNSUPPORTED,
@@ -908,6 +910,8 @@ def flow_error_key(err: EufySecurityError) -> str:
 REPAIR_DOCS_ANCHORS: Final[dict[str, str]] = {
     ISSUE_SESSION_REPLACED: "repair-session-replaced",
     ISSUE_SESSION_REFUSED: "repair-session-refused",
+    ISSUE_COUNTRY_WAITING: "repair-country-waiting",
+    ISSUE_COUNTRY_SIGN_IN: "repair-country-waiting",
     ISSUE_LOGIN_LIMITED: "repair-login-limited",
     ISSUE_LOGIN_LIMITED_NO_WAIT: "repair-login-limited",
     ISSUE_LOGIN_BUDGET: "repair-login-budget",
