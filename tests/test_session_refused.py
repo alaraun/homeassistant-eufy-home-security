@@ -849,7 +849,7 @@ async def test_a_refused_session_of_a_code_sign_in_is_one_repair_until_eufy_acce
     issue = _repair(hass, entry)
     assert issue is not None
     assert issue.is_fixable
-    assert issue.data == {"entry_id": entry.entry_id}
+    assert issue.data == {"entry_id": entry.entry_id, "scope": "eu"}
     assert SYNTHETIC.email not in str(issue.translation_placeholders)
     (line,) = _repair_lines(caplog)
     assert SYNTHETIC.email not in line

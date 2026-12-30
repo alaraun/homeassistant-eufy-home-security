@@ -52,12 +52,13 @@ from eufy_home_security import (
     ImageSource,
     KeyExchangeRefusedError,
     LoginChallengeError,
+    NoCachedSessionError,
     SessionReplacedError,
     StorageError,
     async_forget_account,
     redact_serial,
 )
-from eufy_home_security.cloud.const import REKEY_CODES, CloudCode
+from eufy_home_security.cloud.const import REKEY_CODES, CloudCode, scope_country
 from eufy_home_security.station import MANAGED_ALARM_MAX_DURATION_S
 
 from . import errors, history, runtime
@@ -87,6 +88,8 @@ from .const import (
     CONF_STATION_SESSIONS,
     CONF_VERIFY_CODE,
     CONF_WEBRTC_STATIONS,
+    DATA_OPENED_BY,
+    DATA_SCOPE,
     DEFAULT_ALARM_TIMEOUT_MINUTES,
     DEFAULT_CAMERA_IMAGE,
     DEFAULT_DETECTION_HOLD_SECONDS,
@@ -99,6 +102,7 @@ from .const import (
     ERROR_CANNOT_CONNECT,
     ERROR_CAPTCHA_EXPIRED,
     ERROR_CAPTCHA_MISSING,
+    ERROR_COUNTRY_REFUSED,
     ERROR_INVALID_CAPTCHA,
     ERROR_INVALID_EMAIL,
     ERROR_INVALID_VERIFY_CODE,
@@ -131,12 +135,14 @@ from .const import (
     STEP_CAPTCHA,
     STEP_CAPTCHA_NO_PICTURE,
     STEP_REAUTH_CONFIRM,
+    STEP_REAUTH_COUNTRY,
     STEP_REAUTH_TAKE_OVER,
     STEP_RECONFIGURE,
     STEP_USER,
     STEP_VERIFY_CODE,
     CameraImageMode,
 )
+from .country_names import country_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -150,6 +156,9 @@ CREDENTIALS_SCHEMA = vol.Schema(
         vol.Optional(CONF_COUNTRY): CountrySelector(),
     }
 )
+
+# The abort of a sign-in to a country that is none of the account's any more.
+_COUNTRY_REMOVED: Final = "country_removed"
 
 REAUTH_SCHEMA = vol.Schema(
     {
@@ -396,6 +405,21 @@ def _challenge_step(err: LoginChallengeError) -> str | None:
     return _CHALLENGE_STEPS.get(err.kind)
 
 
+def _sign_in_error(err: EufySecurityError, scope: str | None) -> str:
+    """The form error of a sign-in to ``scope``; ``_COUNTRY_REMOVED`` when the account has no
+    such scope any more."""
+    if scope is not None and isinstance(err, NoCachedSessionError):
+        return _COUNTRY_REMOVED
+    if (
+        scope is not None
+        and scope_country(scope) is not None
+        and isinstance(err, CloudApiError)
+        and not isinstance(err, KeyExchangeRefusedError)
+    ):
+        return ERROR_COUNTRY_REFUSED
+    return errors.flow_error_key(err)
+
+
 def _picture_lapsed(err: CloudApiError) -> bool:
     """Whether a captcha answer's ``err`` is the gateway no longer knowing the key identity
     the picture came under (HTTP 463, body 4404): the library dropped that identity, so
@@ -487,6 +511,11 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         # Whether a take-over confirmation is being shown: the guard that says the
         # take-over step was reached through a submit, not opened on its own.
         self._take_over_pending = False
+        # Reauth only: the one login scope to sign in to, fixed when the dialog opens, so a
+        # later refusal of another country never moves this sign-in; and the issue key of the
+        # repair whose fix opened the dialog.
+        self._scope: str | None = None
+        self._opened_by: str | None = None
         # Whether this flow unloaded the entry, so a failed attempt reloads it.
         self._unloaded_entry = False
         # A sign-in waiting for the two-step code or a captcha, or for a device list eufy
@@ -648,9 +677,11 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
-        """eufy rejected the cached password, or none is cached: ask for the current one."""
-        del entry_data
-        return await self.async_step_reauth_confirm()
+        """A sign-in only the user can make: a rejected or missing password, or the one country
+        the init data names."""
+        self._scope = entry_data.get(DATA_SCOPE)
+        self._opened_by = entry_data.get(DATA_OPENED_BY)
+        return await self._async_source_start()
 
     def _flow_entry(self) -> ConfigEntry:
         """The entry this flow is about, by source: each getter raises for the other."""
@@ -674,8 +705,11 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         through ``async_reauthenticate`` (``async_login`` on a warm cache would not
         check it), the saved one through ``runtime.async_login_with_saved_password``.
         One call per submit, no retry; a failed take-over leaves the session-replaced
-        latch set.
+        latch set. The sign-in goes to the flow's login scope, a take-over to the login
+        country, whose session it takes back; ``_COUNTRY_REMOVED`` when the account has no
+        such scope any more.
         """
+        scope = None if take_over else self._scope
         async with entry.setup_lock:
             if entry.state is not ConfigEntryState.NOT_LOADED:
                 if not entry.state.recoverable:
@@ -695,23 +729,25 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             held = False
             try:
                 if password is None:
-                    if not await runtime.async_login_with_saved_password(eufy, take_over=take_over):
+                    if not await runtime.async_login_with_saved_password(
+                        eufy, take_over=take_over, scope=scope
+                    ):
                         return STEP_REAUTH_TAKE_OVER
                 else:
-                    await eufy.async_reauthenticate(password, take_over=take_over)
+                    await eufy.async_reauthenticate(password, take_over=take_over, scope=scope)
             except LoginChallengeError as err:
                 step = _challenge_step(err)
                 if step is None:
                     return errors.flow_error_key(err)
                 held = True
                 self._pending = runtime.PendingVerification.for_challenge(
-                    eufy, err, reauthenticate_with=password, take_over=take_over
+                    eufy, err, reauthenticate_with=password, take_over=take_over, scope=scope
                 )
                 return step
             except SessionReplacedError:
                 return ERROR_SESSION_REPLACED if take_over else STEP_REAUTH_TAKE_OVER
             except EufySecurityError as err:
-                return errors.flow_error_key(err)
+                return _sign_in_error(err, scope)
             finally:
                 if not held:
                     await eufy.async_close()
@@ -732,13 +768,15 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         session back then, so the login either runs or fails with a form error. Any
         other outcome brings the entry back and re-shows the source's form.
         """
-        errors.forget_sign_in_form(self.hass, entry, self.flow_id)
+        errors.forget_sign_in_form(self.hass, self.flow_id)
         outcome = await self._async_reauthenticate(entry, password, take_over=take_over)
         _LOGGER.debug(
             "Sign-in from the %s flow: %s", self.source, "signed in" if outcome is None else outcome
         )
         if outcome is None:
-            return self._signed_in(entry)
+            return self._signed_in(entry, None if take_over else self._scope)
+        if outcome == _COUNTRY_REMOVED:
+            return self._country_removed(entry)
         if outcome in (STEP_VERIFY_CODE, STEP_CAPTCHA):
             return self._challenge_form(_Ask(outcome, {}))
         if outcome == STEP_REAUTH_TAKE_OVER:
@@ -749,11 +787,25 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         self._reload_if_unloaded(entry)
         return self._credentials_form(entry, {"base": outcome})
 
-    def _signed_in(self, entry: ConfigEntry) -> ConfigFlowResult:
-        """eufy accepted the sign-in: withdraw the session-refused repair, reload, finish."""
-        errors.clear_session_refused_issue(self.hass, entry)
+    def _signed_in(self, entry: ConfigEntry, scope: str | None) -> ConfigFlowResult:
+        """eufy accepted the sign-in to ``scope``: withdraw that country's session-refused
+        repair, reload, finish."""
+        errors.signed_in(self.hass, entry, scope)
         self._unloaded_entry = False
-        return self.async_update_reload_and_abort(entry)
+        if self._country() is None:
+            return self.async_update_reload_and_abort(entry)
+        return self.async_update_reload_and_abort(entry, reason="country_signed_in")
+
+    def _country_removed(self, entry: ConfigEntry) -> ConfigFlowResult:
+        """The account has no such sign-in country any more: nothing was sent, and its repair
+        has nothing to sign in to."""
+        errors.signed_in(self.hass, entry, self._scope)
+        self._reload_if_unloaded(entry)
+        return self.async_abort(reason=_COUNTRY_REMOVED)
+
+    def _country(self) -> str | None:
+        """The country this dialog signs in to, when it names one of its own."""
+        return None if self._scope is None else scope_country(self._scope)
 
     def _reload_if_unloaded(self, entry: ConfigEntry) -> None:
         """Bring back an entry this flow unloaded, so local control does not stay off.
@@ -782,9 +834,11 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
     def _credentials_form(
         self, entry: ConfigEntry, form_errors: dict[str, str]
     ) -> ConfigFlowResult:
-        """The source's own password form: reconfigure's or reauth's."""
+        """The source's own password form: reconfigure's, reauth's or one country's."""
         if self.source == SOURCE_RECONFIGURE:
             return self._reconfigure_form(entry, form_errors)
+        if (country := self._country()) is not None:
+            return self._reauth_country_form(entry, country, form_errors)
         return self._reauth_form(entry, form_errors)
 
     def _reauth_form(self, entry: ConfigEntry, form_errors: dict[str, str]) -> ConfigFlowResult:
@@ -793,13 +847,36 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         ``name`` is set too: without it Home Assistant fills it with the entry title
         (config_entries.py, ``async_show_form``), which is the e-mail address.
         """
-        errors.note_sign_in_form(self.hass, entry, self.flow_id)
+        self._note_reauth_form(entry)
         label = errors.account_label(entry)
         return self.async_show_form(
             step_id=STEP_REAUTH_CONFIRM,
             data_schema=REAUTH_SCHEMA,
             errors=form_errors,
             description_placeholders={"account": label, CONF_NAME: label},
+        )
+
+    def _reauth_country_form(
+        self, entry: ConfigEntry, country: str, form_errors: dict[str, str]
+    ) -> ConfigFlowResult:
+        """The form of one country's sign-in. The password is optional: eufy did not reject the
+        saved one."""
+        self._note_reauth_form(entry)
+        label = errors.account_label(entry)
+        return self.async_show_form(
+            step_id=STEP_REAUTH_COUNTRY,
+            data_schema=RECONFIGURE_SCHEMA,
+            errors=form_errors,
+            description_placeholders={
+                "account": errors.markdown_literal(label),
+                "country": errors.markdown_literal(country_name(country)),
+                CONF_NAME: label,
+            },
+        )
+
+    def _note_reauth_form(self, entry: ConfigEntry) -> None:
+        errors.note_sign_in_form(
+            self.hass, entry, self.flow_id, scope=self._scope, opened_by=self._opened_by
         )
 
     def _reconfigure_form(
@@ -810,6 +887,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         Never the e-mail, and never a suggested password: the schema is shown as it
         is, so a rejected password is not offered back.
         """
+        errors.note_sign_in_form(self.hass, entry, self.flow_id, reconfigure=True)
         label = errors.account_label(entry)
         return self.async_show_form(
             step_id=STEP_RECONFIGURE,
@@ -854,6 +932,16 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._reauth_form(entry, {})
         return await self._async_submit(entry, user_input[CONF_PASSWORD], take_over=False)
 
+    async def async_step_reauth_country(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Sign in to one country alone, with the saved password unless one is typed."""
+        entry = self._get_reauth_entry()
+        if user_input is None:
+            return self._credentials_form(entry, {})
+        password = user_input.get(CONF_PASSWORD) or None
+        return await self._async_submit(entry, password, take_over=False)
+
     async def async_step_reauth_take_over(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -869,9 +957,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         entry = self._flow_entry()
         if not self._take_over_pending:
-            if self.source == SOURCE_RECONFIGURE:
-                return await self.async_step_reconfigure()
-            return await self.async_step_reauth_confirm()
+            return await self._async_source_start()
         if user_input is None:
             label = errors.account_label(entry)
             return self.async_show_form(
@@ -964,7 +1050,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             return _asked(pending, err, answered)
         except CloudApiError as err:
             if captcha_answer is None or not _picture_lapsed(err) or self._removed:
-                return errors.flow_error_key(err)
+                return _sign_in_error(err, pending.scope)
             _LOGGER.debug(
                 "eufy refused the captcha answer before reading it (%s %s); fetching a new picture",
                 type(err).__name__,
@@ -972,7 +1058,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             return await self._async_fetch_captcha(pending, ERROR_CAPTCHA_EXPIRED)
         except EufySecurityError as err:
-            return errors.flow_error_key(err)
+            return _sign_in_error(err, pending.scope)
         if self.source != SOURCE_USER or self._removed:
             return None
         return await self._async_list_devices(pending, again=False)
@@ -1000,7 +1086,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_fetch_captcha(
         self, pending: runtime.PendingVerification, error_key: str | None
-    ) -> _Ask:
+    ) -> _Ask | str:
         """Fetch another picture without a sign-in and show it, ``error_key`` as the error.
 
         A failed fetch shows its error on the form with the picture it had. While the
@@ -1015,6 +1101,8 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
                 return _Ask(STEP_VERIFY_CODE, {})
             return _Ask(STEP_CAPTCHA, {"base": errors.flow_error_key(err)})
         except EufySecurityError as err:
+            if (key := _sign_in_error(err, pending.scope)) == _COUNTRY_REMOVED:
+                return key
             return _Ask(STEP_CAPTCHA, {"base": errors.flow_error_key(err)})
         return _Ask(STEP_CAPTCHA, {} if error_key is None else {"base": error_key})
 
@@ -1074,6 +1162,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         held client never runs beside the entry's own.
         """
         entry = self._flow_entry()
+        scope = self._pending.scope if self._pending is not None else None
         outcome: _Outcome
         async with entry.setup_lock:
             if entry.state is not ConfigEntryState.NOT_LOADED:
@@ -1091,7 +1180,9 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             "signed in" if outcome is None else outcome,
         )
         if outcome is None:
-            return self._signed_in(entry)
+            return self._signed_in(entry, scope)
+        if outcome == _COUNTRY_REMOVED:
+            return self._country_removed(entry)
         self._reload_if_unloaded(entry)
         return self._credentials_form(entry, {"base": outcome})
 
@@ -1143,6 +1234,8 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_user()
         if self.source == SOURCE_RECONFIGURE:
             return await self.async_step_reconfigure()
+        if self._country() is not None:
+            return await self.async_step_reauth_country()
         return await self.async_step_reauth_confirm()
 
     async def _async_release_pending(self) -> None:
@@ -1163,6 +1256,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         all this when eufy has answered (``_async_answer``).
         """
         self._removed = True
+        errors.forget_sign_in_form(self.hass, self.flow_id)
         if self._acting or (held := self._take_held()) is None:
             return
         self.hass.async_create_task(

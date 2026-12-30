@@ -368,10 +368,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
 
     @callback
     def _on_list_fetched(event: LibraryEvent) -> None:
-        """A list that every sign-in scope in use answered: eufy accepts their sessions."""
+        """eufy accepts the session of each sign-in scope that answered the list."""
         scopes = eufy.device_list_scopes
-        if isinstance(event, DeviceListFetched) and scopes is not None and scopes.complete:
-            errors.end_session_refused(hass, entry)
+        if isinstance(event, DeviceListFetched) and scopes is not None:
+            errors.session_list_fetched(hass, entry, scopes)
 
     # From the start: setup itself may fetch the list.
     entry.async_on_unload(eufy.subscribe(_on_list_fetched))
@@ -396,6 +396,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         # user can supply a new one: reauth, never a retry. A sign-in eufy itself refused
         # (HTTP 401) goes there too: it gave no session, so a retry would sign in again.
         errors.clear_session_refused_issue(hass, entry)
+        # Home Assistant's own start of it, on the raise, finds this one.
+        errors.start_reauth(hass, entry, err)
         raise errors.auth_failed(err) from err
     except (SessionReplacedError, RateLimitedError) as err:
         # Kicked out or throttled (a plain RateLimitedError too): show

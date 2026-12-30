@@ -413,7 +413,9 @@ async def async_session_usable(eufy: EufySecurity) -> bool:
     return (await eufy.async_cloud_status()).login_need is LoginNeed.NONE
 
 
-async def async_login_with_saved_password(eufy: EufySecurity, *, take_over: bool) -> bool:
+async def async_login_with_saved_password(
+    eufy: EufySecurity, *, take_over: bool, scope: str | None = None
+) -> bool:
     """One real login with the password the account store holds, whatever session it caches.
 
     This is the call the ``session_replaced`` repair makes, and the config flow's
@@ -430,6 +432,8 @@ async def async_login_with_saved_password(eufy: EufySecurity, *, take_over: bool
     repair issue stays, and the next setup raises on the latch before any I/O instead
     of signing in by itself with the cached password.
     True means the login ran; a refusal raises the library's error as it is.
+    ``scope`` signs in to that login scope alone (``NoCachedSessionError`` when the account has
+    no such one any more); None goes to the login country.
 
     It lives here rather than in the flow for two reasons. Only this module may
     name the client type (``test_eufy_security_is_built_only_in_runtime``).
@@ -441,7 +445,7 @@ async def async_login_with_saved_password(eufy: EufySecurity, *, take_over: bool
     status = await eufy.async_cloud_status()
     if status.login_need is LoginNeed.REPLACED and not take_over:
         return False
-    await eufy.async_login(force=True)
+    await eufy.async_login(force=True, scope=scope)
     return True
 
 
@@ -456,7 +460,9 @@ class PendingVerification:
     ``reauthenticate_with`` is a typed password the flow is checking (answered through
     ``async_reauthenticate``); None answers through ``async_login`` with the password
     the client already holds (the typed one of a new account, else the saved one).
-    ``take_over`` is the flow's take-over choice for this sign-in. ``captcha_id`` and
+    ``take_over`` is the flow's take-over choice for this sign-in. ``scope`` is the one login
+    scope the sign-in is for, its answers and pictures included; None leaves it to the library,
+    which answers the scope that asked. ``captcha_id`` and
     ``captcha_image`` (a data URI, never logged) are the picture a captcha answer goes
     to; empty for a code.
     """
@@ -466,6 +472,7 @@ class PendingVerification:
     code_requested: bool = False
     reauthenticate_with: str | None = field(default=None, repr=False)
     take_over: bool = False
+    scope: str | None = None
     captcha_id: str = ""
     captcha_image: str = field(default="", repr=False)
 
@@ -477,9 +484,12 @@ class PendingVerification:
         *,
         reauthenticate_with: str | None,
         take_over: bool,
+        scope: str | None = None,
     ) -> PendingVerification:
         """The sign-in ``challenge`` holds open on ``eufy``."""
-        pending = cls(eufy, reauthenticate_with=reauthenticate_with, take_over=take_over)
+        pending = cls(
+            eufy, reauthenticate_with=reauthenticate_with, take_over=take_over, scope=scope
+        )
         pending.take(challenge)
         return pending
 
@@ -508,6 +518,7 @@ class PendingVerification:
                 captcha_answer=captcha_answer,
                 login_id=self.login_id,
                 take_over=self.take_over,
+                scope=self.scope,
             )
         else:
             await self.eufy.async_login(
@@ -516,6 +527,7 @@ class PendingVerification:
                 captcha_answer=captcha_answer,
                 login_id=self.login_id,
                 force=self.take_over,
+                scope=self.scope,
             )
 
     async def async_new_captcha(self) -> None:
@@ -524,7 +536,9 @@ class PendingVerification:
         Raises what the library's fetch raises; ``LoginChallengeError`` (``verify_code``)
         while the challenge's scope waits for an e-mailed code.
         """
-        captcha = await self.eufy.async_new_captcha(login_id=self.login_id or None)
+        captcha = await self.eufy.async_new_captcha(
+            login_id=self.login_id or None, scope=self.scope
+        )
         self.captcha_id = captcha.captcha_id
         self.captcha_image = captcha.captcha_image
 

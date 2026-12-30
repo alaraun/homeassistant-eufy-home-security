@@ -278,6 +278,12 @@ STEP_USER: Final = "user"
 # explicit confirmation before Home Assistant takes it back.
 STEP_REAUTH_CONFIRM: Final = "reauth_confirm"
 STEP_REAUTH_TAKE_OVER: Final = "reauth_take_over"
+# The re-authentication form of one sign-in country other than the login country in use.
+STEP_REAUTH_COUNTRY: Final = "reauth_country"
+# In a re-authentication flow's init data: the login scope to sign in to (none: the login
+# country's), and the issue key of the repair whose fix opened the dialog.
+DATA_SCOPE: Final = "scope"
+DATA_OPENED_BY: Final = "opened_by"
 # The user-started sign-in from the entry's menu; the take-over
 # confirmation above is shared with reauth.
 STEP_RECONFIGURE: Final = "reconfigure"
@@ -307,6 +313,8 @@ ERROR_VERIFICATION_REFUSED: Final = "verification_refused"
 # eufy refused the sign-in itself (HTTP 401) without rejecting the password; there is no
 # session, and the next submit is a new sign-in.
 ERROR_LOGIN_REFUSED: Final = "login_refused"
+# eufy refused the sign-in under the one country it was for.
+ERROR_COUNTRY_REFUSED: Final = "country_refused"
 # eufy accepted the sign-in and refused the session it gave, which the flow does not keep;
 # the next submit is a new sign-in.
 ERROR_SESSION_REJECTED: Final = "session_rejected"
