@@ -334,6 +334,18 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   the last level at once; the first start after updating to this version shows unknown
   until the device list is read at the start. The lock is not woken for it. Declared from
   the eufy app, not tested on hardware.
+- Lock settings the library does not list as settings (auto-lock and its timer, the
+  auto-lock schedule and its start and end, one-touch locking, sound, scramble
+  passcode, wrong-try protection and its attempts and lockdown time, and the lock,
+  unlocked and locked notifications) show as diagnostic entities, disabled by
+  default. They read the matching parameter (6500–6506 and 6600–6606) from the
+  station state or the cloud copy, and show unknown until the lock reports it.
+  The library has no write for these lock settings, so they cannot be changed from
+  Home Assistant. Volume (6618) and a low-battery alert are left out: the T8520
+  snapshot does not carry 6618, and the older client's low-battery alert is not a
+  lock parameter. 6607 and 6608 appear on some T8520 snapshots with no named
+  setting, so they are left out too. Declared from the eufy app and the security
+  client, not tested on hardware.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the

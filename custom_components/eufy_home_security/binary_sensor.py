@@ -26,6 +26,9 @@ station's storage status. Each appears once a state reports its field.
 
 **Chimes.** A MiniBase Chime the library does not write (``chimes.py``) shows whether it
 rings for its doorbell.
+
+**Lock settings.** A lock setting the library does not list is read from the station
+state or the cloud copy (``lock_settings.py``).
 """
 
 from __future__ import annotations
@@ -44,14 +47,22 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
-from eufy_home_security import SecurityEvent, StationState, StorageMedium, SubDeviceState
+from eufy_home_security import (
+    DeviceOnlineChanged,
+    SecurityEvent,
+    StationState,
+    StorageMedium,
+    SubDeviceState,
+    entity_unique_id,
+)
 
-from . import chimes, detections
+from . import chimes, detections, lock_settings
 from .const import (
     ATTR_POWER_SOURCE,
     ATTR_SOLAR_CHARGING,
@@ -64,6 +75,7 @@ from .const import (
     DEFAULT_DETECTION_HOLD_SECONDS,
     DISK_FORMATTING_KEY,
     DISK_PROBLEM_KEY,
+    DOMAIN,
     EMMC_PROBLEM_KEY,
     EMMC_USABLE_KEY,
     MOTION_DETECTED_KEY,
@@ -77,7 +89,9 @@ from .entity import (
     EufyPushAvailability,
     EufySettingEntity,
     async_add_when_reported,
+    async_free_entities,
     device_block,
+    listed_offline,
 )
 from .settings import SettingEntitySpec, entity_typing, setting_specs
 from .storage import (
@@ -275,8 +289,8 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add read-only settings, camera or motion-sensor detection sensors and the switch of
-    every chime the library does not write."""
+    """Add read-only settings, camera or motion-sensor detection sensors, the switch of
+    every chime the library does not write, and each lock's readable on/off settings."""
     hold = int(entry.options.get(CONF_DETECTION_HOLD, DEFAULT_DETECTION_HOLD_SECONDS))
     entities: list[BinarySensorEntity] = [
         EufySettingBinarySensor(coordinator, spec)
@@ -307,6 +321,27 @@ async def async_setup_entry(
             for spec in chimes.chime_specs(coordinator.station)
             if not spec.writable
         )
+        for device_sn, device in detections.paired_devices(coordinator.station).items():
+            if detections.has_lock(device_sn, device.product_code):
+                entities.extend(
+                    EufyLockSettingBinarySensor(coordinator, device_sn, setting)
+                    for setting in lock_settings.LOCK_SETTINGS
+                    if setting.kind is lock_settings.LockSettingKind.BOOL
+                )
+    entities.extend(
+        async_free_entities(
+            hass,
+            entry,
+            async_add_entities,
+            Platform.BINARY_SENSOR,
+            [
+                (serial, EufyStationLessLockSettingBinarySensor(entry, serial, setting))
+                for serial in entry.runtime_data.mqtt_locks
+                for setting in lock_settings.LOCK_SETTINGS
+                if setting.kind is lock_settings.LockSettingKind.BOOL
+            ],
+        )
+    )
     async_add_entities(entities)
     for coordinator in entry.runtime_data.coordinators.values():
         _async_add_state_binary_sensors(entry, coordinator, async_add_entities)
@@ -498,6 +533,90 @@ class EufyDeviceFieldBinarySensor(EufyDeviceEntity, BinarySensorEntity):
         if attributes_fn is None or device is None:
             return None
         return attributes_fn(device)
+
+
+def _lock_setting_raw(
+    entry: EufyConfigEntry,
+    coordinator: StationCoordinator | None,
+    serial: str,
+    param: int,
+) -> str | None:
+    listed = entry.runtime_data.eufy.listed_devices.get(serial)
+    state = None if coordinator is None else coordinator.data
+    station_sn = serial if coordinator is None else coordinator.station.serial
+    values = lock_settings.reported_params(state, serial, station_sn, listed)
+    return values.get(param)
+
+
+class EufyLockSettingBinarySensor(EufyDeviceEntity, BinarySensorEntity):
+    """A readable on/off lock setting the library does not list as a setting."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self, coordinator: StationCoordinator, serial: str, setting: lock_settings.LockSetting
+    ) -> None:
+        super().__init__(
+            coordinator, None if serial == coordinator.station.serial else serial, setting.key
+        )
+        self._serial = serial
+        self._setting = setting
+        self._attr_translation_key = setting.key
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        raw = _lock_setting_raw(
+            self.coordinator.config_entry, self.coordinator, self._serial, self._setting.param
+        )
+        return lock_settings.read_bool(raw)
+
+
+class EufyStationLessLockSettingBinarySensor(BinarySensorEntity):
+    """A readable on/off setting of a lock no station of the entry serves."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self, entry: EufyConfigEntry, serial: str, setting: lock_settings.LockSetting
+    ) -> None:
+        self._config_entry = entry
+        self._serial = serial
+        self._setting = setting
+        self._attr_unique_id = entity_unique_id(serial, setting.key)
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+        self._attr_translation_key = setting.key
+
+    @property
+    @override
+    def available(self) -> bool:
+        return not listed_offline(self._config_entry, self._serial)
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        raw = _lock_setting_raw(self._config_entry, None, self._serial, self._setting.param)
+        return lock_settings.read_bool(raw)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_online_signal(self._config_entry.entry_id, self._serial),
+                self._async_on_online,
+            )
+        )
+
+    @callback
+    def _async_on_online(self, event: DeviceOnlineChanged) -> None:
+        del event
+        self.async_write_ha_state()
 
 
 class EufyStationStorageBinarySensor(EufyDeviceEntity, BinarySensorEntity):

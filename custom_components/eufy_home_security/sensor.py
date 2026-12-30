@@ -7,7 +7,8 @@ number means, and this module owns only which Home Assistant entity shows it.
 A MiniBase Chime the library does not write (``chimes.py``) shows its ringtone (an enum
 of the ``tone_<n>`` options) and its volume here. A lock no station of the entry serves
 (``mqtt_locks``) shows its battery level from the library's client
-(``EufySecurity.lock_battery``).
+(``EufySecurity.lock_battery``). A lock setting the library does not list is read from
+the station state or the cloud copy (``lock_settings.py``).
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ from eufy_home_security import (
 )
 from eufy_home_security.devices import SettingKind, Support
 
-from . import chimes, detections
+from . import chimes, detections, lock_settings
 from .const import (
     ATTR_VALUE,
     BATTERY_KEY,
@@ -490,6 +491,12 @@ async def async_setup_entry(
                 (serial, EufyStationLessLockBattery(entry, serial))
                 for serial in entry.runtime_data.mqtt_locks
                 if eufy.has_battery(serial) is not False
+            ]
+            + [
+                (serial, EufyStationLessLockSettingSensor(entry, serial, setting))
+                for serial in entry.runtime_data.mqtt_locks
+                for setting in lock_settings.LOCK_SETTINGS
+                if setting.kind is not lock_settings.LockSettingKind.BOOL
             ],
         )
     )
@@ -521,6 +528,12 @@ async def async_setup_entry(
                 is not Support.UNKNOWN
             ):
                 entities.append(EufyBatteryVoltageSensor(coordinator, device_sn))
+            if detections.has_lock(device_sn, device.product_code):
+                entities.extend(
+                    EufyLockSettingSensor(coordinator, device_sn, setting)
+                    for setting in lock_settings.LOCK_SETTINGS
+                    if setting.kind is not lock_settings.LockSettingKind.BOOL
+                )
         entities.extend(
             EufyDetectionDeliverySensor(coordinator, serial)
             for serial, kind in detections.paired_device_kinds(coordinator.station).items()
@@ -634,6 +647,104 @@ class EufyStationLessLockBattery(SensorEntity):
     @callback
     def _async_on_battery(self, event: LockBatteryChanged) -> None:
         """Show the level the library took; ``EufySecurity.lock_battery`` already holds it."""
+        del event
+        self.async_write_ha_state()
+
+
+def _lock_setting_value(
+    coordinator: StationCoordinator | None,
+    entry: EufyConfigEntry,
+    serial: str,
+    setting: lock_settings.LockSetting,
+) -> str | int | None:
+    listed = entry.runtime_data.eufy.listed_devices.get(serial)
+    state = None if coordinator is None else coordinator.data
+    station_sn = serial if coordinator is None else coordinator.station.serial
+    raw = lock_settings.reported_params(state, serial, station_sn, listed).get(setting.param)
+    if setting.kind is lock_settings.LockSettingKind.NUMBER:
+        return lock_settings.read_number(raw)
+    if setting.kind is lock_settings.LockSettingKind.SOUND:
+        return lock_settings.read_sound(raw)
+    return lock_settings.read_text(raw)
+
+
+class EufyLockSettingSensor(EufyDeviceEntity, SensorEntity):
+    """A readable lock setting the library does not list as a setting."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self, coordinator: StationCoordinator, serial: str, setting: lock_settings.LockSetting
+    ) -> None:
+        super().__init__(
+            coordinator, None if serial == coordinator.station.serial else serial, setting.key
+        )
+        self._serial = serial
+        self._setting = setting
+        self._attr_translation_key = setting.key
+        if setting.kind is lock_settings.LockSettingKind.NUMBER:
+            self._attr_native_unit_of_measurement = (
+                UnitOfTime.SECONDS
+                if setting.key in {"auto_lock_timer", "wrong_try_lockdown"}
+                else None
+            )
+
+    @property
+    @override
+    def native_value(self) -> str | int | None:
+        return _lock_setting_value(
+            self.coordinator, self.coordinator.config_entry, self._serial, self._setting
+        )
+
+
+class EufyStationLessLockSettingSensor(SensorEntity):
+    """A readable setting of a lock no station of the entry serves."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self, entry: EufyConfigEntry, serial: str, setting: lock_settings.LockSetting
+    ) -> None:
+        self._config_entry = entry
+        self._serial = serial
+        self._setting = setting
+        self._attr_unique_id = entity_unique_id(serial, setting.key)
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+        self._attr_translation_key = setting.key
+        if setting.kind is lock_settings.LockSettingKind.NUMBER:
+            self._attr_native_unit_of_measurement = (
+                UnitOfTime.SECONDS
+                if setting.key in {"auto_lock_timer", "wrong_try_lockdown"}
+                else None
+            )
+
+    @property
+    @override
+    def available(self) -> bool:
+        return not listed_offline(self._config_entry, self._serial)
+
+    @property
+    @override
+    def native_value(self) -> str | int | None:
+        return _lock_setting_value(None, self._config_entry, self._serial, self._setting)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_online_signal(self._config_entry.entry_id, self._serial),
+                self._async_on_online,
+            )
+        )
+
+    @callback
+    def _async_on_online(self, event: DeviceOnlineChanged) -> None:
         del event
         self.async_write_ha_state()
 
