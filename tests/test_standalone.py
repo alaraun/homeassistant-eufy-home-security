@@ -1357,7 +1357,7 @@ def _serve_newest_still(station: FakeStation, t_ms: int, jpeg: bytes) -> None:
     """The camera's newest event still is now one written at ``t_ms``.
 
     Named in the camera's clock: the host's zone, since the fake reports no
-    ``timezone_set``. The library matches it to a detection within (-2, +30) s.
+    ``timezone_set``. The library matches it to a detection within (-15, +30) s.
     """
     stamp = datetime.fromtimestamp(t_ms / 1000).astimezone().strftime("%Y%m%d%H%M%S")
     path = f"/media/mmcblk0p1/Camera00/event/{stamp[:6]}/{stamp[:8]}/{stamp}_snapshot.jpg"

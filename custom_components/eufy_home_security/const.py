@@ -771,11 +771,14 @@ MATCHED_FRAME_WAIT_SECONDS: Final = TRIGGER_FRAME_TIMEOUT_SECONDS + FFMPEG_DECOD
 THUMBNAIL_RETRY_DELAY_SECONDS: Final = 60
 # A standalone camera's detection still (Station.async_event_image, THUMBNAIL): the
 # library returns the camera's newest still only when it is the detection's; one not
-# written yet is asked once more after the retry delay. The first attempt waits for the
-# camera to write the still: two samples found an older still 4-5 s after the push and
-# the detection's own 24 s after it.
+# written yet is asked for again after the retry delay, and at a mains-powered camera once
+# more at the third look, counted from the detection's arrival. The first attempt waits for
+# the camera to write the still: two samples found an older still 4-5 s after the push and
+# the detection's own 24 s after it. A user's T8417, looked at every 20 s or so, had it
+# after about 20 s for 62 of 68 detections, 43 s for 5 and 66 s for one.
 STANDALONE_THUMBNAIL_DELAY_SECONDS: Final = 15
 STANDALONE_IMAGE_RETRY_DELAY_SECONDS: Final = 20
+STANDALONE_THIRD_LOOK_SECONDS: Final = 70
 # The largest decoded JPEG kept in memory; a 3840x2160 frame is well under 2 MB.
 MAX_JPEG_BYTES: Final = 16 * 1024 * 1024
 # The camera still proxy asks for a new image this often at most; the image is cached,
