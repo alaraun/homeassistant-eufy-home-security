@@ -101,7 +101,7 @@ class WaitingCountries:
     """Keeps the issue in step with one client's cloud status, whose read sends nothing.
 
     ``read_status`` is the client's ``async_cloud_status``; ``ended`` names the countries of a
-    status that are in use without a session and get no new one (``runtime.ended_countries``);
+    status that stay without a valid session and get no new one (``runtime.ended_countries``);
     ``signed_in`` tells whether every one in use has a session
     (``runtime.listed_countries_signed_in``). Nothing is written once the client closes, so a
     read that a reload overtakes leaves the issue to the next setup.
