@@ -59,6 +59,7 @@ from eufy_home_security import (
     CloudError,
     CloudInvite,
     CloudProblem,
+    CloudStatus,
     CommandError,
     CommandNotAppliedError,
     CommandRejectedError,
@@ -93,6 +94,7 @@ from eufy_home_security import (
     ServedByOtherAccountError,
     SessionRejectedError,
     SessionReplacedError,
+    SessionState,
     SkippedDevice,
     Station,
     StationConfig,
@@ -111,6 +113,7 @@ from .const import (
     CONF_COUNTRY,
     CONF_MODE_HOLDS_DETECTIONS_REPAIR,
     CONF_WEBRTC_STATIONS,
+    DATA_PASSWORD_REFUSED,
     DATA_SCOPE,
     DOCS_URL,
     DOMAIN,
@@ -1204,9 +1207,30 @@ def forget_sign_in_form(hass: HomeAssistant, flow_id: str) -> None:
     hass.data.get(_SIGN_IN_FORMS, {}).pop(flow_id, None)
 
 
-def start_reauth(hass: HomeAssistant, entry: ConfigEntry[Any], err: AuthenticationError) -> None:
-    """Ask the user to sign in: to the extra country whose sign-in eufy refused or answered
-    with a question, else to the login country.
+def _country_without_password(status: CloudStatus) -> str | None:
+    """The login scope of the extra country a typed password has to go to: eufy refused the
+    saved one there, and the login country needs no sign-in. The error does not name it."""
+    if status.password_cached:
+        return None
+    # The login country's scope comes first.
+    ended = (
+        scope
+        for scope, region in status.regions.items()
+        if region.in_use and region.session_state is not SessionState.USABLE
+    )
+    first = next(ended, None)
+    return first if _extra_country(first) else None
+
+
+def start_reauth(
+    hass: HomeAssistant,
+    entry: ConfigEntry[Any],
+    err: AuthenticationError,
+    status: CloudStatus | None,
+) -> None:
+    """Ask the user to sign in: to the extra country whose sign-in or password eufy refused, or
+    that it answered with a question, else to the login country. ``status`` is that of the
+    entry's client, None while the entry has none.
 
     Home Assistant starts none beside an open dialog of the entry, so a fix's password form for
     another country is closed first.
@@ -1216,14 +1240,19 @@ def start_reauth(hass: HomeAssistant, entry: ConfigEntry[Any], err: Authenticati
         scope = err.scope
     elif isinstance(err, LoginChallengeError):
         scope = err.region
-    if not _extra_country(scope):
-        scope = None
+    data: dict[str, Any] | None = None
+    if _extra_country(scope):
+        data = {DATA_SCOPE: scope}
+    else:
+        scope = _country_without_password(status) if status is not None else None
+        if scope is not None:
+            data = {DATA_SCOPE: scope, DATA_PASSWORD_REFUSED: True}
     _end_sign_in_forms(
         hass,
         entry,
         lambda form: form.opened_by is not None and not same_sign_in(form.scope, scope),
     )
-    entry.async_start_reauth_if_available(hass, data=None if scope is None else {DATA_SCOPE: scope})
+    entry.async_start_reauth_if_available(hass, data=data)
 
 
 def raise_cloud_issue(hass: HomeAssistant, entry: ConfigEntry[Any], err: CloudError) -> None:
@@ -1406,7 +1435,9 @@ def route_cloud_error(hass: HomeAssistant, entry: ConfigEntry[Any], err: EufySec
         sync_session_refused_issue(hass, entry, err)
     elif isinstance(err, AuthenticationError):
         clear_session_refused_issue(hass, entry)
-        start_reauth(hass, entry, err)
+        loaded = entry.state is ConfigEntryState.LOADED
+        status = entry.runtime_data.eufy.cloud.cloud_status() if loaded else None
+        start_reauth(hass, entry, err, status)
     elif isinstance(err, (SessionReplacedError, RateLimitedError)):
         raise_cloud_issue(hass, entry, err)
     else:

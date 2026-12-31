@@ -44,6 +44,7 @@ _REFUSALS: Final = {
     "login": (401, 401),
     "body": (200, 26502),
     "password": (200, int(cloud_const.CloudCode.EMAIL_OR_PASSWORD_ERROR)),
+    "password+session": (200, int(cloud_const.CloudCode.EMAIL_OR_PASSWORD_ERROR)),
 }
 _LIST_PATHS: Final = (
     cloud_const.DEVICES_PATH,
@@ -55,9 +56,9 @@ _token: ContextVar[str] = ContextVar("country_cloud_token", default="")
 class CountryCloud:
     """``cloud`` answering per country. ``answer`` names what a country meets: ``code`` or
     ``captcha`` (a question at each sign-in), ``login`` (HTTP 401), ``body`` (a plain
-    refusal) or ``password`` (the password refused), ``session`` (its session is refused), ``code+session`` (both),
-    ``offline`` (no answer). ``logins``, ``codes`` and ``lists`` hold the country of each
-    sign-in, e-mailed code and device list asked."""
+    refusal) or ``password`` (the password refused), ``session`` (its session is refused), ``code+session``
+    and ``password+session`` (both), ``offline`` (no answer). ``logins``, ``codes`` and
+    ``lists`` hold the country of each sign-in, e-mailed code and device list asked."""
 
     def __init__(self, cloud: FakeCloud, station: FakeStation) -> None:
         self.cloud = cloud
