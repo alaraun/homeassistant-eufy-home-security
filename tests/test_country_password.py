@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from conftest import add_entry
 from country_cloud import (
     CAPTCHA_ANSWER,
     CH_SENSOR,
@@ -20,13 +21,14 @@ from country_cloud import (
     reauth_flows,
     set_up_countries,
 )
-from eufy_home_security import EufySecurity
+from eufy_home_security import AuthenticationError, EufySecurity
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
+from custom_components.eufy_home_security import errors
 from custom_components.eufy_home_security.const import ISSUE_COUNTRY_SIGN_IN
 
 pytestmark = pytest.mark.parametrize("client_options", [{"cloud_state_refresh": 9999}])
@@ -298,3 +300,128 @@ async def test_without_a_saved_password_the_country_form_asks_for_one(
     assert _shown(result) == ("reauth_country_password", {"base": "password_needed"})
     assert countries.logins == []
     await _unload(hass, entry)
+
+
+async def _end_session(entry: ConfigEntry[Any], *scopes: str, password: bool = False) -> None:
+    """The saved session of each scope is gone, and with ``password`` the saved password."""
+    cache = entry.runtime_data.eufy.cache
+    for scope in scopes:
+        cache.cloud_sessions()[scope].clear()
+    if password:
+        cache.drop_password()
+    await cache.async_save()
+
+
+@pytest.mark.parametrize("devices", [True, False], ids=["devices", "no devices"])
+async def test_an_extra_country_that_refuses_the_password_at_setup_is_asked_for(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    countries: CountryCloud,
+    devices: bool,
+) -> None:
+    """A sign-in to the login country would be accepted and change nothing. Germany is not
+    asked for: it has a session, or it lists no device and needs none."""
+    entry = await set_up_countries(hass, hass_storage, countries, "EE")
+    if not devices:
+        countries.devices["DE"] = []
+        countries.cloud.region_devices["eu:DE"] = []
+    await change_countries(hass, entry, "EE", "DE", "CH")
+    await hours_later(hass, [entry.runtime_data.eufy])
+    await _end_session(entry, "eu:CH", *([] if devices else ["eu:DE"]))
+    countries.answer["CH"] = "password"
+    countries.forget_calls()
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    (flow,) = reauth_flows(hass)
+    assert flow["step_id"] == "reauth_country_password"
+    result = await _submit(hass, flow["flow_id"], SYNTHETIC.password)
+    assert _shown(result) == (
+        "reauth_country_password",
+        {"base": "country_password_refused"},
+    )
+    assert countries.logins == ["CH", "CH"]
+    countries.answer["CH"] = ""
+    result = await _submit(hass, flow["flow_id"], _OTHER_PASSWORD)
+    assert result["reason"] == "country_signed_in"
+    assert _state(entry) is ConfigEntryState.LOADED
+    assert reauth_flows(hass) == []
+    assert countries.logins == ["CH", "CH", "CH"]
+    await _unload(hass, entry)
+
+
+async def test_an_extra_country_that_refuses_the_password_later_is_asked_for(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    entry = await set_up_countries(hass, hass_storage, countries, "EE", "CH")
+    countries.answer["CH"] = "password+session"
+
+    with pytest.raises(AuthenticationError):
+        await entry.runtime_data.eufy.async_refresh_cloud_state()
+    await hass.async_block_till_done()
+
+    assert _state(entry) is ConfigEntryState.LOADED
+    (flow,) = reauth_flows(hass)
+    assert flow["step_id"] == "reauth_country_password"
+    countries.answer["CH"] = ""
+    result = await _submit(hass, flow["flow_id"], _OTHER_PASSWORD)
+    assert result["reason"] == "country_signed_in"
+    assert countries.logins == ["CH", "CH"]
+    await _unload(hass, entry)
+
+
+async def test_a_login_country_without_a_session_is_asked_for_first(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    countries: CountryCloud,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[Any] = []
+    start = ConfigEntry.async_start_reauth_if_available
+
+    def record(entry: ConfigEntry[Any], hass: HomeAssistant, data: Any = None) -> None:
+        started.append(data)
+        start(entry, hass, data=data)
+
+    monkeypatch.setattr(ConfigEntry, "async_start_reauth_if_available", record)
+    entry = await set_up_countries(hass, hass_storage, countries, "EE", "CH")
+    await _end_session(entry, "eu", "eu:CH", password=True)
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    (flow,) = reauth_flows(hass)
+    assert (flow["step_id"], countries.logins) == ("reauth_confirm", [])
+    assert started[0] is None  # a sign-in for no country alone
+
+
+async def test_with_a_saved_password_no_country_is_asked_for_alone(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    """The refusal was not about the password, so no country needs a typed one."""
+    entry = await set_up_countries(hass, hass_storage, countries, "EE", "CH")
+    await _end_session(entry, "eu:CH")
+    countries.answer["CH"] = "offline"
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (_state(entry), reauth_flows(hass)) == (ConfigEntryState.LOADED, [])
+
+    errors.route_cloud_error(hass, entry, AuthenticationError("no token"))
+    await hass.async_block_till_done()
+
+    (flow,) = reauth_flows(hass)
+    assert flow["step_id"] == "reauth_confirm"
+    await _unload(hass, entry)
+
+
+async def test_a_refusal_of_an_entry_without_a_client_names_no_country(
+    hass: HomeAssistant, countries: CountryCloud
+) -> None:
+    entry = add_entry(hass)
+
+    errors.route_cloud_error(hass, entry, AuthenticationError("rejected"))
+    await hass.async_block_till_done()
+
+    (flow,) = reauth_flows(hass)
+    assert flow["step_id"] == "reauth_confirm"

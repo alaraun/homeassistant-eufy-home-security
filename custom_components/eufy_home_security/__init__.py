@@ -414,7 +414,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         # (HTTP 401) goes there too: it gave no session, so a retry would sign in again.
         errors.clear_session_refused_issue(hass, entry)
         # Home Assistant's own start of it, on the raise, finds this one.
-        errors.start_reauth(hass, entry, err)
+        errors.start_reauth(hass, entry, err, eufy.cloud.cloud_status())
         raise errors.auth_failed(err) from err
     except (SessionReplacedError, RateLimitedError) as err:
         # Kicked out or throttled (a plain RateLimitedError too): show
