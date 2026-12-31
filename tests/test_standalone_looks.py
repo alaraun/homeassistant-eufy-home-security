@@ -654,3 +654,32 @@ async def test_a_detection_that_joins_the_queued_third_look_is_asked_for_despite
 
     assert timeline.looks == [15, 35, 72, 92, 142]
     assert view.ended == [15, 69, 72]
+
+
+async def test_a_job_behind_the_left_out_third_look_still_runs(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    timeline: Timeline,
+    view: View,
+    fake_station: FakeStation,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager = entry.runtime_data.snapshots
+    station = entry.runtime_data.coordinators[fake_station.serial].station
+    timeline.detect(entry)
+    await timeline.run_to(hass, entry, 69)
+    ran: list[str] = []
+
+    async def other_job(_station: Station, _camera: Any, device_sn: str) -> None:
+        ran.append(device_sn)
+        await asyncio.sleep(0)
+        view.running = True
+
+    monkeypatch.setattr(manager, "_async_refresh", other_job)
+    manager.async_request_refresh(station, "before")
+    timeline.fire_next()
+    manager.async_request_refresh(station, "behind")
+    await wait_until(lambda: not manager.busy)
+
+    assert timeline.looks == [15, 35]
+    assert ran == ["before", "behind"]
