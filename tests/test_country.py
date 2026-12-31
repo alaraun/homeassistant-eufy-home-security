@@ -22,6 +22,7 @@ from conftest import (
     configure_options,
     entity_id_for,
     open_options_form,
+    past_progress,
     set_up_warm,
     setup_entry,
     wait_until,
@@ -151,6 +152,7 @@ async def test_an_added_extra_country_signs_in_with_it_and_asks_every_scope_once
 
     result = await open_options_form(hass, entry)
     result = await configure_options(hass, result["flow_id"], {CONF_EXTRA_COUNTRIES: ["CH"]})
+    await past_progress(hass, result)
     await hass.async_block_till_done()
 
     assert entry.options[CONF_EXTRA_COUNTRIES] == ["CH"]
@@ -209,6 +211,7 @@ async def test_a_changed_login_country_reloads_and_asks_every_login_scope_once(
 
     result = await open_options_form(hass, entry)
     result = await configure_options(hass, result["flow_id"], {CONF_COUNTRY: "CH"})
+    await past_progress(hass, result)
     await hass.async_block_till_done()
 
     assert len(built_clients) == clients + 1, "the entry was not reloaded"

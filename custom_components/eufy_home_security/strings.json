@@ -12,7 +12,7 @@
         "data_description": {
           "email": "The email address of the eufy account that owns the HomeBase, or of an account the home is shared with.",
           "password": "Used for this sign-in. eufy limits how often an account may sign in, so Home Assistant reuses the stored session afterwards instead of signing in again.",
-          "country": "The country your eufy app signs in with (shown on its sign-in screen). eufy lists a device only under the country it was set up or shared under. Empty means Home Assistant's country."
+          "country": "The country your eufy app signs in with (shown on its sign-in screen). eufy lists a device only under the country it was set up or shared under."
         }
       },
       "reauth_confirm": {
@@ -232,7 +232,7 @@
               "cloud_push": "Cloud push for detections"
             },
             "data_description": {
-              "country": "The country your eufy app signs in with (shown on its sign-in screen). eufy lists a device only under the country it was set up or shared under. Empty means Home Assistant's country. A change asks eufy once for the devices, which can cost a sign-in.",
+              "country": "The country your eufy app signs in with (shown on its sign-in screen). eufy lists a device only under the country it was set up or shared under. While the eufy account is running in Home Assistant, it tries a new country with eufy before it saves it. That takes one sign-in, or two when eufy asks for a code or a captcha.",
               "session_probe": "On by default. A minute after start and every 6 hours, one device-list read with the saved session: skipped while that session has run out, a sign-in only when eufy answers it as expired. A changed device list reloads the account. When another app or device has ended Home Assistant's session, the repair then shows within that time. Off: noticed at the hourly device-list refresh, the next command that needs eufy or the next restart.",
               "cloud_push": "Off by default. Needed for detections from a station that does not send them over the local network: a HomeBase 2, a camera without a HomeBase (such as a T8170 SoloCam) or a model not yet checked; a repair names each one. A HomeBase 3 sends its cameras' detections locally, and one that arrives both ways fires once. Home Assistant listens for eufy's push messages like the phone app, which keeps working. The messages pass through eufy's and Google's servers and can arrive late or not at all."
             }
@@ -245,7 +245,7 @@
               "scan_regions": "Look for devices under every sign-in country on each refresh"
             },
             "data_description": {
-              "extra_countries": "Empty by default. eufy lists a home shared with this account only to a sign-in with the country of the account that shared it. Add that country when it differs from the sign-in country. A change asks eufy once for the devices under every country.",
+              "extra_countries": "Empty by default. eufy lists a home shared with this account only to a sign-in with the country of the account that shared it. Add that country when it differs from the sign-in country. While the eufy account is running in Home Assistant, it tries a new country with eufy before it saves it. That takes one sign-in, or two when eufy asks for a code or a captcha.",
               "scan_regions": "Off by default. A sign-in country that listed no devices is not asked again. On: every device list asks each of them (Refresh device list, the session check, the hourly refresh, opening a HomeBase card that shows a mode from eufy's copy), so a device added later shows up. Asking one whose session has run out signs in to it; the session check and the card's fetch are skipped instead."
             }
           },
@@ -284,16 +284,93 @@
         "data_description": {
           "host": "Four numbers separated by dots. Host names and IPv6 addresses do not work."
         }
+      },
+      "verify_code": {
+        "title": "Enter the eufy verification code",
+        "description": "eufy asks for a code before it signs in with **{country}**, and sends it by e-mail. Nothing is saved yet, and your current countries stay in use.",
+        "data": {
+          "verify_code": "Verification code"
+        },
+        "data_description": {
+          "verify_code": "The code from eufy's e-mail. Use the newest one if several arrived."
+        }
+      },
+      "verify_code_sent": {
+        "title": "Enter the eufy verification code",
+        "description": "eufy asks for a code before it signs in with **{country}**. No new code was sent this time: enter the newest code eufy has sent. If you have none, close this dialog and try again later: after 15 minutes, or after 6 hours if you already entered a code or asked for a second one. Nothing is saved yet, and your current countries stay in use.",
+        "data": {
+          "verify_code": "Verification code"
+        },
+        "data_description": {
+          "verify_code": "The code from eufy's e-mail. Use the newest one if several arrived."
+        }
+      },
+      "captcha": {
+        "title": "Type the characters from the picture",
+        "description": "eufy asks for a captcha before it signs in with **{country}**. Type the characters you see in the picture. Each answer counts as a sign-in, and eufy allows only a few. If the characters are hard to read, turn on **Show another picture** and submit instead: a new picture does not count. Nothing is saved yet, and your current countries stay in use.\n\n![captcha]({captcha_image})",
+        "data": {
+          "captcha_answer": "Characters",
+          "new_captcha": "Show another picture"
+        },
+        "data_description": {
+          "captcha_answer": "The characters in the picture. Spaces are ignored.",
+          "new_captcha": "Get a new picture instead of sending an answer."
+        }
+      },
+      "captcha_no_picture": {
+        "title": "The picture could not be shown",
+        "description": "eufy asks for a captcha before it signs in with **{country}**, but Home Assistant could not show the picture eufy sent. Submit to get another picture. That does not count as a sign-in. Nothing is saved yet, and your current countries stay in use.",
+        "data": {
+          "new_captcha": "Show another picture"
+        },
+        "data_description": {
+          "new_captcha": "Leave this on to get another picture."
+        }
+      },
+      "remove_devices": {
+        "title": "Some devices will be removed",
+        "description": "eufy does not list the devices below under the countries you chose. Submit saves the options, and Home Assistant removes these devices and their entities.\n\nTo keep them, close this dialog: nothing is saved.\n\n{devices}"
+      },
+      "remove_devices_waiting": {
+        "title": "Some devices may be removed",
+        "description": "eufy does not list these devices under the countries you chose that already work. Submit saves the options, and Home Assistant removes these devices and their entities, at once or later. A device stays if eufy lists it under a country that is still waiting.\n\nTo keep them, close this dialog: nothing is saved. If you removed their country earlier, add it again instead.\n\n{devices}"
+      },
+      "try_countries": {
+        "title": "Trying the sign-in countries"
       }
     },
     "error": {
       "remove_failed": "Home Assistant could not save the change, so nothing was removed. Try again.",
-      "invalid_station_host": "That is not the IPv4 address of a device. Enter four numbers separated by dots, as your router shows them for the station; host names and IPv6 addresses do not work."
+      "invalid_station_host": "That is not the IPv4 address of a device. Enter four numbers separated by dots, as your router shows them for the station; host names and IPv6 addresses do not work.",
+      "country_login": "eufy refused the sign-in with {country}. Nothing was saved. Choose another country, or remove it if it is an extra one.",
+      "country_session": "eufy refused to list the devices for {country}. Nothing was saved. Try again later, or choose another country.",
+      "country_no_cluster": "eufy offers no sign-in with {country} for this account. Nothing was saved. Choose another country, or remove it if it is an extra one.",
+      "country_password": "eufy refused the password for {country}. Nothing was saved. If you changed your eufy password, sign in again first (Reconfigure), then try again. Otherwise choose another country. Repeated failed sign-ins lock the account for 24 hours.",
+      "country_in_use_password": "eufy refused the saved password for {country}, which is already in use. Nothing was saved. Sign in again first (Reconfigure) with your current eufy password, then try again. Repeated failed sign-ins lock the account for 24 hours.",
+      "country_in_use_refused": "eufy refused {country}, which is already in use. Nothing was saved. Try again in a few hours. Each try can be a new sign-in, and repeated failed ones lock the account for 24 hours.",
+      "country_no_password": "Home Assistant has no saved password that eufy accepts, so it did not sign in with {country}. Nothing was saved. Sign in again first (Reconfigure), then try again.",
+      "country_code_refused": "eufy refused the code for {country} and ended that sign-in. Nothing was saved. A new code takes two sign-ins, and too few are left now: try again in 6 hours.",
+      "country_sign_ins_spent": "Home Assistant makes at most 3 sign-ins in 6 hours, and the answer to a code or a captcha counts as one. Too few are left, so it did not sign in with {country}. Nothing was saved. Try again in {wait}.",
+      "country_sign_ins_spent_several": "Home Assistant makes at most 3 sign-ins in 6 hours, and the answer to a code or a captcha counts as one. Too few are left, so it did not sign in with {country}. Nothing was saved. Try again in {wait}, or add one new country at a time.",
+      "country_limited": "eufy temporarily refuses requests from this account, so the try with {country} did not finish. Nothing was saved. Try again in {wait}.",
+      "country_session_replaced": "Another app, device or integration signed Home Assistant out of eufy, so the try with {country} did not finish. Nothing was saved. Sign in again first: the repair under Settings > System > Repairs says how.",
+      "country_not_finished": "The try with {country} did not finish: eufy could not be reached or gave no usable answer. Nothing was saved. Check the internet connection and try again.",
+      "verify_code_missing": "Enter the code. Nothing was sent to eufy.",
+      "invalid_verify_code": "eufy did not accept the code. Enter the newest code from eufy's e-mail.",
+      "captcha_missing": "Type the characters from the picture, or turn on Show another picture. Nothing was sent to eufy.",
+      "invalid_captcha": "eufy did not accept the characters. Try again with a new picture.",
+      "picture_failed": "Home Assistant could not get another picture from eufy. Try again.",
+      "new_picture_off": "Submit with Show another picture turned on. Nothing was sent to eufy."
     },
     "abort": {
       "key_override_removed": "{station} goes back to the key eufy serves for it. If it rejects that key, the repair comes back.",
       "key_override_still_stored": "Home Assistant reloaded the eufy account, but {station} still uses the other key: the change was not saved. Check that Home Assistant can write to its configuration folder, then try again.",
-      "key_override_unchecked": "Home Assistant removed the choice for {station}, but the eufy account has not finished loading, so the change could not be checked. Open the options again once it has loaded: the item to go back to eufy's key shows only while a device still uses another key."
+      "key_override_unchecked": "Home Assistant removed the choice for {station}, but the eufy account has not finished loading, so the change could not be checked. Open the options again once it has loaded: the item to go back to eufy's key shows only while a device still uses another key.",
+      "entry_reloaded": "The eufy account was reloaded, unloaded or removed while this dialog was open. This dialog saved nothing. Open the options again."
+    },
+    "progress": {
+      "try_countries": "Trying the sign-in countries with eufy. This can take a minute. Your current countries stay in use.",
+      "new_picture": "Getting another picture from eufy. This does not count as a sign-in."
     }
   },
   "selector": {

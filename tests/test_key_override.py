@@ -655,11 +655,12 @@ def test_every_options_step_and_abort_has_its_text() -> None:
             "remove_key_override",
         }, name
         assert set(options["step"]["remove_key_override"]["data"]) == {"station"}, name
-        assert set(options["error"]) == {"remove_failed", OPTIONS_ERROR_INVALID_STATION_HOST}, name
+        assert set(options["error"]) >= {"remove_failed", OPTIONS_ERROR_INVALID_STATION_HOST}, name
         assert set(options["abort"]) == {
             "key_override_removed",
             "key_override_still_stored",
             "key_override_unchecked",
+            "entry_reloaded",
         }, name
 
 

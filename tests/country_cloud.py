@@ -6,12 +6,13 @@ behind it, so every country's device is a device row of the entry.
 
 from __future__ import annotations
 
+import asyncio
 from contextvars import ContextVar
 from typing import Any, Final
 
 import pytest
 from conftest import SENSOR_SN, add_entry, setup_entry, stamp_product_codes
-from eufy_home_security import CommunicationError, EufySecurity, LoginChallengeError, SessionCache
+from eufy_home_security import CommunicationError, EufySecurity, SessionCache
 from eufy_home_security.cloud import const as cloud_const
 from eufy_home_security.testing import (
     SYNTHETIC,
@@ -35,6 +36,8 @@ from custom_components.eufy_home_security.const import (
 )
 
 CODE: Final = "123456"
+# An answer eufy refuses outright: it ends that sign-in, where a wrong one is asked again.
+REFUSED_CODE: Final = "999999"
 CAPTCHA_ANSWER: Final = "Qz7k"
 PICTURE: Final = "data:image/png;base64,iVBORw0KGgoSYNTHETIC+/w=="
 CH_SENSOR: Final = SENSOR_SN
@@ -57,8 +60,10 @@ class CountryCloud:
     """``cloud`` answering per country. ``answer`` names what a country meets: ``code`` or
     ``captcha`` (a question at each sign-in), ``login`` (HTTP 401), ``body`` (a plain
     refusal) or ``password`` (the password refused), ``session`` (its session is refused), ``code+session``
-    and ``password+session`` (both), ``offline`` (no answer). ``logins``, ``codes`` and
-    ``lists`` hold the country of each sign-in, e-mailed code and device list asked."""
+    and ``password+session`` (both), ``replaced`` (another client took its session over),
+    ``offline`` (no answer). ``logins``, ``codes`` and ``lists`` hold the country of each
+    sign-in, e-mailed code and device list asked. ``picture`` is what a captcha shows. While
+    ``gate`` is an event, each sign-in waits for it."""
 
     def __init__(self, cloud: FakeCloud, station: FakeStation) -> None:
         self.cloud = cloud
@@ -67,6 +72,9 @@ class CountryCloud:
         self.codes: list[str] = []
         self.lists: list[str] = []
         self.pictures = 0
+        self.picture = PICTURE
+        self.captchas: dict[str, str] = {}
+        self.gate: asyncio.Event | None = None
         self.devices = {
             "EE": list(cloud.devices),
             "CH": [camera_device(CH_SENSOR, station_sn=station.serial, channel=1, name="Alps")],
@@ -95,7 +103,9 @@ class CountryCloud:
             return None
         if path == cloud_const.CAPTCHA_PATH:
             self.pictures += 1
-            return {"captcha_id": f"cap-{self.pictures}", "item": PICTURE}
+            country = cloud_const.scope_country(testing_cloud._request_region.get()) or "EE"
+            self.captchas[country] = f"cap-{self.pictures}"
+            return {"captcha_id": self.captchas[country], "item": self.picture}
         if path in _LIST_PATHS:
             country = self.country()
             how = self.answer.get(country, "")
@@ -103,6 +113,9 @@ class CountryCloud:
                 self.lists.append(country)
             if how == "offline":
                 raise CommunicationError("down")
+            if how == "replaced":
+                code = int(cloud_const.CloudCode.SESSION_REPLACED)
+                raise testing_cloud._Refusal(FakeCloud.refusal(401, code, "kicked out"))
             if how.endswith("session"):
                 self.cloud.call_errors = [FakeCloud.refusal(401, 401, "refused")]
             result = await self._real(path, payload)
@@ -117,17 +130,11 @@ class CountryCloud:
         if how == "offline":
             raise CommunicationError("down")
         self.logins.append(country)
+        if self.gate is not None:
+            await self.gate.wait()
         if how in _REFUSALS:
             status, code = _REFUSALS[how]
             raise testing_cloud._Refusal(FakeCloud.refusal(status, code, "no"))
-        if how == "captcha" and payload.get("answer") != CAPTCHA_ANSWER:
-            self.pictures += 1
-            raise LoginChallengeError(
-                "captcha",
-                captcha_id=f"cap-{self.pictures}",
-                captcha_image=PICTURE,
-                code=int(cloud_const.CloudCode.LOGIN_NEED_CAPTCHA),
-            )
         result = {**await self._real(path, payload), "auth_token": f"token-{country}"}
         if how.startswith("code") and not payload.get("verify_code"):
             return {**result, "fa_info": {"info": "use verify code for 2fa", "step": 26052}}
@@ -157,8 +164,19 @@ def install(
     async def send_login(self: Any, identity: Any, wrapped: Any, ab: str, answer: Any) -> Any:
         if answer.get("verify_code") not in (None, "", CODE):
             fake.logins.append(ab)
+            if answer["verify_code"] == REFUSED_CODE:
+                raise FakeCloud.refusal(*_REFUSALS["password"], "no")
             code = int(cloud_const.CloudCode.VERIFY_CODE_ERROR)
             return code, {"code": code, "msg": "wrong code", "data": {}}, {}
+        right = (fake.captchas.get(ab), CAPTCHA_ANSWER)
+        if fake.answer.get(ab) == "captcha" and right != (
+            answer.get("captcha_id"),
+            answer.get("answer"),
+        ):
+            fake.logins.append(ab)
+            wrong = cloud_const.CloudCode.LOGIN_CAPTCHA_ERROR
+            code = int(wrong if answer.get("answer") else cloud_const.CloudCode.LOGIN_NEED_CAPTCHA)
+            return code, {"code": code, "msg": "captcha", "data": {}}, {}
         return await real_login(self, identity, wrapped, ab, answer)
 
     monkeypatch.setattr(testing_cloud._FakeCloudApi, "_send_login", send_login)
@@ -179,6 +197,8 @@ async def set_up_countries(
     data = warm_store(email=SYNTHETIC.email, cloud=fake.cloud, country=countries).data
     assert data is not None
     data["throttle"].pop("logins", None)
+    for scope, session in data["cloud"]["sessions"].items():
+        session["auth_token"] = f"token-{cloud_const.scope_country(scope) or countries[0]}"
     key = runtime.store_key(SYNTHETIC.email)
     hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": data}
     entry = add_entry(hass, options=country_options(*countries))

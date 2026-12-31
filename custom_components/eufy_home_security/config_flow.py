@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import logging
-import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from ipaddress import IPv4Address
 from types import MappingProxyType
@@ -19,7 +18,6 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_EMAIL, CONF_HOST, CONF_NAME, CONF_PASSWORD, UnitOfTime
 from homeassistant.core import callback
@@ -62,6 +60,7 @@ from eufy_home_security.cloud.const import REKEY_CODES, CloudCode, scope_country
 from eufy_home_security.station import MANAGED_ALARM_MAX_DURATION_S
 
 from . import errors, history, runtime
+from .challenge import CAPTCHA_SCHEMA, VERIFY_CODE_SCHEMA, shown_picture
 from .const import (
     CONF_ALARM_TIMEOUT,
     CONF_CAMERA_IMAGE,
@@ -150,7 +149,8 @@ from .const import (
     STEP_VERIFY_CODE,
     CameraImageMode,
 )
-from .country_names import country_name
+from .country_names import by_name, country_name
+from .country_trial import CountryTrialSteps
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -185,53 +185,6 @@ RECONFIGURE_SCHEMA = vol.Schema(
     }
 )
 
-VERIFY_CODE_SCHEMA = vol.Schema(
-    {vol.Required(CONF_VERIFY_CODE): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT))}
-)
-
-# Both optional: the frontend keeps Submit disabled while a required field is empty, and
-# the new-picture switch must submit on its own.
-CAPTCHA_SCHEMA = vol.Schema(
-    {
-        vol.Optional(CONF_CAPTCHA_ANSWER): TextSelector(
-            TextSelectorConfig(type=TextSelectorType.TEXT)
-        ),
-        vol.Optional(CONF_NEW_CAPTCHA, default=False): BooleanSelector(),
-    }
-)
-
-# The only pictures put into the captcha step's markdown description, matched whole
-# after whitespace is removed (base64 wrapped at 76 columns decodes the same).
-_CAPTCHA_IMAGE: Final = re.compile(r"data:image/(png|jpeg|gif);base64,[A-Za-z0-9+/=]+")
-# What a refused picture's log line may name of its data URI prefix.
-_PICTURE_PREFIX: Final = re.compile(r"[A-Za-z0-9/;:+.-]{1,40}")
-_BASE64: Final = re.compile(r"[A-Za-z0-9+/=]*")
-
-
-def _shown_picture(image: str) -> str | None:
-    """``image`` without whitespace when it is a whole image data URI, else None.
-
-    A refused picture is logged at DEBUG by its shape only (length, the data URI prefix
-    when it looks like one, whitespace and characters outside base64), never its content.
-    """
-    compact = "".join(image.split())
-    if _CAPTCHA_IMAGE.fullmatch(compact):
-        return compact
-    head, comma, body = compact.partition(",")
-    if not comma:
-        prefix, body = "none", compact
-    else:
-        prefix = head if _PICTURE_PREFIX.fullmatch(head) else "other"
-    _LOGGER.debug(
-        "eufy's captcha picture is not shown: %d chars, prefix %s, whitespace %s, "
-        "outside base64 %s",
-        len(image),
-        prefix,
-        compact != image,
-        not _BASE64.fullmatch(body),
-    )
-    return None
-
 
 def _whole(unit: UnitOfTime, low: int, high: int) -> NumberSelector:
     """A whole-number box from ``low`` to ``high`` in ``unit``."""
@@ -244,6 +197,21 @@ def _whole(unit: UnitOfTime, low: int, high: int) -> NumberSelector:
 
 # The longest repeated alarm test, in whole seconds (the library's bound).
 MAX_REPEAT_ALARM_TEST_SECONDS = int(MANAGED_ALARM_MAX_DURATION_S)
+
+
+def _extra_countries(stored: Iterable[str] = ()) -> SelectSelector:
+    """The countries by name; a ``stored`` one that Home Assistant does not know shows too."""
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[
+                SelectOptionDict(value=code, label=country_name(code))
+                for code in by_name(COUNTRIES.union(stored))
+            ],
+            multiple=True,
+            mode=SelectSelectorMode.DROPDOWN,
+        )
+    )
+
 
 # The entry's twenty-one options, flat, in form order. Read once at setup, so a change
 # applies on the reload, except the recording length and the sessions per HomeBase.
@@ -301,17 +269,13 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional(CONF_COUNTRY, default=""): CountrySelector(),
         vol.Required(CONF_SESSION_PROBE, default=True): BooleanSelector(),
         vol.Required(CONF_CLOUD_PUSH, default=False): BooleanSelector(),
-        vol.Optional(CONF_EXTRA_COUNTRIES, default=list): SelectSelector(
-            SelectSelectorConfig(
-                options=sorted(COUNTRIES), multiple=True, mode=SelectSelectorMode.DROPDOWN
-            )
-        ),
+        vol.Optional(CONF_EXTRA_COUNTRIES, default=list): _extra_countries(),
         vol.Required(CONF_SCAN_REGIONS, default=False): BooleanSelector(),
         vol.Required(CONF_WEBRTC_STATIONS, default=False): BooleanSelector(),
     }
 )
 # The form's collapsible sections, in form order: each option of OPTIONS_SCHEMA in
-# exactly one, in schema order. All start collapsed.
+# exactly one, in schema order.
 OPTIONS_SECTIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         OPTIONS_SECTION_DETECTIONS: (
@@ -342,24 +306,27 @@ OPTIONS_SECTIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 )
 
 
-def _options_form_schema() -> vol.Schema:
-    """OPTIONS_SCHEMA grouped into OPTIONS_SECTIONS.
+def _options_form_schema(stored: Mapping[str, Any], *, refused: bool) -> vol.Schema:
+    """OPTIONS_SCHEMA grouped into OPTIONS_SECTIONS, all collapsed; once countries were
+    ``refused``, the two sections that hold them are open.
 
     A section marker has no default: the frontend fills a section that has one from
     that default and never reads its fields' saved values.
     """
     fields = {str(marker): (marker, selector) for marker, selector in OPTIONS_SCHEMA.schema.items()}
+    marker, _ = fields[CONF_EXTRA_COUNTRIES]
+    fields[CONF_EXTRA_COUNTRIES] = (marker, _extra_countries(stored.get(CONF_EXTRA_COUNTRIES, ())))
+    opened = {OPTIONS_SECTION_EUFY_ACCOUNT, OPTIONS_SECTION_MORE_COUNTRIES} if refused else set()
     return vol.Schema(
         {
             vol.Required(name): section(
-                vol.Schema(dict(fields[key] for key in keys)), {"collapsed": True}
+                vol.Schema(dict(fields[key] for key in keys)), {"collapsed": name not in opened}
             )
             for name, keys in OPTIONS_SECTIONS.items()
         }
     )
 
 
-OPTIONS_FORM_SCHEMA = _options_form_schema()
 # Options applied to the running entry without a reload: the recording length is read
 # at each record action.
 _LIVE_OPTIONS = frozenset({CONF_STATION_SESSIONS, CONF_RECORD_LENGTH})
@@ -1312,7 +1279,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
         image = self._pending.captcha_image if self._pending is not None else ""
         placeholders = self._challenge_placeholders()
         step_id = STEP_CAPTCHA_NO_PICTURE
-        if (shown := _shown_picture(image)) is not None:
+        if (shown := shown_picture(image)) is not None:
             step_id = STEP_CAPTCHA
             placeholders["captcha_image"] = shown
         return self.async_show_form(
@@ -1387,7 +1354,7 @@ class EufyHomeSecurityConfigFlow(ConfigFlow, domain=DOMAIN):
             await self._async_set_up_again(unloaded)
 
 
-class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
+class EufyHomeSecurityOptionsFlow(CountryTrialSteps):
     """The entry's twenty-one options, in nine collapsible sections, stored flat, a fixed
     address per station, and the removal of a station's key override.
 
@@ -1429,7 +1396,8 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
         for cannot persist anything else into the entry's options. The selectors
         have already refused a duration outside its range.
         """
-        if user_input is None and not self._menu_shown and len(self._menu_options()) > 1:
+        menu_first = not self._menu_shown and self._refused is None
+        if user_input is None and menu_first and len(self._menu_options()) > 1:
             return await self.async_step_menu()
         if user_input is not None:
             flat: dict[str, Any] = {
@@ -1464,30 +1432,44 @@ class EufyHomeSecurityOptionsFlow(OptionsFlowWithReload):
                 CONF_SCAN_REGIONS: bool(flat[CONF_SCAN_REGIONS]),
                 CONF_WEBRTC_STATIONS: bool(flat[CONF_WEBRTC_STATIONS]),
             }
-            if CONF_STATION_HOSTS in self.config_entry.options:
-                data[CONF_STATION_HOSTS] = self.config_entry.options[CONF_STATION_HOSTS]
-            if self._login_country_changed(data):
-                # The reload below logs in with the new country and lists every scope.
-                runtime.request_rescan_at_setup(self.hass, self.config_entry.entry_id)
-            self._async_apply_live_options(data)
-            return self.async_create_entry(data=data)
+            loaded = self.config_entry.state is ConfigEntryState.LOADED
+            if loaded and self._login_country_changed(data):
+                return await self._async_start_trial(data)
+            return self._save_options(data)
         stored = {CONF_COUNTRY: self.hass.config.country, **self.config_entry.options}
+        form_errors: dict[str, str] = {}
+        refusal: dict[str, str] = {}
+        if self._refused is not None:
+            stored, form_errors["base"], refusal = self._refused
         return self.async_show_form(
             step_id=OPTIONS_STEP_INIT,
             data_schema=self.add_suggested_values_to_schema(
-                OPTIONS_FORM_SCHEMA,
+                _options_form_schema(stored, refused=self._refused is not None),
                 {
                     name: {key: stored[key] for key in keys if key in stored}
                     for name, keys in OPTIONS_SECTIONS.items()
                 },
             ),
+            errors=form_errors,
             description_placeholders={
+                **refusal,
                 **_camera_image_placeholders(),
                 **_session_placeholders(),
                 "history_path": str(history.history_dir(self.hass)),
                 "max_repeat_seconds": str(MAX_REPEAT_ALARM_TEST_SECONDS),
             },
         )
+
+    def _save_options(self, entered: dict[str, Any]) -> ConfigFlowResult:
+        """Save ``entered`` beside the station addresses stored now."""
+        data = dict(entered)
+        if CONF_STATION_HOSTS in self.config_entry.options:
+            data[CONF_STATION_HOSTS] = self.config_entry.options[CONF_STATION_HOSTS]
+        if self._login_country_changed(data):
+            # The reload below asks every scope for its devices.
+            runtime.request_rescan_at_setup(self.hass, self.config_entry.entry_id)
+        self._async_apply_live_options(data)
+        return self.async_create_entry(data=data)
 
     def _login_country_changed(self, data: Mapping[str, Any]) -> bool:
         """Whether ``data`` logs in with other countries than the stored options.

@@ -148,8 +148,8 @@ location /api/hls/ {
   invitation from the repair; share devices added later again.
 - eufy allows only a few sign-ins per account per day and locks the account for 24 hours
   after repeated failures. Home Assistant signs in at setup, on re-authentication,
-  **Reconfigure** and the ended-session repair's **Fix**, and after a change of the
-  sign-in countries (Home Assistant's own country too, while the sign-in country option
+  **Reconfigure** and the ended-session repair's **Fix**, and when you choose a new
+  sign-in country (Home Assistant's own country too, while the sign-in country option
   is empty). By itself it signs in only when the saved session of a eufy region it uses
   has run out or eufy no longer accepts it (at a start, the hourly refresh, the session
   check, or a command or card action that needs eufy, such as a station's or a lock's
@@ -191,12 +191,30 @@ location /api/hls/ {
 - Extra countries are experimental: each is a separate sign-in to the same account and
   can end Home Assistant's eufy session or the eufy app's. Use them only for a shared
   home that is otherwise missing; remove them if the account keeps being signed out.
-- Changing either option reloads the integration, signs in once more with each new
-  country and asks eufy once for the devices.
-- Until eufy serves a new country, the countries before the change stay in use with their
-  devices. A [repair](troubleshooting.md#repair-country-waiting) names the country that
-  waits and the reason. A country you removed is not signed in to again meanwhile: once its
-  session ends, its devices work locally only.
+- While the account is loaded, the options dialog tries a new country before it saves
+  anything. That takes one sign-in per new country, or two when eufy asks for a code or a
+  captcha, which you answer in the dialog. Home Assistant makes at most 3 sign-ins in 6
+  hours, so add two new countries one at a time. When too few are left, nothing is saved
+  and the dialog says when to try again.
+- When eufy does not serve the country, nothing is saved and the dialog names the reason.
+  The countries in use and their devices are not affected.
+- When eufy answers for every country you chose, the dialog first names the devices that
+  would leave Home Assistant. For a change without a new country the dialog never signs
+  in: when a country needs a new sign-in or eufy does not answer, the change is saved
+  without naming them.
+- While a country you keep still waits, the dialog also names the devices of a country you
+  remove. They can leave right after the save, or stay until eufy serves the country that
+  waits. A device that eufy lists there stays.
+- Removing a country or changing the order can be saved whatever eufy answers, while at
+  least one country you keep is in use. When you keep only a country that eufy does not
+  serve yet, the dialog tries it first. A saved change reloads the integration and asks
+  eufy once for the devices; the countries just tried need no second sign-in.
+- A country can still wait after a change that was not tried: a change of Home Assistant's
+  own country while the option is empty, or options saved while the account was not
+  loaded. The countries before the change then stay in use with their devices. A
+  [repair](troubleshooting.md#repair-country-waiting) names the country that waits and the
+  reason. A country you removed is not signed in to again meanwhile: once its session
+  ends, its devices work locally only.
 - Every request also carries Home Assistant's time zone, as the eufy app sends the
   phone's.
 

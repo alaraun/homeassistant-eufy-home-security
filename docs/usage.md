@@ -22,10 +22,10 @@ sit in nine collapsible sections.
 | | Recording length (seconds) | 30 | 5–300. Length of a **Record clip** action that names no duration |
 | Event history | Event history (days) | 7 | 0–365. Days of camera images and videos kept in the media folder; 0 keeps none |
 | | Save event videos | Off | Copies each HomeBase recording from then on into the event history; see [Event videos](#event-videos) |
-| eufy account | eufy sign-in country | Home Assistant's country | The country your eufy app signs in with; eufy lists a device only under the country it was set up or shared under. A change asks eufy once more for the devices. See [network.md](network.md#eufy-sign-in-country) |
+| eufy account | eufy sign-in country | Home Assistant's country | The country your eufy app signs in with; eufy lists a device only under the country it was set up or shared under. A new country is tried with eufy before it is saved. See [network.md](network.md#eufy-sign-in-country) |
 | | Check the eufy session every 6 hours | On | One cloud read with the saved session that notices when another client ended Home Assistant's session; skipped while that session has run out, a sign-in only when eufy answers it as expired. A changed device list reloads the account, once per change |
 | | Cloud push for detections | Off | Receives eufy's push messages; needed for detections of a standalone camera or a HomeBase 2. See [Cloud push](#cloud-push) |
-| Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
+| Extra countries (experimental) | Extra eufy sign-in countries | None | The country of each account that shared a home with this one, when it differs; one more sign-in each. A new country is tried with eufy before it is saved. Experimental: can end Home Assistant's or the eufy app's session. See [network.md](network.md#eufy-sign-in-country) |
 | | Look for devices under every sign-in country on each refresh | Off | Every device list asks every sign-in country, also one that listed no devices; may cost a sign-in. See [network.md](network.md#eufy-regions) |
 | WebRTC stations | Stations and live view over WebRTC | Off | Adds each station, camera, doorbell or lock the eufy app reaches only over WebRTC (HomeBase Professional S1, NVR, a eufyCam S4 on its own) with its devices: guard mode, settings, storage and events, and live view, one camera per station at a time; a Smart Lock E38 or S4 Max on its own locks over eufy's MQTT broker without it. Also the live view of a camera the eufy app streams over WebRTC behind a HomeBase 3 or HomeBase Mini, not authenticated and only partly encrypted ([below](#live-view-over-webrtc-behind-a-homebase)); users got a picture from a T8215 and a T8223. Users report a HomeBase Professional S1 working, live view included; what is still experimental is listed under [WebRTC stations](#webrtc-stations) |
 
@@ -1128,10 +1128,12 @@ hardware.
   panel, battery, signal, camera and buttons.
 - It is reached on demand when its model is on the eufy app's on-demand list (such as
   the T8170, the SoloCam C20 or a 4G Starlight Camera) or is marked as a battery device
-  (such as the Solar Wall Light Cam S120 or most battery doorbells). Other models keep a
-  connection: models not marked as battery devices, such as the wired doorbells, the
-  Wall Light Cam S100 or the eufyCam C31, and battery models without bundled settings,
-  such as the Battery Doorbell 8212. A camera or doorbell the eufy app reaches only over
+  (such as the Solar Wall Light Cam S120 or most battery doorbells). A camera or doorbell
+  without bundled settings is reached on demand when the eufy app files its model under
+  battery cameras, or when eufy's cloud lists both a battery level and a charging source
+  for it. The second can differ between two units of one model, such as the Battery
+  Doorbell 8212. Other models keep a connection, such as the wired doorbells, the Wall
+  Light Cam S100 or the eufyCam C31. A camera or doorbell the eufy app reaches only over
   WebRTC (such as the SoloCam E50 or eufyCam E52) is served as in [WebRTC
   stations](#webrtc-stations). Which locks on their own are reached on demand is listed
   under [Locks](#locks). The points below are for one reached on demand.
