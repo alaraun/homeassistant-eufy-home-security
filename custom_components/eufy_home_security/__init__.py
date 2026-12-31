@@ -561,6 +561,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyConfigEntry) -> bool
         camera_image=camera_image_mode(entry.options.get(CONF_CAMERA_IMAGE)),
         refresh_keyframe=refresh_keyframe,
         yield_media=stream_manager.async_yield_media,
+        slot_view=stream_manager.slot_view,
         cache=cache,
         history=event_history,
         push_image=eufy.async_push_image,

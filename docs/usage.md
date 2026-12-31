@@ -698,9 +698,14 @@ wake costs battery), and the choice works like this:
   T8170 starts at 1280×720 and reaches 2880×1616 over about 8 s); Home Assistant waits
   for the full size, so the picture arrives about 17 s after the detection on a
   T8170, from one wake.
-- The event thumbnail is shown only when it belongs to that detection; if the camera
-  has not written it yet, it is fetched once more about 20 s later, else the previous
-  image stays.
+- The event thumbnail is shown only when it belongs to that detection. If the camera
+  has not written it yet, it is fetched again about 20 s later. A mains-powered camera
+  is asked a third time, about 70 s after the detection; a battery camera is not, since
+  each try wakes it. A battery model counts as one on a power cable too, and a model
+  that Home Assistant does not know to be mains-powered keeps two tries. With no
+  thumbnail by then the previous image stays.
+- The first two tries end a running live view of the camera. The third is left out
+  while one is open.
 - If the live picture fails, the event thumbnail is shown instead (Thumbnail, then HD).
 - The two push messages of one detection take one live picture and one thumbnail.
 
