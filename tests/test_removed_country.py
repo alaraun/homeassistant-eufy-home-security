@@ -3,6 +3,7 @@ and the dialogs say once its session or the saved password is gone."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -94,6 +95,11 @@ async def _end_session(entry: ConfigEntry[Any], scope: str) -> None:
     await cache.async_save()
 
 
+def _expire_session(entry: ConfigEntry[Any], scope: str) -> None:
+    """The session of ``scope`` that the running client holds is past its expiry."""
+    entry.runtime_data.eufy.cache.cloud_sessions()[scope]["expires_at"] = time.time() - 1
+
+
 async def _unload(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -163,6 +169,61 @@ async def test_a_session_that_ends_later_changes_the_text_and_keeps_an_ignore(
     issue = _notice(hass)
     assert (issue.issue_id, issue.dismissed_version is not None) == (issue_id, True)
     assert (countries.logins, countries.codes, countries.lists) == ([], [], [])
+    await _unload(hass, entry)
+
+
+async def test_a_session_past_its_expiry_has_ended_at_the_next_check(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    """The library asks for no list on it, so none is fetched, and still calls it usable."""
+    entry = await set_up_countries(hass, hass_storage, countries, "EE")
+    countries.answer["CH"] = "login"
+    await change_countries(hass, entry, "CH")
+    eufy = entry.runtime_data.eufy
+    _expire_session(entry, "eu")
+    countries.forget_calls()
+    await eufy.async_refresh_cloud_state()
+    await hass.async_block_till_done()
+    assert (countries.logins, countries.lists) == ([], [])
+    region = (await eufy.async_cloud_status()).regions["eu"]
+    assert (region.session_state, region.in_use) == (SessionState.USABLE, False)
+    assert _said(hass) == _WORKS
+
+    await advance_to_poll(hass, waiting_countries.CHECK_INTERVAL.total_seconds() + 1)
+
+    assert "no valid sign-in is left for Estonia, " in _said(hass)
+    assert _said(hass, "going_back") == ""
+    assert (countries.logins, countries.codes, countries.lists) == ([], [], [])
+    await _unload(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("expired", "asked"), [("eu:DE", ["EE"]), ("eu", ["EE", "DE"])], ids=["removed", "kept"]
+)
+async def test_past_its_expiry_only_the_session_of_a_removed_country_has_ended(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    countries: CountryCloud,
+    expired: str,
+    asked: list[str],
+) -> None:
+    """A country the options name gets its lists on that session until eufy refuses it."""
+    entry = await set_up_countries(hass, hass_storage, countries, "EE", "DE")
+    countries.answer["CH"] = "login"
+    await change_countries(hass, entry, "EE", "CH")
+    assert _said(hass) == _WORKS
+    _expire_session(entry, expired)
+    countries.forget_calls()
+
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    await hass.async_block_till_done()
+
+    assert (countries.logins, countries.lists) == ([], asked)
+    if expired == "eu":
+        assert _said(hass) == _WORKS
+    else:
+        assert "no valid sign-in is left for Germany, " in _said(hass)
+    assert DE_SENSOR in device_rows(hass, entry)
     await _unload(hass, entry)
 
 
@@ -237,7 +298,10 @@ async def test_a_removed_country_no_listed_device_is_under_loses_nothing(
     eufy = entry.runtime_data.eufy
     status = await eufy.async_cloud_status()
     assert runtime.ended_countries(eufy, "CH", status) == []
-    object.__setattr__(status.regions["eu"], "session_state", SessionState.ENDED)
+    countries.answer["EE"] = "session"
+    await eufy.async_refresh_cloud_state()
+    status = await eufy.async_cloud_status()
+    assert status.regions["eu"].session_state is SessionState.ENDED
     assert runtime.ended_countries(eufy, "CH", status) == ["EE"]
     assert not runtime.listed_countries_signed_in(eufy, status)
     monkeypatch.setattr(

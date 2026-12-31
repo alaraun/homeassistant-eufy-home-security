@@ -462,12 +462,14 @@ def ended_countries(
     eufy: EufySecurity, countries: str | list[str], status: CloudStatus
 ) -> list[str]:
     """The :func:`removed_countries` whose devices get nothing new from the cloud any more:
-    their session has ended. One that no listed device is under loses nothing."""
+    no device list is asked there once their session has ended or expired. An expired one that
+    the client holds still has the state ``USABLE``. A country that no listed device is under
+    loses nothing."""
     listed = {device.region for device in eufy.listed_devices.values()}
     return [
         code
         for scope, code in removed_countries(eufy, countries, status).items()
-        if scope in listed and status.regions[scope].session_state is not SessionState.USABLE
+        if scope in listed and not status.regions[scope].in_use
     ]
 
 
