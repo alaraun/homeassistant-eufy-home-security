@@ -474,11 +474,11 @@ def ended_countries(
 
 
 def listed_countries_signed_in(eufy: EufySecurity, status: CloudStatus) -> bool:
-    """Whether every country in use with a listed device has a session, so that its devices get
-    their cloud data."""
+    """Whether every country in use with a listed device has a session and is asked for its
+    list, so that its devices get their cloud data."""
     listed = {device.region for device in eufy.listed_devices.values()}
     return all(
-        region.session_state is SessionState.USABLE
+        region.in_use and region.session_state is SessionState.USABLE
         for scope, region in status.regions.items()
         if scope in listed
     )

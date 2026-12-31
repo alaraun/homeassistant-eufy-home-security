@@ -22,8 +22,8 @@ VERIFY_CODE_SCHEMA = vol.Schema(
     {vol.Required(CONF_VERIFY_CODE): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT))}
 )
 
-# Both optional: the frontend keeps Submit disabled while a required field is empty, and
-# the new-picture switch must submit on its own.
+# Both optional: the frontend refuses a submit while a required field is empty, and the
+# new-picture switch must submit on its own.
 CAPTCHA_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_CAPTCHA_ANSWER): TextSelector(
@@ -32,6 +32,7 @@ CAPTCHA_SCHEMA = vol.Schema(
         vol.Optional(CONF_NEW_CAPTCHA, default=False): BooleanSelector(),
     }
 )
+NO_PICTURE_SCHEMA = vol.Schema({vol.Optional(CONF_NEW_CAPTCHA, default=True): BooleanSelector()})
 
 # The only pictures put into the captcha step's markdown description, matched whole
 # after whitespace is removed (base64 wrapped at 76 columns decodes the same).

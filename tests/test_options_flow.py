@@ -16,6 +16,7 @@ import pytest
 from conftest import (
     configure_options,
     open_options_form,
+    past_progress,
     set_up_warm,
 )
 from eufy_home_security import (
@@ -91,7 +92,7 @@ async def _submit_options(
     """Submit the whole options form and wait out the reload it schedules."""
     result = await _open_options(hass, entry)
     result = await configure_options(hass, result["flow_id"], user_input)
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (await past_progress(hass, result))["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
 
 

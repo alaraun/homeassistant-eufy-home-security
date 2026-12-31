@@ -207,7 +207,8 @@ async def test_past_its_expiry_only_the_session_of_a_removed_country_has_ended(
     expired: str,
     asked: list[str],
 ) -> None:
-    """A country the options name gets its lists on that session until eufy refuses it."""
+    """While the login country is unchanged, a country the options name gets its lists on that
+    session until eufy refuses it."""
     entry = await set_up_countries(hass, hass_storage, countries, "EE", "DE")
     countries.answer["CH"] = "login"
     await change_countries(hass, entry, "EE", "CH")
@@ -224,6 +225,26 @@ async def test_past_its_expiry_only_the_session_of_a_removed_country_has_ended(
     else:
         assert "no valid sign-in is left for Germany, " in _said(hass)
     assert DE_SENSOR in device_rows(hass, entry)
+    await _unload(hass, entry)
+
+
+async def test_a_kept_country_no_list_asks_is_not_said_to_work_as_before(
+    hass: HomeAssistant, hass_storage: dict[str, Any], countries: CountryCloud
+) -> None:
+    """With the login country changed, the library asks a kept country past its expiry for no
+    list until the next setup signs in to it."""
+    entry = await set_up_countries(hass, hass_storage, countries, "EE", "DE")
+    countries.answer["CH"] = "login"
+    await change_countries(hass, entry, "CH", "DE")
+    assert _said(hass) == _WORKS
+    _expire_session(entry, "eu:DE")
+    countries.forget_calls()
+
+    await entry.runtime_data.eufy.async_refresh_cloud_state()
+    await hass.async_block_till_done()
+
+    assert (countries.logins, countries.lists) == ([], ["EE"])
+    assert _said(hass) == _IN_USE
     await _unload(hass, entry)
 
 

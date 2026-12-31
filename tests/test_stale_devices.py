@@ -18,6 +18,7 @@ from conftest import (
     configure_options,
     entity_id_for,
     open_options_form,
+    past_progress,
     set_up_warm,
     setup_entry,
 )
@@ -122,7 +123,8 @@ async def test_a_removed_sign_in_country_takes_its_devices_and_entities(
     assert ch_entities
 
     result = await open_options_form(hass, entry)
-    await configure_options(hass, result["flow_id"], {CONF_EXTRA_COUNTRIES: []})
+    result = await configure_options(hass, result["flow_id"], {CONF_EXTRA_COUNTRIES: []})
+    await past_progress(hass, result)
     await hass.async_block_till_done()
 
     assert entry.options[CONF_EXTRA_COUNTRIES] == []
@@ -148,7 +150,8 @@ async def test_a_removed_country_goes_also_when_eufy_refuses_the_new_list(
     fake_cloud.call_errors = [CommunicationError("unreachable")]
 
     result = await open_options_form(hass, entry)
-    await configure_options(hass, result["flow_id"], {CONF_EXTRA_COUNTRIES: []})
+    result = await configure_options(hass, result["flow_id"], {CONF_EXTRA_COUNTRIES: []})
+    await past_progress(hass, result)
     await hass.async_block_till_done()
 
     assert not fake_cloud.call_errors, "the rescan never met the cloud failure"

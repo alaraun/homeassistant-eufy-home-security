@@ -5,7 +5,8 @@ Home Assistant names countries only in the frontend, from the browser's CLDR dat
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 from typing import Final
 
@@ -267,3 +268,13 @@ COUNTRY_NAMES: Final[Mapping[str, str]] = MappingProxyType(
 def country_name(code: str) -> str:
     """The name of an ISO 3166-1 alpha-2 ``code``; the code itself when it is none."""
     return COUNTRY_NAMES.get(code, code)
+
+
+def by_name(codes: Iterable[str]) -> list[str]:
+    """``codes`` sorted by country name, an accented letter as the plain one."""
+    return sorted(
+        codes,
+        key=lambda code: unicodedata.normalize("NFKD", country_name(code)).encode(
+            "ascii", "ignore"
+        ),
+    )

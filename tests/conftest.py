@@ -582,6 +582,14 @@ async def configure_options(
     )
 
 
+async def past_progress(hass: HomeAssistant, result: ConfigFlowResult) -> ConfigFlowResult:
+    """What the options dialog shows once its progress step is over."""
+    if result["type"] is FlowResultType.SHOW_PROGRESS:
+        await hass.async_block_till_done()
+        result = await hass.config_entries.options.async_configure(result["flow_id"])
+    return result
+
+
 async def open_options_form(hass: HomeAssistant, entry: MockConfigEntry) -> ConfigFlowResult:
     """Open the entry's options on their form, through the menu when they open on one."""
     result = await hass.config_entries.options.async_init(entry.entry_id)
