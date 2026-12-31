@@ -168,6 +168,7 @@ from eufy_home_security import (
     SecurityEvent,
     Station,
     StillFormat,
+    StillNotWrittenError,
     UnsupportedConnInitError,
     UnsupportedError,
     VideoCodec,
@@ -512,9 +513,6 @@ _STANDALONE_LIVE_JOB: Final = "standalone_live"
 # The jobs that run in the WebRTC lane where the camera streams on a WebRTC live call; a
 # standalone camera's detection picture (_STANDALONE_LIVE_JOB) does not.
 _LIVE_IMAGE_JOBS: Final = frozenset({_LIVE_JOB, _CAPTURE_JOB})
-# The library's RecordNotFoundError text for a standalone still the camera has not
-# written yet (retry later), as against one a later detection replaced (give up).
-_STILL_NOT_WRITTEN: Final = "not written yet"
 
 
 class SnapshotManager:
@@ -1990,10 +1988,10 @@ class SnapshotManager:
         try:
             async with asyncio.timeout(REFRESH_THUMBNAIL_TIMEOUT_SECONDS):
                 image = await station.async_event_image(event, ImageSource.THUMBNAIL)
-        except RecordNotFoundError as err:
-            if _STILL_NOT_WRITTEN in str(err):
-                self._retry_standalone_image(station, camera, device_sn, "not written yet", start)
-                return
+        except StillNotWrittenError:
+            self._retry_standalone_image(station, camera, device_sn, "not written yet", start)
+            return
+        except RecordNotFoundError:
             _LOGGER.debug(
                 "Standalone event image of %s: no still of this detection, gave up, keeping"
                 " the image, in %.1f s",
