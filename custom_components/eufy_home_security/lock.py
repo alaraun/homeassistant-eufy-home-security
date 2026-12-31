@@ -42,6 +42,13 @@ States map as the library's guide suggests: passage mode shows unlocked, privacy
 locked, a bolt stopped between its positions or a reported fault jammed; initial,
 uncalibrated, calibrating and unknown show unknown, as does a lock that has reported
 nothing yet. The library's state name and the reported raw value are attributes.
+
+``changed_by`` is who last operated the lock: the name from an authenticated lock or
+unlock push the library accepted, else that push's method. It is set only when the
+library's ``LockStateChanged`` with source ``push`` arrives, so a late push the library
+dropped does not replace it. A report that only repeats the state leaves it. Any change
+of state without such a push clears it, an unauthenticated message included, so an old
+name never stands beside a newer state. An unauthenticated message never sets it.
 """
 
 from __future__ import annotations
@@ -60,6 +67,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.util.signal_type import SignalType
 
 from eufy_home_security import (
     DeviceOnlineChanged,
@@ -67,12 +75,14 @@ from eufy_home_security import (
     LockReading,
     LockState,
     LockStateChanged,
+    LockStateSource,
     MqttConnectionChanged,
+    SecurityEvent,
     UnsupportedError,
     entity_unique_id,
 )
 
-from . import detections, errors
+from . import detections, errors, lock_ops
 from .const import (
     ATTR_LOCK_STATE,
     ATTR_RAW_VALUE,
@@ -147,9 +157,15 @@ class _EufyLockBase(LockEntity):
     _serial: str
     # The running lock or unlock of this lock: one at a time.
     _command: asyncio.Task[_Outcome] | None = None
+    # The lock or unlock push just dispatched, applied only if the library then accepts it.
+    _pending_operation: SecurityEvent | None = None
 
     @property
     def _entry(self) -> EufyConfigEntry:
+        raise NotImplementedError
+
+    def _operation_signal(self) -> SignalType[SecurityEvent]:
+        """The dispatcher signal of this lock's lock and unlock pushes."""
         raise NotImplementedError
 
     def _failed(self, err: _Failure) -> HomeAssistantError:
@@ -225,6 +241,13 @@ class _EufyLockBase(LockEntity):
                 self._async_on_online,
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                self._operation_signal(),
+                self._async_on_lock_operation,
+            )
+        )
 
     @callback
     def _async_on_online(self, event: DeviceOnlineChanged) -> None:
@@ -233,10 +256,31 @@ class _EufyLockBase(LockEntity):
         self.async_write_ha_state()
 
     @callback
+    def _async_on_lock_operation(self, event: SecurityEvent) -> None:
+        """Remember a lock or unlock push until the library's state change says it was taken."""
+        if lock_ops.is_lock_operation(event):
+            self._pending_operation = event
+
+    @callback
     def _async_on_lock_state(self, event: LockStateChanged) -> None:
         """Show the reading the library took, also one repeating the state (another source
-        or raw value); ``EufySecurity.lock_state`` already holds it."""
-        del event
+        or raw value); ``EufySecurity.lock_state`` already holds it.
+
+        ``changed_by`` follows an accepted authenticated push. A report that only repeats
+        the state leaves it. Any change of state without such a push clears it, an
+        unauthenticated message included; an unauthenticated message never sets it.
+        """
+        pending = self._pending_operation
+        self._pending_operation = None
+        if (
+            event.source is LockStateSource.PUSH
+            and pending is not None
+            and pending.authenticated
+            and pending.event_type == event.event_type
+        ):
+            self._attr_changed_by = lock_ops.changed_by(pending)
+        elif event.changed:
+            self._attr_changed_by = None
         self.async_write_ha_state()
 
     @override
@@ -316,6 +360,10 @@ class EufyLock(EufyPushAvailability, EufyDeviceEntity, _EufyLockBase):
         return self.coordinator.config_entry
 
     @override
+    def _operation_signal(self) -> SignalType[SecurityEvent]:
+        return detections.device_signal(self._entry.entry_id, self._serial)
+
+    @override
     def _failed(self, err: _Failure) -> HomeAssistantError:
         """The translated error for ``err``; a message naming the station names this lock
         with its device's name, never a serial."""
@@ -361,6 +409,10 @@ class EufyStationLessLock(_EufyLockBase):
     @override
     def _entry(self) -> EufyConfigEntry:
         return self._config_entry
+
+    @override
+    def _operation_signal(self) -> SignalType[SecurityEvent]:
+        return detections.lock_operation_signal(self._entry.entry_id, self._serial)
 
     @override
     async def async_added_to_hass(self) -> None:

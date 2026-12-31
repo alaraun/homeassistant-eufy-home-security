@@ -30,6 +30,10 @@ event fires only from an authenticated push, naming the mode in force.
 **The doorbell ring.** A device the library says rings (``Capability.DOORBELL_RING``:
 a doorbell, a video smart lock) also gets a ring event, fired from its doorbell
 press, beside its detection event. A camera's press goes to the fallback bus event.
+
+**The lock operation.** Each lock gets a Lock operation event, fired locked or
+unlocked from its lock or unlock push, carrying who operated it, the method when
+the library names one, and whether the push was authenticated (``lock_ops.py``).
 """
 
 from __future__ import annotations
@@ -43,7 +47,9 @@ from homeassistant.components.event import (
     EventEntityDescription,
 )
 from homeassistant.components.event.const import DoorbellEventType
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -53,24 +59,30 @@ from eufy_home_security import (
     AlarmPhase,
     DetectedEventsCounted,
     DetectionType,
+    DeviceOnlineChanged,
     MotionActivity,
     PushMessageType,
     RecordedEventsCounted,
     SecurityEvent,
+    entity_unique_id,
 )
 from eufy_home_security.devices import Support
 
-from . import detections
+from . import detections, lock_ops
 from .const import (
     ALARM_EVENT_KEY,
     ARMING_EVENT_KEY,
     ATTR_AUTHENTICATED,
     ATTR_CHANGED_BY,
+    ATTR_LOCK_SOURCE,
+    ATTR_PERSON_NAME,
     ATTR_STOP_SOURCE,
     ATTR_TRIGGERED_AT,
     DETECTED_EVENTS_COUNTED_EVENT_KEY,
     DETECTION_EVENT_KEY,
+    DOMAIN,
     DOORBELL_EVENT_KEY,
+    LOCK_OPERATION_EVENT_KEY,
     MOTION_ACTIVITY_EVENT_KEY,
     RECORDED_EVENTS_COUNTED_EVENT_KEY,
 )
@@ -80,7 +92,9 @@ from .entity import (
     EufyPushAvailability,
     EufyStationEntity,
     async_add_when_reported,
+    async_free_entities,
     device_field_reported,
+    listed_offline,
 )
 
 if TYPE_CHECKING:
@@ -97,8 +111,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add each station's alarm and arming events, then its devices' detection, activity
-    and ring events."""
-    del hass  # the coordinators carry everything this platform needs
+    and ring events, each lock's operation event, and one for each lock no station
+    serves."""
     entities: list[EventEntity] = []
     for coordinator in entry.runtime_data.coordinators.values():
         entities.append(EufyAlarmEvent(coordinator))
@@ -126,6 +140,20 @@ async def async_setup_entry(
                 entities.append(EufyMotionActivityEvent(coordinator, device_sn))
             if detections.has_doorbell_entity(device_sn, device.product_code):
                 entities.append(EufyDoorbellEvent(coordinator, device_sn))
+            if detections.has_lock(device_sn, device.product_code):
+                entities.append(EufyLockOperationEvent(coordinator, device_sn))
+    entities.extend(
+        async_free_entities(
+            hass,
+            entry,
+            async_add_entities,
+            Platform.EVENT,
+            [
+                (serial, EufyStationLessLockOperationEvent(entry, serial))
+                for serial in entry.runtime_data.mqtt_locks
+            ],
+        )
+    )
     async_add_entities(entities)
 
     for coordinator in entry.runtime_data.coordinators.values():
@@ -466,4 +494,130 @@ class EufyArmingEvent(_EufyStationEvent):
         if source is not None:
             attributes[ATTR_CHANGED_BY] = detections.ARMING_SOURCE_LABELS[source]
         self._trigger_event(detections.ARMING_EVENT_TYPES[state], attributes)
+        self.async_write_ha_state()
+
+
+def _lock_operation_attributes(event: SecurityEvent) -> dict[str, str | bool]:
+    """The allow-listed attributes of one lock operation."""
+    attributes: dict[str, str | bool] = {ATTR_AUTHENTICATED: event.authenticated}
+    when = detections.triggered_at(event)
+    if when is not None:
+        attributes[ATTR_TRIGGERED_AT] = when
+    source = lock_ops.lock_source(event)
+    if source is not None:
+        attributes[ATTR_LOCK_SOURCE] = source
+    name = lock_ops.lock_user_name(event)
+    if name is not None:
+        attributes[ATTR_PERSON_NAME] = name
+    return attributes
+
+
+class EufyLockOperationEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity):
+    """A lock's lock or unlock, fired once per push, with who operated it.
+
+    Unavailable with the lock while eufy lists a lock reached on demand as offline.
+    """
+
+    entity_description = EventEntityDescription(
+        key=LOCK_OPERATION_EVENT_KEY,
+        translation_key=LOCK_OPERATION_EVENT_KEY,
+        event_types=[lock_ops.ACTION_LOCKED, lock_ops.ACTION_UNLOCKED],
+    )
+
+    def __init__(self, coordinator: StationCoordinator, device_sn: str) -> None:
+        super().__init__(
+            coordinator,
+            None if device_sn == coordinator.station.serial else device_sn,
+            LOCK_OPERATION_EVENT_KEY,
+        )
+        self._serial = device_sn
+
+    @property
+    @override
+    def available(self) -> bool:
+        return super().available and not listed_offline(self.coordinator.config_entry, self._serial)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.device_signal(self.coordinator.config_entry.entry_id, self._serial),
+                self._async_on_security_event,
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_online_signal(self.coordinator.config_entry.entry_id, self._serial),
+                self._async_on_online,
+            )
+        )
+
+    @callback
+    def _async_on_online(self, event: DeviceOnlineChanged) -> None:
+        del event
+        self.async_write_ha_state()
+
+    @callback
+    def _async_on_security_event(self, event: SecurityEvent) -> None:
+        action = lock_ops.lock_action(event)
+        if action is None:
+            return
+        self._trigger_event(action, _lock_operation_attributes(event))
+        self.async_write_ha_state()
+
+
+class EufyStationLessLockOperationEvent(EventEntity):
+    """A lock or unlock of a lock no station of the entry serves."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    entity_description = EventEntityDescription(
+        key=LOCK_OPERATION_EVENT_KEY,
+        translation_key=LOCK_OPERATION_EVENT_KEY,
+        event_types=[lock_ops.ACTION_LOCKED, lock_ops.ACTION_UNLOCKED],
+    )
+
+    def __init__(self, entry: EufyConfigEntry, serial: str) -> None:
+        self._config_entry = entry
+        self._serial = serial
+        self._attr_unique_id = entity_unique_id(serial, LOCK_OPERATION_EVENT_KEY)
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    @override
+    def available(self) -> bool:
+        return not listed_offline(self._config_entry, self._serial)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_operation_signal(self._config_entry.entry_id, self._serial),
+                self._async_on_security_event,
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_online_signal(self._config_entry.entry_id, self._serial),
+                self._async_on_online,
+            )
+        )
+
+    @callback
+    def _async_on_online(self, event: DeviceOnlineChanged) -> None:
+        del event
+        self.async_write_ha_state()
+
+    @callback
+    def _async_on_security_event(self, event: SecurityEvent) -> None:
+        action = lock_ops.lock_action(event)
+        if action is None:
+            return
+        self._trigger_event(action, _lock_operation_attributes(event))
         self.async_write_ha_state()

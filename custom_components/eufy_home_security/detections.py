@@ -18,7 +18,9 @@ The alarm's own state, the library's ``AlarmChanged``, travels on
 :func:`alarm_signal`. A lock's state (``LockStateChanged``) travels on :func:`lock_signal`,
 whether eufy lists it as online (``DeviceOnlineChanged``) on :func:`lock_online_signal`, its
 broker connection (``MqttConnectionChanged``) on :func:`mqtt_connection_signal`, a garage
-door's state (``GarageDoorChanged``) on :func:`garage_door_signal`.
+door's state (``GarageDoorChanged``) on :func:`garage_door_signal`. A lock or unlock
+push travels on :func:`device_signal` (and :func:`lock_operation_signal` for a lock no
+station serves) so the lock can set ``changed_by`` and the Lock operation event can fire.
 """
 
 from __future__ import annotations
@@ -67,6 +69,7 @@ from eufy_home_security.devices import (
     profile_for_serial,
 )
 
+from . import lock_ops
 from .const import (
     ATTR_PERSON_NAME,
     ATTR_TRIGGERED_AT,
@@ -532,12 +535,15 @@ def device_event_consumed(
 
     Consumed: a catalogued detection on a device with detection entities, one of the
     device's sound detections ``sounds`` (:func:`sound_detections`), a motion detection
-    on a motion sensor, and a doorbell press on a device with the ring event
-    (:func:`has_doorbell_entity`). A press from anything else goes to the fallback. An
+    on a motion sensor, a doorbell press on a device with the ring event
+    (:func:`has_doorbell_entity`), and a lock or unlock push on a device with a lock
+    entity (:func:`has_lock`). A press from anything else goes to the fallback. An
     event without a detection (a baby-care or pet code the library reads otherwise) is
-    never consumed. The caller has already checked that the device is paired to the
-    station that delivered the event.
+    never consumed, unless it is that lock operation. The caller has already checked
+    that the device is paired to the station that delivered the event.
     """
+    if lock_ops.is_lock_operation(event) and has_lock(serial, product_code):
+        return True
     if event.detection is DetectionType.DOORBELL_PRESS and has_doorbell_entity(
         serial, product_code
     ):
@@ -752,6 +758,15 @@ def alarm_delay_signal(entry_id: str, station_sn: str) -> SignalType[AlarmDelayC
     The name is never logged or stored.
     """
     return SignalType(f"{DOMAIN}_alarm_delay_changed_{entry_id}_{station_sn}")
+
+
+def lock_operation_signal(entry_id: str, device_sn: str) -> SignalType[SecurityEvent]:
+    """The dispatcher signal of one lock's lock and unlock pushes in one entry.
+
+    Used for a lock no station of the entry serves, which has no device signal of a
+    built station. The name is never logged or stored.
+    """
+    return SignalType(f"{DOMAIN}_lock_operation_{entry_id}_{device_sn}")
 
 
 def lock_signal(entry_id: str, device_sn: str) -> SignalType[LockStateChanged]:

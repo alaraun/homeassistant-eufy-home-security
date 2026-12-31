@@ -272,6 +272,15 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   reply; trying again does not help.
 - Unloading or reloading the account entry stops a waiting command; the call then ends
   with an error, and whether the lock moved shows with its next report.
+- Each lock shows who last operated it in ``changed_by``: the person's name when the
+  lock or unlock push has one, otherwise the method (fingerprint, passcode, keypad,
+  app, manual, automatic, and the other methods the library names). A **Lock
+  operation** event fires ``locked`` or ``unlocked`` on the same push, with
+  ``person_name``, ``source``, ``triggered_at`` and ``authenticated``. A lock on its
+  own needs the [Cloud push](#cloud-push) option, which is off by default; without it
+  nothing ever shows. It is empty after a change without such a push, and after a
+  restart of Home Assistant. Declared from the eufy app and the lock push, not tested
+  on hardware.
 - Locked, unlocked, locking, unlocking and jammed as the lock reports them; passage mode
   shows unlocked, privacy mode locked, a bolt stopped between its positions jammed.
   Uncalibrated, calibrating and nothing reported yet show unknown. The attributes
@@ -297,8 +306,9 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   removed at the next start. A T853A or T85M2 on its own keeps its connection, as the
   library has no bundled settings for its model.
 - <a id="locks-offline"></a>A lock that is its own station reached on demand, and a Wi-Fi
-  lock no HomeBase serves (below), show unavailable, their **Battery** too, while eufy
-  lists the lock as offline (empty batteries or lost Wi-Fi, for example). The camera,
+  lock no HomeBase serves (below), show unavailable, their **Battery** and **Lock
+  operation** event too, while eufy lists the lock as offline (empty batteries or lost
+  Wi-Fi, for example). The camera,
   detection entities and image buttons of a video lock on its own go unavailable with it;
   its settings stay.
   - Home Assistant reads eufy's device list again a minute after it first names the lock

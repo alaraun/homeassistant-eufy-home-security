@@ -103,8 +103,9 @@ _STATUS_ENTITIES: Final = frozenset(
     }
 )
 
-# Platforms whose entities on a device are only ever camera ones.
-_CAMERA_ONLY_DOMAINS: Final = frozenset({"camera", "image", "event", "button"})
+# Platforms whose entities on a device are only ever camera ones. A lock also gets
+# a Lock event, which is not a camera entity.
+_CAMERA_ONLY_DOMAINS: Final = frozenset({"camera", "image", "button"})
 
 
 @pytest.fixture

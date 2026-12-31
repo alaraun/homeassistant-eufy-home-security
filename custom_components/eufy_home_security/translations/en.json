@@ -1266,6 +1266,17 @@
           }
         }
       },
+      "lock_operation": {
+        "name": "Lock operation",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "locked": "Locked",
+              "unlocked": "Unlocked"
+            }
+          }
+        }
+      },
       "detected_events_counted": {
         "name": "Motion Activity",
         "state_attributes": {

@@ -189,7 +189,7 @@ from eufy_home_security import (
     redact_serial,
 )
 
-from . import detections, errors, runtime, session_probe
+from . import detections, errors, lock_ops, runtime, session_probe
 from .const import CONNECTION_LOSS_GRACE_SECONDS, DOMAIN, EVENT_EUFY_HOME_SECURITY
 
 if TYPE_CHECKING:
@@ -742,6 +742,24 @@ class EventRouter:
                     event,
                 )
                 return
+        if (
+            self._consuming
+            and event.device_sn is not None
+            and event.device_sn in self._entry.runtime_data.mqtt_locks
+            and lock_ops.is_lock_operation(event)
+        ):
+            # A lock no station of the entry serves: its lock and unlock pushes have no
+            # station coordinator, and still name who operated it.
+            _LOGGER.debug(
+                "Push for %s dispatched to its lock operation entities",
+                redact_serial(event.device_sn),
+            )
+            async_dispatcher_send(
+                self._hass,
+                detections.lock_operation_signal(self._entry.entry_id, event.device_sn),
+                event,
+            )
+            return
         if upgrade:
             # An enrichment no device entity consumes is no new detection: no fallback.
             _LOGGER.debug("Push for %s dropped: enriching copy, not consumed", _subject(event))
