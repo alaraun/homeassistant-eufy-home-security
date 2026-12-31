@@ -30,6 +30,7 @@ from custom_components.eufy_home_security.const import (
     ATTR_AUTHENTICATED,
     ATTR_LOCK_SOURCE,
     ATTR_PERSON_NAME,
+    ATTR_RAW_VALUE,
     ATTR_TRIGGERED_AT,
     DOMAIN,
     LOCK_KEY,
@@ -73,6 +74,8 @@ def _lock_push(
     nick_name: str | None = None,
     person_name: str | None = None,
     t_ms: int | None = None,
+    unique_id: str | None = None,
+    pic_url: str | None = None,
 ) -> SecurityEvent:
     """A cloud lock push, decoded as the library decodes one."""
     inner: dict[str, object] = {
@@ -87,6 +90,10 @@ def _lock_push(
         inner["person_name"] = person_name
     if t_ms is not None:
         inner["event_time"] = t_ms
+    if unique_id is not None:
+        inner["unique_id"] = unique_id
+    if pic_url is not None:
+        inner["pic_url"] = pic_url
     return decode_push({"payload": json.dumps(inner), "app_tab": "eufy_security"})
 
 
@@ -279,7 +286,13 @@ async def test_a_report_that_repeats_the_state_keeps_who_operated_the_lock(
     )
     fake_station.params.setdefault(LOCK_CHANNEL, {})[LOCK_STATE_PARAM] = "3"
     fake_station.send_param_dump()
-    await hass.async_block_till_done()
+    # The raw value shows once the HomeBase's report was taken.
+    await wait_until(
+        lambda: (
+            (state := hass.states.get(lock_entity)) is not None
+            and state.attributes.get(ATTR_RAW_VALUE) == "3"
+        )
+    )
     state = hass.states.get(lock_entity)
     assert state is not None
     assert state.state == "unlocked"
@@ -305,3 +318,27 @@ async def test_a_state_change_without_a_push_clears_changed_by(
     state = hass.states.get(lock_entity)
     assert state is not None
     assert state.attributes.get(ATTR_CHANGED_BY) is None
+
+
+@pytest.mark.usefixtures("built_clients")
+async def test_a_second_copy_after_a_late_push_keeps_who_operated_the_lock(
+    hass: HomeAssistant, seed_warm_cache: Callable[..., None]
+) -> None:
+    """Alex's push, a late one of Sam the library drops, then the copy of Alex's push."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    lock_entity = entity_id_for(hass, LOCK_DOMAIN, LOCK_SN, LOCK_KEY)
+    now = now_ms()
+    alex = _lock_push(FINGERPRINT_UNLOCK, person_name="Alex", t_ms=now, unique_id="a" * 32)
+    sam = _lock_push(FINGERPRINT_UNLOCK, person_name="Sam", t_ms=now - 60_000, unique_id="b" * 32)
+    copy = _lock_push(
+        FINGERPRINT_UNLOCK,
+        person_name="Alex",
+        t_ms=now,
+        unique_id="a" * 32,
+        pic_url="https://picture.example/a.jpg",
+    )
+    for event in (alex, sam, copy):
+        await _push(hass, entry, event)
+    state = hass.states.get(lock_entity)
+    assert state is not None
+    assert state.attributes.get(ATTR_CHANGED_BY) == "Alex"
