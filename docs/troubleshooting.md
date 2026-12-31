@@ -242,7 +242,11 @@ See [Local camera activity events](usage.md#local-camera-activity-events).
    HomeBase 2 needs [Cloud push](usage.md#cloud-push).
 3. Check the camera's detection settings in the eufy app (motion detection on, the
    detection types).
-4. Still nothing: open an issue with the diagnostics download (it has
+4. A camera that is also in Apple Home through a HomeBase 3: turn on **Record and Notify
+   on eufy** in the HomeBase's HomeKit settings in the eufy app. Without it, the
+   camera's detections can be missing from both the eufy app and Home Assistant. It is
+   one setting for all cameras of that HomeBase.
+5. Still nothing: open an issue with the diagnostics download (it has
    `detection_delivery` per device) and a debug log of a detection.
 
 ## A station is unavailable
