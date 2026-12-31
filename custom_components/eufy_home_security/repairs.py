@@ -15,7 +15,7 @@ the sign-in dialog.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Final, cast
 
 import probatio as vol
@@ -31,9 +31,11 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryState,
     ConfigFlowContext,
+    ConfigFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -62,7 +64,11 @@ from . import (
 )
 from .const import (
     CONF_CLOUD_PUSH,
+    DATA_OPENED_BY,
+    DATA_PASSWORD_REFUSED,
+    DATA_SCOPE,
     DOMAIN,
+    ISSUE_COUNTRY_SIGN_IN,
     ISSUE_KEY_REJECTED,
     ISSUE_PENDING_INVITES,
     ISSUE_PUSH_NEEDED,
@@ -70,6 +76,7 @@ from .const import (
     ISSUE_SESSION_REPLACED,
     ISSUE_VARIANT_RESET,
 )
+from .country_names import country_name
 from .runtime import EufyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -163,19 +170,27 @@ class SessionReplacedFix(RepairsFlow):
         return self.async_create_entry(data={})
 
 
-class SessionRefusedFix(RepairsFlow):
-    """Open the sign-in dialog for an account whose kept session eufy refuses.
+class _SignInFix(RepairsFlow):
+    """Open the sign-in dialog for the one sign-in country an issue is about.
 
-    Signs in nowhere itself: eufy answers this account's sign-in with a code to type, which
-    the dialog's own steps ask for. A confirmation leads on to the entry's
-    re-authentication dialog, whose submit is the one sign-in; a re-authentication or
-    Reconfigure dialog already open is shown instead of a second one. Works for an entry
-    that is not loaded too (a setup that retries). The flow ends in an abort, so the issue
-    stays until eufy accepts a sign-in or the session; the latter ends an open form too.
+    Signs in nowhere itself: a confirmation leads on to the entry's re-authentication dialog,
+    whose submit is the sign-in and whose steps ask for eufy's code or captcha. The dialog
+    keeps the login scope the issue has at the submit; when that is no longer the one the
+    confirmation named, the confirmation shows again. Works for an entry that is not loaded
+    too (a setup that retries). The flow ends in an abort, so the issue stays until eufy
+    accepts a sign-in or the country's session.
     """
 
-    def __init__(self, entry_id: str) -> None:
+    issue_key: str
+
+    def __init__(self, entry_id: str, issue_id: str) -> None:
         self._entry_id = entry_id
+        self._issue_id = issue_id
+        self._shown: str | None = None
+
+    def _confirm_form(self, entry: ConfigEntry, country: str) -> RepairsFlowResult:
+        """What the sign-in to ``country`` costs."""
+        raise NotImplementedError
 
     async def async_step_init(self, user_input: dict[str, str] | None = None) -> RepairsFlowResult:
         """Open straight on the confirmation."""
@@ -188,28 +203,39 @@ class SessionRefusedFix(RepairsFlow):
         entry = self.hass.config_entries.async_get_entry(self._entry_id)
         if entry is None or entry.disabled_by is not None:
             return self.async_abort(reason="entry_not_enabled")
-        if user_input is None:
-            return self.async_show_form(
-                step_id="confirm",
-                data_schema=vol.Schema({}),
-                description_placeholders={
-                    "account": errors.account_label(entry),
-                    _DOCS_URL: errors.issue_docs_url(ISSUE_SESSION_REFUSED),
-                },
-            )
-        return self.async_abort(
-            reason="sign_in_opened",
-            next_flow=(FlowType.CONFIG_FLOW, await self._async_sign_in_flow(entry)),
-        )
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self._issue_id)
+        if issue is None:
+            for flow in self._open_dialogs(entry):
+                return self._lead_to(flow["flow_id"])
+            return self.async_abort(reason="repair_gone")
+        named = (issue.data or {}).get("scope")
+        scope = named if isinstance(named, str) else None
+        if user_input is None or scope != self._shown:
+            self._shown = scope
+            country = country_name(errors.sign_in_country(self.hass, entry, scope))
+            return self._confirm_form(entry, errors.markdown_literal(country))
+        password_refused = (issue.data or {}).get(DATA_PASSWORD_REFUSED) is True
+        return self._lead_to(await self._async_sign_in_flow(entry, scope, password_refused))
 
-    async def _async_sign_in_flow(self, entry: ConfigEntry) -> str:
-        """The id of the entry's open sign-in dialog, else of a new re-authentication one.
+    def _lead_to(self, flow_id: str) -> RepairsFlowResult:
+        return self.async_abort(reason="sign_in_opened", next_flow=(FlowType.CONFIG_FLOW, flow_id))
+
+    def _open_dialogs(self, entry: ConfigEntry) -> Iterable[ConfigFlowResult]:
+        return entry.async_get_active_flows(self.hass, {SOURCE_REAUTH, SOURCE_RECONFIGURE})
+
+    async def _async_sign_in_flow(
+        self, entry: ConfigEntry, scope: str | None, password_refused: bool
+    ) -> str:
+        """The id of the entry's open sign-in dialog, else of a new re-authentication one for
+        ``scope``. A password form a fix or the user opened for another country is closed
+        first.
 
         Not Reconfigure: the frontend leaves a dialog it was led to open on the server when
         the user closes it. Home Assistant lists an open re-authentication, but no open
         Reconfigure, and starts no re-authentication beside either.
         """
-        for flow in entry.async_get_active_flows(self.hass, {SOURCE_REAUTH, SOURCE_RECONFIGURE}):
+        errors.end_sign_in_forms_elsewhere(self.hass, entry, scope)
+        for flow in self._open_dialogs(entry):
             return flow["flow_id"]
         opened = await self.hass.config_entries.flow.async_init(
             DOMAIN,
@@ -219,9 +245,58 @@ class SessionRefusedFix(RepairsFlow):
                 unique_id=entry.unique_id,
                 title_placeholders={"name": entry.title},
             ),
-            data=dict(entry.data),
+            data={
+                **entry.data,
+                DATA_SCOPE: scope,
+                DATA_OPENED_BY: self.issue_key,
+                DATA_PASSWORD_REFUSED: password_refused,
+            },
         )
         return opened["flow_id"]
+
+
+class SessionRefusedFix(_SignInFix):
+    """Sign in again to the country whose kept session eufy refuses: eufy answers this
+    account's sign-in with a code to type. An open form ends when eufy accepts the session."""
+
+    issue_key = ISSUE_SESSION_REFUSED
+
+    def _confirm_form(self, entry: ConfigEntry, country: str) -> RepairsFlowResult:
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "account": errors.markdown_literal(errors.account_label(entry)),
+                "country": country,
+                _DOCS_URL: errors.issue_docs_url(ISSUE_SESSION_REFUSED),
+            },
+        )
+
+
+class CountrySignInFix(_SignInFix):
+    """Sign in to a country eufy does not serve yet, for the question it asks, or with another
+    password than the one it refused. The entry then reloads with that country in use."""
+
+    issue_key = ISSUE_COUNTRY_SIGN_IN
+
+    def _confirm_form(self, entry: ConfigEntry, country: str) -> RepairsFlowResult:
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self._issue_id)
+        shown = (issue.translation_placeholders if issue is not None else None) or {}
+        data = (issue.data if issue is not None else None) or {}
+        return self.async_show_form(
+            step_id="confirm_password" if data.get(DATA_PASSWORD_REFUSED) is True else "confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "account": errors.markdown_literal(errors.account_label(entry)),
+                "country": country,
+                "countries": shown.get("countries", ""),
+                "before": shown.get("before", ""),
+                "going_back": shown.get("going_back", ""),
+                _DOCS_URL: errors.issue_docs_url(ISSUE_COUNTRY_SIGN_IN),
+            },
+        )
+
+    async_step_confirm_password = _SignInFix.async_step_confirm
 
 
 class KeyRejectedFix(RepairsFlow):
@@ -450,7 +525,14 @@ class PendingInvitesFix(RepairsFlow):
                 # country is not signed in to again (its sign-in would be refused): only
                 # a change of the extra countries asks it again.
                 account = {"account": errors.markdown_literal(self._account())}
-                if read.not_asked or not shown.isdisjoint(read.suspended):
+                eufy = entry.runtime_data.eufy
+                removed = runtime.removed_countries(
+                    eufy,
+                    runtime.login_countries(self.hass, entry.options),
+                    await eufy.async_cloud_status(),
+                )
+                # No reload signs in to a country the options no longer name.
+                if set(read.not_asked) - removed.keys() or not shown.isdisjoint(read.suspended):
                     self._reload()
                     return self.async_abort(
                         reason="invites_partly_read_reload", description_placeholders=account
@@ -677,7 +759,9 @@ async def async_create_fix_flow(
     if issue_id.startswith(f"{ISSUE_SESSION_REPLACED}_") and data is not None:
         return SessionReplacedFix(str(data["entry_id"]))
     if issue_id.startswith(f"{ISSUE_SESSION_REFUSED}_") and data is not None:
-        return SessionRefusedFix(str(data["entry_id"]))
+        return SessionRefusedFix(str(data["entry_id"]), issue_id)
+    if issue_id.startswith(f"{ISSUE_COUNTRY_SIGN_IN}_") and data is not None:
+        return CountrySignInFix(str(data["entry_id"]), issue_id)
     if issue_id.startswith(f"{ISSUE_KEY_REJECTED}_") and data is not None:
         return KeyRejectedFix(str(data["entry_id"]), str(data["device_id"]), data)
     if issue_id.startswith(f"{ISSUE_PENDING_INVITES}_") and data is not None:

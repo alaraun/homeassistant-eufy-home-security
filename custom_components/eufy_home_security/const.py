@@ -278,6 +278,16 @@ STEP_USER: Final = "user"
 # explicit confirmation before Home Assistant takes it back.
 STEP_REAUTH_CONFIRM: Final = "reauth_confirm"
 STEP_REAUTH_TAKE_OVER: Final = "reauth_take_over"
+# The re-authentication form of one sign-in country other than the login country in use.
+STEP_REAUTH_COUNTRY: Final = "reauth_country"
+# The same form with the password required: no saved one is of use for that country.
+STEP_REAUTH_COUNTRY_PASSWORD: Final = "reauth_country_password"
+# In a re-authentication flow's init data: the login scope to sign in to (none: the login
+# country's), the issue key of the repair whose fix opened the dialog, and whether eufy refused
+# the saved password for that country (in the repair's issue data too).
+DATA_SCOPE: Final = "scope"
+DATA_OPENED_BY: Final = "opened_by"
+DATA_PASSWORD_REFUSED: Final = "password_refused"
 # The user-started sign-in from the entry's menu; the take-over
 # confirmation above is shared with reauth.
 STEP_RECONFIGURE: Final = "reconfigure"
@@ -307,6 +317,17 @@ ERROR_VERIFICATION_REFUSED: Final = "verification_refused"
 # eufy refused the sign-in itself (HTTP 401) without rejecting the password; there is no
 # session, and the next submit is a new sign-in.
 ERROR_LOGIN_REFUSED: Final = "login_refused"
+# eufy refused the sign-in under the one country it was for.
+ERROR_COUNTRY_REFUSED: Final = "country_refused"
+# eufy refused the password for the one country the sign-in was for.
+ERROR_COUNTRY_PASSWORD: Final = "country_password_refused"
+# No password typed, and no saved one that eufy accepts for that country: nothing was sent.
+ERROR_PASSWORD_NEEDED: Final = "password_needed"
+# eufy refused the new sign-in country; the next sign-in goes to the one still in use.
+ERROR_NEW_COUNTRY_REFUSED: Final = "new_country_refused"
+# The library's own sign-ins are spent, or too few are left for the password and the answer to
+# eufy's question; that sign-in was not sent.
+ERROR_SIGN_INS_SPENT: Final = "sign_ins_spent"
 # eufy accepted the sign-in and refused the session it gave, which the flow does not keep;
 # the next submit is a new sign-in.
 ERROR_SESSION_REJECTED: Final = "session_rejected"
@@ -496,6 +517,10 @@ ISSUE_SESSION_REPLACED: Final = "session_replaced"
 # eufy refuses the session of a sign-in that needed an e-mailed code, and nothing signs in
 # again by itself; fixable by a sign-in the user makes.
 ISSUE_SESSION_REFUSED: Final = "session_refused"
+# A sign-in country asked for that eufy does not serve yet, while the countries before it
+# stay in use: with a question only the user can answer (fixable by a sign-in), or not.
+ISSUE_COUNTRY_SIGN_IN: Final = "country_sign_in"
+ISSUE_COUNTRY_WAITING: Final = "country_waiting"
 # eufy is refusing sign-ins, with a known wait.
 ISSUE_LOGIN_LIMITED: Final = "login_limited"
 # The same, when eufy gave no wait: no English is ever passed as a placeholder.

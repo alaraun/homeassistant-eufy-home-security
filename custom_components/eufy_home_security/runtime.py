@@ -38,6 +38,8 @@ from eufy_home_security import (
     STATION_SESSION_LIMIT,
     CloudDevice,
     CloudInvite,
+    CloudStatus,
+    CountryRefusal,
     EufySecurity,
     EufySecurityError,
     LoginChallengeError,
@@ -46,9 +48,11 @@ from eufy_home_security import (
     PendingInvites,
     RateLimitedError,
     Reach,
+    SessionState,
     StationClaims,
     async_forget_account,
 )
+from eufy_home_security.cloud.const import scope_country, scope_region
 from eufy_home_security.mqtt.account import EufyMqttAccount
 
 from . import errors
@@ -77,6 +81,10 @@ if TYPE_CHECKING:
     from .streaming import StreamManager
 
 _LOGGER = logging.getLogger(__name__)
+
+# What a waiting country's sign-in meets a question after (a refused session: when nothing
+# renews it by itself, its sign-in needed a code).
+_ASKS = (CountryRefusal.VERIFY_CODE, CountryRefusal.CAPTCHA, CountryRefusal.SESSION)
 
 CLAIMS: HassKey[StationClaims] = HassKey(f"{DOMAIN}_claims")
 # Entries whose next setup asks every login scope once (the login country changed).
@@ -436,7 +444,85 @@ async def async_session_usable(eufy: EufySecurity) -> bool:
     return (await eufy.async_cloud_status()).login_need is LoginNeed.NONE
 
 
-async def async_login_with_saved_password(eufy: EufySecurity, *, take_over: bool) -> bool:
+def removed_countries(
+    eufy: EufySecurity, countries: str | list[str], status: CloudStatus
+) -> dict[str, str]:
+    """The countries in use that ``countries`` (:func:`login_countries`) does not name, by login
+    scope: they stay in use while a new one waits, and the library signs in to none of them."""
+    if not status.countries_waiting:
+        return {}
+    in_use = eufy.cloud.login_country
+    main = in_use.code if in_use is not None else None
+    asked = [countries] if isinstance(countries, str) else countries
+    codes = {scope: scope_country(scope) or main for scope in status.regions}
+    return {scope: code for scope, code in codes.items() if code and code not in asked}
+
+
+def ended_countries(
+    eufy: EufySecurity, countries: str | list[str], status: CloudStatus
+) -> list[str]:
+    """The :func:`removed_countries` whose devices get nothing new from the cloud any more:
+    their session has ended. One that no listed device is under loses nothing."""
+    listed = {device.region for device in eufy.listed_devices.values()}
+    return [
+        code
+        for scope, code in removed_countries(eufy, countries, status).items()
+        if scope in listed and status.regions[scope].session_state is not SessionState.USABLE
+    ]
+
+
+def listed_countries_signed_in(eufy: EufySecurity, status: CloudStatus) -> bool:
+    """Whether every country in use with a listed device has a session, so that its devices get
+    their cloud data."""
+    listed = {device.region for device in eufy.listed_devices.values()}
+    return all(
+        region.session_state is SessionState.USABLE
+        for scope, region in status.regions.items()
+        if scope in listed
+    )
+
+
+def _refusal(status: CloudStatus, scope: str) -> CountryRefusal | None:
+    """Why the waiting country of ``scope`` is not in use; None for any other scope."""
+    waiting = status.countries_waiting.values()
+    return next((country.refusal for country in waiting if country.scope == scope), None)
+
+
+async def async_saved_password_usable(eufy: EufySecurity, scope: str) -> bool:
+    """Whether there is a saved password eufy did not refuse for ``scope``'s country. Reads the
+    cache only."""
+    status = await eufy.async_cloud_status()
+    return status.password_cached and _refusal(status, scope) is not CountryRefusal.PASSWORD
+
+
+async def async_new_country_refused(eufy: EufySecurity, country: str) -> bool:
+    """Whether eufy refused ``country``, a changed login country that waits: a sign-in without a
+    scope then goes to the one still in use. Reads the cache only."""
+    new = (await eufy.async_cloud_status()).countries_waiting.get(country)
+    return new is not None and new.refusal in (CountryRefusal.LOGIN, CountryRefusal.PASSWORD)
+
+
+async def async_answer_fits(eufy: EufySecurity, scope: str | None, *, asks: bool) -> bool:
+    """Whether the library's sign-in budget has room for a sign-in to ``scope`` and for the
+    answer to eufy's question: each counts as one. True where no question is known to come:
+    neither ``asks`` nor a waiting country that met one. Reads the cache only."""
+    status = await eufy.async_cloud_status()
+    if not asks and not any(
+        waiting.scope == scope and waiting.refusal in _ASKS and waiting.next_login_in is None
+        for waiting in status.countries_waiting.values()
+    ):
+        return True
+    if scope is None:
+        spent = status.logins_in_window
+    else:
+        # From the cache: the status counts no cluster that only a waiting country is on.
+        spent = len(eufy.cache.recent_logins(status.login_window, scope_region(scope)))
+    return spent + 2 <= status.login_budget
+
+
+async def async_login_with_saved_password(
+    eufy: EufySecurity, *, take_over: bool, scope: str | None = None
+) -> bool:
     """One real login with the password the account store holds, whatever session it caches.
 
     This is the call the ``session_replaced`` repair makes, and the config flow's
@@ -453,6 +539,8 @@ async def async_login_with_saved_password(eufy: EufySecurity, *, take_over: bool
     repair issue stays, and the next setup raises on the latch before any I/O instead
     of signing in by itself with the cached password.
     True means the login ran; a refusal raises the library's error as it is.
+    ``scope`` signs in to that login scope alone (``NoCachedSessionError`` when the account has
+    no such one any more); None goes to the login country.
 
     It lives here rather than in the flow for two reasons. Only this module may
     name the client type (``test_eufy_security_is_built_only_in_runtime``).
@@ -464,7 +552,7 @@ async def async_login_with_saved_password(eufy: EufySecurity, *, take_over: bool
     status = await eufy.async_cloud_status()
     if status.login_need is LoginNeed.REPLACED and not take_over:
         return False
-    await eufy.async_login(force=True)
+    await eufy.async_login(force=True, scope=scope)
     return True
 
 
@@ -479,7 +567,9 @@ class PendingVerification:
     ``reauthenticate_with`` is a typed password the flow is checking (answered through
     ``async_reauthenticate``); None answers through ``async_login`` with the password
     the client already holds (the typed one of a new account, else the saved one).
-    ``take_over`` is the flow's take-over choice for this sign-in. ``captcha_id`` and
+    ``take_over`` is the flow's take-over choice for this sign-in. ``scope`` is the one login
+    scope the sign-in is for, its answers and pictures included; None leaves it to the library,
+    which answers the scope that asked. ``captcha_id`` and
     ``captcha_image`` (a data URI, never logged) are the picture a captcha answer goes
     to; empty for a code.
     """
@@ -489,6 +579,7 @@ class PendingVerification:
     code_requested: bool = False
     reauthenticate_with: str | None = field(default=None, repr=False)
     take_over: bool = False
+    scope: str | None = None
     captcha_id: str = ""
     captcha_image: str = field(default="", repr=False)
 
@@ -505,9 +596,12 @@ class PendingVerification:
         *,
         reauthenticate_with: str | None,
         take_over: bool,
+        scope: str | None = None,
     ) -> PendingVerification:
         """The sign-in ``challenge`` holds open on ``eufy``."""
-        pending = cls(eufy, reauthenticate_with=reauthenticate_with, take_over=take_over)
+        pending = cls(
+            eufy, reauthenticate_with=reauthenticate_with, take_over=take_over, scope=scope
+        )
         pending.take(challenge)
         return pending
 
@@ -536,6 +630,7 @@ class PendingVerification:
                 captcha_answer=captcha_answer,
                 login_id=self.login_id,
                 take_over=self.take_over,
+                scope=self.scope,
             )
         else:
             await self.eufy.async_login(
@@ -544,6 +639,7 @@ class PendingVerification:
                 captcha_answer=captcha_answer,
                 login_id=self.login_id,
                 force=self.take_over,
+                scope=self.scope,
             )
 
     async def async_new_captcha(self) -> None:
@@ -552,7 +648,9 @@ class PendingVerification:
         Raises what the library's fetch raises; ``LoginChallengeError`` (``verify_code``)
         while the challenge's scope waits for an e-mailed code.
         """
-        captcha = await self.eufy.async_new_captcha(login_id=self.login_id or None)
+        captcha = await self.eufy.async_new_captcha(
+            login_id=self.login_id or None, scope=self.scope
+        )
         self.captcha_id = captcha.captcha_id
         self.captcha_image = captcha.captcha_image
 

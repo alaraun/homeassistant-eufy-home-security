@@ -24,13 +24,14 @@ import contextlib
 import hashlib
 import logging
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import ip_address
 from itertools import combinations
 from typing import TYPE_CHECKING, Any, Final, TypeGuard
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_EMAIL
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.data_entry_flow import UnknownFlow
@@ -68,6 +69,7 @@ from eufy_home_security import (
     DetectionDelivery,
     DetectionDeliveryReport,
     DeviceBusyError,
+    DeviceListScopes,
     DeviceTimeoutError,
     EufySecurityError,
     GuardMode,
@@ -108,6 +110,7 @@ from .const import (
     CONF_COUNTRY,
     CONF_MODE_HOLDS_DETECTIONS_REPAIR,
     CONF_WEBRTC_STATIONS,
+    DATA_SCOPE,
     DOCS_URL,
     DOMAIN,
     ERROR_CANNOT_CONNECT,
@@ -117,6 +120,7 @@ from .const import (
     ERROR_LOGIN_REFUSED,
     ERROR_SESSION_REJECTED,
     ERROR_SESSION_REPLACED,
+    ERROR_SIGN_INS_SPENT,
     ERROR_VERIFICATION_REFUSED,
     EXC_ACCOUNT_REJECTED,
     EXC_AUTH_FAILED,
@@ -205,6 +209,8 @@ from .const import (
     ISSUE_CIPHER_KEY_MISSING,
     ISSUE_CIPHER_UNAVAILABLE,
     ISSUE_CONNECTION_UNSUPPORTED,
+    ISSUE_COUNTRY_SIGN_IN,
+    ISSUE_COUNTRY_WAITING,
     ISSUE_CREDENTIALS_REFRESHED,
     ISSUE_CREDENTIALS_REFRESHED_LOGIN,
     ISSUE_DEVICE_SERIAL_UNSUPPORTED,
@@ -242,8 +248,22 @@ _LOGGER = logging.getLogger(__name__)
 
 # Per entry id: the timer that withdraws the login-limited issue when its wait is over.
 _LOGIN_LIMITED_EXPIRY: HassKey[dict[str, CALLBACK_TYPE]] = HassKey(f"{DOMAIN}_login_limited_expiry")
-# Per entry id: the open re-authentication form that ends with the session-refused issue.
-_SESSION_REFUSED_FORM: HassKey[dict[str, str]] = HassKey(f"{DOMAIN}_session_refused_form")
+
+
+@dataclass(slots=True)
+class _SignInForm:
+    """A sign-in dialog showing its password form: nothing was sent, so ending it costs
+    nothing. ``opened_by`` is the issue key of the repair whose fix opened it."""
+
+    entry_id: str
+    scope: str | None
+    opened_by: str | None
+    reconfigure: bool
+    ends_with_repair: bool
+
+
+# Per flow id.
+_SIGN_IN_FORMS: HassKey[dict[str, _SignInForm]] = HassKey(f"{DOMAIN}_sign_in_forms")
 
 
 def update_failed(err: EufySecurityError) -> UpdateFailed:
@@ -862,7 +882,8 @@ def flow_error_key(err: EufySecurityError) -> str:
     the sign-in itself), ``SessionRejectedError`` and ``LoginVerificationError`` (eufy
     refused the code answer) are ``AuthenticationError`` but the password was not
     rejected, and ``LoginLimitedError`` and ``RefreshCooldownError``
-    are both ``RateLimitedError``. Everything else, transport and station errors
+    are both ``RateLimitedError``; the library's own limit of sign-ins (``origin``
+    ``"budget"``) is told apart from eufy's. Everything else, transport and station errors
     included, means eufy could not be reached or could not finish: that key is the
     catch-all, so the error's type and message are logged at WARNING (the form text
     cannot say which). A two-step code or captcha challenge gets its own step in the
@@ -879,7 +900,7 @@ def flow_error_key(err: EufySecurityError) -> str:
     if isinstance(err, AuthenticationError):
         return ERROR_INVALID_AUTH
     if isinstance(err, RateLimitedError):
-        return ERROR_LOGIN_LIMITED
+        return ERROR_SIGN_INS_SPENT if err.origin == "budget" else ERROR_LOGIN_LIMITED
     if isinstance(err, SessionReplacedError):
         return ERROR_SESSION_REPLACED
     _LOGGER.warning("eufy sign-in did not complete: %s: %s", type(err).__name__, err)
@@ -893,6 +914,8 @@ def flow_error_key(err: EufySecurityError) -> str:
 REPAIR_DOCS_ANCHORS: Final[dict[str, str]] = {
     ISSUE_SESSION_REPLACED: "repair-session-replaced",
     ISSUE_SESSION_REFUSED: "repair-session-refused",
+    ISSUE_COUNTRY_WAITING: "repair-country-waiting",
+    ISSUE_COUNTRY_SIGN_IN: "repair-country-waiting",
     ISSUE_LOGIN_LIMITED: "repair-login-limited",
     ISSUE_LOGIN_LIMITED_NO_WAIT: "repair-login-limited",
     ISSUE_LOGIN_BUDGET: "repair-login-budget",
@@ -1023,6 +1046,25 @@ def is_session_refusal(err: BaseException) -> TypeGuard[SessionRejectedError]:
     return isinstance(err, SessionRejectedError) and not isinstance(err, LoginRefusedError)
 
 
+def session_refused_scope(hass: HomeAssistant, entry_id: str) -> str | None:
+    """The login scope the account's session-refused issue is about; None without an issue,
+    or when the error named none."""
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, session_refused_issue_id(entry_id))
+    scope = (issue.data or {}).get("scope") if issue is not None else None
+    return scope if isinstance(scope, str) else None
+
+
+def same_sign_in(scope: str | None, other: str | None) -> bool:
+    """Whether a sign-in to ``scope`` is one to ``other``. Without a scope, or with a region
+    as scope, it goes to the login country."""
+    return scope == other or not (_extra_country(scope) or _extra_country(other))
+
+
+def _extra_country(scope: str | None) -> str | None:
+    """The country a scope names itself (``eu:CH``); None for the login country's."""
+    return None if scope is None else scope_country(scope)
+
+
 def sync_session_refused_issue(
     hass: HomeAssistant, entry: ConfigEntry[Any], err: SessionRejectedError
 ) -> None:
@@ -1030,12 +1072,13 @@ def sync_session_refused_issue(
 
     Raised only when the library makes no sign-in of its own (``next_login_in`` None: the
     session's sign-in needed an e-mailed code), so only the user can end it; withdrawn when
-    it does make one. Logs one WARNING when the issue appears, none while it stays. Signs in
-    nowhere: the issue's fix opens the sign-in dialog. :func:`end_session_refused` withdraws
-    it once eufy accepts the session, :func:`clear_session_refused_issue` after a sign-in.
+    it does make one for the same country. The issue holds the newest error's login scope, for
+    the sign-in its fix opens. Logs one WARNING when the issue appears, none while it stays.
+    Signs in nowhere. :func:`session_list_fetched` withdraws it once eufy accepts the session,
+    :func:`signed_in` after a sign-in to that country.
     """
     if err.next_login_in is not None:
-        end_session_refused(hass, entry)
+        _end_session_refused(hass, entry, lambda scope: same_sign_in(scope, err.scope))
         _LOGGER.debug("eufy refuses the kept session; the library signs in again later")
         return
     issue_id = session_refused_issue_id(entry.entry_id)
@@ -1050,7 +1093,7 @@ def sync_session_refused_issue(
         DOMAIN,
         issue_id,
         config_entry_id=entry.entry_id,  # hidden while the entry is disabled
-        data={"entry_id": entry.entry_id},
+        data={"entry_id": entry.entry_id, "scope": err.scope},
         is_fixable=True,
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_SESSION_REFUSED,
@@ -1060,36 +1103,119 @@ def sync_session_refused_issue(
 
 
 def clear_session_refused_issue(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
-    """eufy accepted a sign-in, or something else asks the user to sign in: the issue goes,
-    and an open sign-in dialog stays.
-
-    Not for a login the library answered from its cache: that proves nothing.
-    """
-    hass.data.get(_SESSION_REFUSED_FORM, {}).pop(entry.entry_id, None)
+    """The issue goes whatever its country (another request to sign in replaces it, or the
+    entry goes), and an open sign-in dialog stays."""
+    for form in hass.data.get(_SIGN_IN_FORMS, {}).values():
+        if form.entry_id == entry.entry_id:
+            form.ends_with_repair = False
     ir.async_delete_issue(hass, DOMAIN, session_refused_issue_id(entry.entry_id))
 
 
-def end_session_refused(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
-    """No sign-in by the user is needed any more: the issue goes with its open sign-in form,
-    whose submit would end a session that works."""
-    flow_id = hass.data.get(_SESSION_REFUSED_FORM, {}).get(entry.entry_id)
-    clear_session_refused_issue(hass, entry)
-    if flow_id is not None:
+def signed_in(hass: HomeAssistant, entry: ConfigEntry[Any], scope: str | None) -> None:
+    """eufy accepted a sign-in to ``scope``: the issue goes when it is about that country.
+
+    Not for a login the library answered from its cache: that proves nothing.
+    """
+    if same_sign_in(session_refused_scope(hass, entry.entry_id), scope):
+        clear_session_refused_issue(hass, entry)
+
+
+def session_list_fetched(
+    hass: HomeAssistant, entry: ConfigEntry[Any], scopes: DeviceListScopes
+) -> None:
+    """eufy answered a device list: withdraw the issue unless its country is one the list
+    lacks for want of an accepted session. A country that is not in use yet does not count."""
+    lacks = {*scopes.failed, *scopes.not_asked}
+    _end_session_refused(
+        hass, entry, lambda scope: scopes.complete if scope is None else scope not in lacks
+    )
+
+
+def _end_session_refused(
+    hass: HomeAssistant, entry: ConfigEntry[Any], over: Callable[[str | None], bool]
+) -> None:
+    """No sign-in by the user is needed any more for the scopes ``over`` holds for: the issue
+    goes, and so does its open sign-in form, whose submit would end a session that works."""
+    if over(session_refused_scope(hass, entry.entry_id)):
+        ir.async_delete_issue(hass, DOMAIN, session_refused_issue_id(entry.entry_id))
+    _end_sign_in_forms(hass, entry, lambda form: form.ends_with_repair and over(form.scope))
+
+
+def _end_sign_in_forms(
+    hass: HomeAssistant, entry: ConfigEntry[Any], ends: Callable[[_SignInForm], bool]
+) -> None:
+    """Close the entry's sign-in dialogs that show their password form and ``ends`` picks."""
+    forms = hass.data.get(_SIGN_IN_FORMS, {})
+    for flow_id in [
+        flow_id for flow_id, form in forms.items() if form.entry_id == entry.entry_id and ends(form)
+    ]:
+        forms.pop(flow_id, None)
         with contextlib.suppress(UnknownFlow):  # the user closed it
             hass.config_entries.flow.async_abort(flow_id)
 
 
-def note_sign_in_form(hass: HomeAssistant, entry: ConfigEntry[Any], flow_id: str) -> None:
-    """The re-authentication form shows; with the session-refused issue up, it ends with it."""
-    if ir.async_get(hass).async_get_issue(DOMAIN, session_refused_issue_id(entry.entry_id)):
-        hass.data.setdefault(_SESSION_REFUSED_FORM, {})[entry.entry_id] = flow_id
+def end_sign_in_forms_elsewhere(
+    hass: HomeAssistant, entry: ConfigEntry[Any], scope: str | None
+) -> None:
+    """A fix opens the sign-in to ``scope``: a password form for another country goes, unless
+    Home Assistant asked for it. A dialog past that form stays, since eufy waits for it."""
+    _end_sign_in_forms(
+        hass,
+        entry,
+        lambda form: (
+            (form.opened_by is not None or form.reconfigure) and not same_sign_in(form.scope, scope)
+        ),
+    )
 
 
-def forget_sign_in_form(hass: HomeAssistant, entry: ConfigEntry[Any], flow_id: str) -> None:
-    """The form is submitted: its sign-in runs to its end, whatever happens to the issue."""
-    forms = hass.data.get(_SESSION_REFUSED_FORM, {})
-    if forms.get(entry.entry_id) == flow_id:
-        del forms[entry.entry_id]
+def note_sign_in_form(
+    hass: HomeAssistant,
+    entry: ConfigEntry[Any],
+    flow_id: str,
+    *,
+    scope: str | None = None,
+    opened_by: str | None = None,
+    reconfigure: bool = False,
+) -> None:
+    """A sign-in dialog shows its password form. One the session-refused fix opened ends with
+    that issue."""
+    issue_id = session_refused_issue_id(entry.entry_id)
+    hass.data.setdefault(_SIGN_IN_FORMS, {})[flow_id] = _SignInForm(
+        entry_id=entry.entry_id,
+        scope=scope,
+        opened_by=opened_by,
+        reconfigure=reconfigure,
+        ends_with_repair=opened_by == ISSUE_SESSION_REFUSED
+        and ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None,
+    )
+
+
+def forget_sign_in_form(hass: HomeAssistant, flow_id: str) -> None:
+    """The form is submitted or gone: a sign-in runs to its end, whatever happens to the
+    issue."""
+    hass.data.get(_SIGN_IN_FORMS, {}).pop(flow_id, None)
+
+
+def start_reauth(hass: HomeAssistant, entry: ConfigEntry[Any], err: AuthenticationError) -> None:
+    """Ask the user to sign in: to the extra country whose sign-in eufy refused or answered
+    with a question, else to the login country.
+
+    Home Assistant starts none beside an open dialog of the entry, so a fix's password form for
+    another country is closed first.
+    """
+    scope: str | None = None
+    if isinstance(err, LoginRefusedError):
+        scope = err.scope
+    elif isinstance(err, LoginChallengeError):
+        scope = err.region
+    if not _extra_country(scope):
+        scope = None
+    _end_sign_in_forms(
+        hass,
+        entry,
+        lambda form: form.opened_by is not None and not same_sign_in(form.scope, scope),
+    )
+    entry.async_start_reauth_if_available(hass, data=None if scope is None else {DATA_SCOPE: scope})
 
 
 def raise_cloud_issue(hass: HomeAssistant, entry: ConfigEntry[Any], err: CloudError) -> None:
@@ -1154,6 +1280,17 @@ def _scope_country(entry: ConfigEntry[Any], scope: str | None) -> str:
         return country
     option = entry.options.get(CONF_COUNTRY)
     return option if isinstance(option, str) and option else "-"
+
+
+def sign_in_country(hass: HomeAssistant, entry: ConfigEntry[Any], scope: str | None) -> str:
+    """:func:`_scope_country`, with Home Assistant's country when the entry sets none. A
+    region as ``scope`` stays the country's before a change while the new one waits."""
+    if scope is not None and not _extra_country(scope) and entry.state is ConfigEntryState.LOADED:
+        in_use = entry.runtime_data.eufy.cloud.login_country
+        if in_use is not None:
+            return str(in_use.code)
+    code = _scope_country(entry, scope)
+    return code if code != "-" else hass.config.country or code
 
 
 def _local_time_after(seconds: float) -> str:
@@ -1261,7 +1398,7 @@ def route_cloud_error(hass: HomeAssistant, entry: ConfigEntry[Any], err: EufySec
         sync_session_refused_issue(hass, entry, err)
     elif isinstance(err, AuthenticationError):
         clear_session_refused_issue(hass, entry)
-        entry.async_start_reauth_if_available(hass)
+        start_reauth(hass, entry, err)
     elif isinstance(err, (SessionReplacedError, RateLimitedError)):
         raise_cloud_issue(hass, entry, err)
     else:

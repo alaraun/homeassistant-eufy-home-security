@@ -849,7 +849,7 @@ async def test_a_refused_session_of_a_code_sign_in_is_one_repair_until_eufy_acce
     issue = _repair(hass, entry)
     assert issue is not None
     assert issue.is_fixable
-    assert issue.data == {"entry_id": entry.entry_id}
+    assert issue.data == {"entry_id": entry.entry_id, "scope": "eu"}
     assert SYNTHETIC.email not in str(issue.translation_placeholders)
     (line,) = _repair_lines(caplog)
     assert SYNTHETIC.email not in line
@@ -924,7 +924,10 @@ async def test_a_setup_without_a_device_list_shows_the_repair_and_its_fix_signs_
     assert len(_repair_lines(caplog)) == 1
     assert (refusing.logins, _reauth_flows(hass)) == (2, [])
 
-    await _hours_later(hass, built_clients)
+    # As _hours_later, in the store: the failed setup closed its client.
+    cache = await _cached(hass)
+    cache.section("throttle").pop("logins", None)
+    await cache.async_save()
     result = await _confirm_fix(hass, entry)
     await _finish_with_code(hass, refusing, result["next_flow"][1], refuses=False)
     await wait_until(lambda: _state(entry) is ConfigEntryState.LOADED)
@@ -979,6 +982,45 @@ async def test_the_fix_opens_the_sign_in_dialog_and_costs_nothing_itself(
     await advance_to_poll(hass, 61)
     await wait_until(lambda: _repair(hass, entry) is not None)
     assert refusing.logins == 4
+    await _unload_all(hass)
+
+
+async def test_the_dialog_of_the_fix_sends_nothing_while_its_code_could_not_be_answered(
+    hass: HomeAssistant,
+    refusing: Refusing,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """After a sign-in with a code one of the library's three is left: enough for the password,
+    not for the code eufy would then e-mail."""
+    refusing.on = False
+    entry = await set_up_warm(hass, seed_warm_cache)
+    await _sign_in_with_code(hass, refusing, entry)
+    await advance_to_poll(hass, 61)
+    await wait_until(lambda: _repair(hass, entry) is not None)
+    _, flow_id = (await _confirm_fix(hass, entry))["next_flow"]
+    await _hours_later(hass, built_clients)  # the account's first sign-in, and the two above
+    cache = built_clients[-1].cache
+    for _ in range(2):
+        cache.note_login(cloud_const.LOGIN_BUDGET_WINDOW_SECONDS, "eu")
+    await cache.async_save()
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_PASSWORD: SYNTHETIC.password}
+    )
+    await hass.async_block_till_done()
+
+    assert (result["step_id"], result["errors"]) == ("reauth_confirm", {"base": "sign_ins_spent"})
+    assert refusing.logins == 2
+    assert refusing.cloud.calls.count("send_code") == 1
+    assert _state(entry) is ConfigEntryState.LOADED
+    assert _repair(hass, entry) is not None
+
+    await _hours_later(hass, built_clients)
+    await _finish_with_code(hass, refusing, flow_id, refuses=False)
+    await hass.async_block_till_done()
+    assert refusing.logins == 4
+    assert _repair(hass, entry) is None
     await _unload_all(hass)
 
 

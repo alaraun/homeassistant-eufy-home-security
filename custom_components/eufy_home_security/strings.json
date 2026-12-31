@@ -25,6 +25,26 @@
           "password": "The current password of the eufy account. Repeated failed sign-ins lock the account for 24 hours, so check it before submitting."
         }
       },
+      "reauth_country": {
+        "title": "Sign in to eufy for one country",
+        "description": "Home Assistant signs in to eufy for {account} with the sign-in country **{country}**. The sign-ins for your other countries stay as they are.\n\nNothing is sent to eufy until you submit. eufy may then ask for a code it sends by email, or for the characters in a picture. The devices of this account are unavailable until the sign-in ends or you close this dialog.\n\neufy allows only a few sign-ins per day.",
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "Optional. Leave empty to sign in with the saved password."
+        }
+      },
+      "reauth_country_password": {
+        "title": "Sign in to eufy for one country",
+        "description": "Home Assistant signs in to eufy for {account} with the sign-in country **{country}**. It has no saved password that eufy accepts for this country, so enter the password of the eufy account. When eufy accepts it, Home Assistant saves it for all your countries. The sign-ins for your other countries stay as they are.\n\nNothing is sent to eufy until you submit. eufy may then ask for a code it sends by email, or for the characters in a picture. The devices of this account are unavailable until the sign-in ends or you close this dialog.\n\neufy allows only a few sign-ins per day.",
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "The current password of the eufy account. Repeated failed sign-ins lock the account for 24 hours, so check it before submitting."
+        }
+      },
       "reauth_take_over": {
         "title": "Sign the other client out of eufy?",
         "description": "Another app, device or integration is signed in with {account}. Continuing signs Home Assistant in to eufy and signs that other client out. Local control of your HomeBase keeps working meanwhile, so you can close this and try again later instead."
@@ -86,6 +106,11 @@
       "login_limited": "eufy is temporarily refusing sign-ins for this account. Wait before trying again: each attempt restarts the wait, and repeated attempts can lock the account for 24 hours.",
       "session_replaced": "Another app, device or integration signed in with this account and eufy ended the earlier session. Close that other client or wait, then try again.",
       "login_refused": "eufy refused the sign-in without saying that the password is wrong. Wait a few hours, then try again: each submit is a new sign-in, counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
+      "country_refused": "eufy refused the sign-in with this country. If your eufy account does not use this country, close this dialog and choose another one in the options of the integration (Configure). Repeated failed sign-ins lock the account for 24 hours.",
+      "country_password_refused": "eufy refused the password for this country. Check it before you submit again: repeated failed sign-ins lock the account for 24 hours. If the password is right, your eufy account may not use this country: close this dialog and choose another one in the options of the integration (Configure).",
+      "password_needed": "Enter the password. Home Assistant has no saved password that eufy accepts for this country, so it sent nothing to eufy.",
+      "new_country_refused": "eufy refused the sign-in with your new sign-in country. The password can still be right: submit the same password once more, and Home Assistant signs in with the country you used before. Repeated failed sign-ins lock the account for 24 hours.",
+      "sign_ins_spent": "Home Assistant makes at most 3 sign-ins in 6 hours, and the answer to a code or a captcha counts as one. Too few are left, so this sign-in was not sent to eufy. Try again 6 hours after the last sign-in.",
       "session_rejected": "eufy accepted the sign-in but then refused the session it gave. Wait a few hours, then try again: each submit is a new sign-in, counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
       "session_rejected_kept": "eufy accepted the sign-in but then refused to list the devices. Wait a few minutes, then submit the same email, password and country: for the first hours after that sign-in this asks only for the devices again, without a new sign-in. A change, or closing the dialog, makes the next submit a new sign-in, which counts toward the few eufy allows per day and may send a new code by e-mail. If it happens twice, attach a debug log to an issue on GitHub.",
       "cannot_connect": "Home Assistant could not reach eufy. Check the internet connection and try again."
@@ -93,6 +118,8 @@
     "abort": {
       "already_configured": "This eufy account is already set up in Home Assistant.",
       "reauth_successful": "eufy accepted the password. Home Assistant saved it and reloaded the account.",
+      "country_signed_in": "eufy accepted the sign-in. Home Assistant reloads the account.",
+      "country_removed": "This country is no longer a sign-in country of the account, so Home Assistant did not sign in.",
       "reconfigure_successful": "eufy accepted the sign-in. Home Assistant kept the session and reloaded the account."
     }
   },
@@ -299,6 +326,23 @@
         "custom_2": "Custom 2",
         "custom_3": "Custom 3"
       }
+    },
+    "country_waiting": {
+      "options": {
+        "verify_code": "eufy asks for a code that it sends by email.",
+        "captcha": "eufy asks for the characters in a picture.",
+        "login": "eufy refused the sign-in with this country.",
+        "password": "eufy refused the password for this country.",
+        "session": "eufy accepted the sign-in, but does not list the devices.",
+        "no_cluster": "eufy does not offer this country for the account.",
+        "no_answer": "There is no answer from eufy yet.",
+        "tries_again": "Home Assistant tries again later.",
+        "no_retry": "Home Assistant does not try again by itself.",
+        "before_works": "The countries you used before stay in use, and their devices work as before.",
+        "before_in_use": "The countries you used before stay in use.",
+        "before_ended": "The countries you used before stay in use. But no valid sign-in is left for {ended}, and Home Assistant makes no new one for a country you removed. The devices there still work locally. They get no new event pictures and no other new data from the eufy cloud, unless you choose the old country again in the options of the integration (Configure). Once eufy serves the new country, devices that it does not list leave Home Assistant.",
+        "going_back": "Going back to the countries you used before normally needs no new sign-in."
+      }
     }
   },
   "issues": {
@@ -335,14 +379,39 @@
         "step": {
           "confirm": {
             "title": "Sign in to eufy again with a new code",
-            "description": "eufy accepted the last sign-in of the eufy account {account}, code included, but refuses the session it gave. Home Assistant keeps that session, tries it again at each refresh and runs on from the saved account, so this can end by itself. It does not sign in again by itself, because eufy e-mails a new code at each sign-in of this account.\n\nContinue to open the sign-in dialog. Nothing is sent to eufy until you submit that dialog with the account's password: then eufy e-mails a new code, and the dialog asks for it. Wait until 6 hours after the last sign-in: Home Assistant sends at most 3 in 6 hours, and this one takes two, the password and the code. eufy allows only a few per day, and repeated failed ones lock the account for 24 hours. If eufy refuses the new session too, attach a debug log to an issue on GitHub.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+            "description": "eufy accepted the last sign-in of the eufy account {account} with the sign-in country {country}, code included, but refuses the session it gave. Home Assistant keeps that session, tries it again at each refresh and runs on from the saved account, so this can end by itself. It does not sign in again by itself, because eufy e-mails a new code at each sign-in of this account.\n\nContinue to open the sign-in dialog. Nothing is sent to eufy until you submit that dialog: then eufy e-mails a new code, and the dialog asks for it. Wait until 6 hours after the last sign-in: Home Assistant sends at most 3 in 6 hours, and this one takes two, the password and the code. eufy allows only a few per day, and repeated failed ones lock the account for 24 hours. If eufy refuses the new session too, attach a debug log to an issue on GitHub.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
           }
         },
         "abort": {
           "sign_in_opened": "Go on in the sign-in dialog. If it does not open, or you close it, open this repair again. It goes once eufy accepts the sign-in.",
+          "repair_gone": "This repair is no longer needed, so Home Assistant did not open the sign-in dialog.",
           "entry_not_enabled": "The eufy account is disabled in Home Assistant or no longer set up. Enable it under Settings > Devices & services, then try again."
         }
       }
+    },
+    "country_sign_in": {
+      "title": "eufy asks for a sign-in with {country} for {account}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Sign in to eufy for one country",
+            "description": "eufy does not serve these sign-in countries of the eufy account {account} yet:\n\n{countries}\n\n{before}\n\nSubmit to open the sign-in dialog for {country}. Nothing is sent to eufy until you submit that dialog too.\n\nIf you do not need this country, do not submit. Choose another country in the options of the integration (Configure). {going_back}\n\nDuring the sign-in the devices of this account are unavailable, until it ends or you close the dialog. It takes two sign-ins, the password and the answer to eufy's question, and Home Assistant makes at most 3 in 6 hours. When too few are left, it sends nothing and says so.\n\nIgnore hides this repair until the countries or the reason change.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          },
+          "confirm_password": {
+            "title": "Sign in to eufy for one country",
+            "description": "eufy does not serve these sign-in countries of the eufy account {account} yet:\n\n{countries}\n\n{before}\n\nSubmit to open the sign-in dialog for {country}, and enter the password of the eufy account there. Home Assistant does not send the saved one to this country again by itself, because repeated failed sign-ins lock the account for 24 hours. Nothing is sent to eufy until you submit that dialog too.\n\nIf you do not need this country, do not submit. Choose another country in the options of the integration (Configure). {going_back}\n\nDuring the sign-in the devices of this account are unavailable, until it ends or you close the dialog. It takes one sign-in, or two when eufy then asks a question, and Home Assistant makes at most 3 in 6 hours. When none is left, it sends nothing and says so. When this is the last one and eufy asks for a code, you cannot use that code: try again after 6 hours.\n\nIgnore hides this repair until the countries or the reason change.\n\nSee [Troubleshooting]({docs_url}) for more on this repair."
+          }
+        },
+        "abort": {
+          "sign_in_opened": "Go on in the sign-in dialog. If it does not open, or you close it, open this repair again. It goes once eufy serves the country.",
+          "repair_gone": "This repair is no longer needed, so Home Assistant did not open the sign-in dialog.",
+          "entry_not_enabled": "The eufy account is disabled in Home Assistant or no longer set up. Enable it under Settings > Devices & services, then try again."
+        }
+      }
+    },
+    "country_waiting": {
+      "title": "eufy does not serve a sign-in country of {account} yet",
+      "description": "These sign-in countries are not in use yet:\n\n{countries}\n\n{before}\n\nIf a country is wrong, choose another one in the options of the integration (Configure). {going_back}\n\nThis notice goes once eufy serves the country, or you remove it. Ignore hides it until the countries or the reason change."
     },
     "key_rejected": {
       "title": "{station} rejects its key",
