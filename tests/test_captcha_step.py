@@ -315,7 +315,7 @@ async def test_a_captcha_at_setup_shows_the_picture_and_the_right_answer_adds_th
 def test_the_captcha_form_has_the_answer_field_and_the_new_picture_switch() -> None:
     """Both optional: the frontend keeps Submit disabled while a required field is empty,
     and the switch alone must submit."""
-    from custom_components.eufy_home_security.config_flow import CAPTCHA_SCHEMA
+    from custom_components.eufy_home_security.challenge import CAPTCHA_SCHEMA
 
     markers = list(CAPTCHA_SCHEMA.schema)
     assert [str(marker) for marker in markers] == ["captcha_answer", "new_captcha"]
