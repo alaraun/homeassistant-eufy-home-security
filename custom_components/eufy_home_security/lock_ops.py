@@ -10,20 +10,16 @@ from __future__ import annotations
 
 from typing import Final
 
-from eufy_home_security import LockMethod, LockState, SecurityEvent
+from eufy_home_security import LockState, SecurityEvent
 from eufy_home_security.devices.locks import PUSH_STATES
 
 ACTION_LOCKED: Final = "locked"
 ACTION_UNLOCKED: Final = "unlocked"
 
-# Fault and offline pushes name a method, and are no lock or unlock.
-_NOT_AN_OPERATION: Final = frozenset({LockMethod.JAMMED, LockMethod.OFFLINE})
-
 
 def is_lock_operation(event: SecurityEvent) -> bool:
     """Whether ``event`` is a lock or unlock push the library maps to a lock state."""
-    method = event.lock_method
-    if method is None or method in _NOT_AN_OPERATION or event.event_type is None:
+    if event.lock_method is None or event.event_type is None:
         return False
     return PUSH_STATES.get(event.event_type) in (LockState.LOCKED, LockState.UNLOCKED)
 

@@ -278,8 +278,9 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   operation** event fires ``locked`` or ``unlocked`` on the same push, with
   ``person_name``, ``source``, ``triggered_at`` and ``authenticated``. A lock on its
   own needs the [Cloud push](#cloud-push) option, which is off by default; without it
-  nothing ever shows. Declared from the eufy app and the lock push, not tested on
-  hardware.
+  nothing ever shows. It is empty after a change without such a push, and after a
+  restart of Home Assistant. Declared from the eufy app and the lock push, not tested
+  on hardware.
 - Locked, unlocked, locking, unlocking and jammed as the lock reports them; passage mode
   shows unlocked, privacy mode locked, a bolt stopped between its positions jammed.
   Uncalibrated, calibrating and nothing reported yet show unknown. The attributes

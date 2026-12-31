@@ -254,12 +254,36 @@ async def test_an_unauthenticated_push_does_not_name_who_operated_the_lock(
     )
     assert forged.authenticated is False
     await _push(hass, entry, forged)
+    await wait_until(lambda: state_of(hass, lock_entity) == "locked")
     state = hass.states.get(lock_entity)
     assert state is not None
-    assert state.attributes.get(ATTR_CHANGED_BY) == "Alex"
+    assert state.attributes.get(ATTR_CHANGED_BY) is None
     fired = hass.states.get(event_id)
     assert fired is not None
     assert fired.attributes[ATTR_AUTHENTICATED] is False
+
+
+@pytest.mark.usefixtures("built_clients")
+async def test_a_report_that_repeats_the_state_keeps_who_operated_the_lock(
+    hass: HomeAssistant, fake_station: FakeStation, seed_warm_cache: Callable[..., None]
+) -> None:
+    """A HomeBase report that still says unlocked does not clear ``changed_by``."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    lock_entity = entity_id_for(hass, LOCK_DOMAIN, LOCK_SN, LOCK_KEY)
+    await _push(hass, entry, _lock_push(FINGERPRINT_UNLOCK, person_name="Alex", t_ms=now_ms()))
+    await wait_until(
+        lambda: (
+            (state := hass.states.get(lock_entity)) is not None
+            and state.attributes.get(ATTR_CHANGED_BY) == "Alex"
+        )
+    )
+    fake_station.params.setdefault(LOCK_CHANNEL, {})[LOCK_STATE_PARAM] = "3"
+    fake_station.send_param_dump()
+    await hass.async_block_till_done()
+    state = hass.states.get(lock_entity)
+    assert state is not None
+    assert state.state == "unlocked"
+    assert state.attributes.get(ATTR_CHANGED_BY) == "Alex"
 
 
 @pytest.mark.usefixtures("built_clients")

@@ -46,8 +46,9 @@ nothing yet. The library's state name and the reported raw value are attributes.
 ``changed_by`` is who last operated the lock: the name from an authenticated lock or
 unlock push the library accepted, else that push's method. It is set only when the
 library's ``LockStateChanged`` with source ``push`` arrives, so a late push the library
-dropped does not replace it. An unauthenticated push leaves it alone. A state change
-from any other source clears it, so an old name never stands beside a newer state.
+dropped does not replace it. A report that only repeats the state leaves it. Any change
+of state without such a push clears it, an unauthenticated message included, so an old
+name never stands beside a newer state. An unauthenticated message never sets it.
 """
 
 from __future__ import annotations
@@ -265,23 +266,20 @@ class _EufyLockBase(LockEntity):
         """Show the reading the library took, also one repeating the state (another source
         or raw value); ``EufySecurity.lock_state`` already holds it.
 
-        ``changed_by`` follows an accepted authenticated push, and is cleared when the
-        state changes from any other source.
+        ``changed_by`` follows an accepted authenticated push. A report that only repeats
+        the state leaves it. Any change of state without such a push clears it, an
+        unauthenticated message included; an unauthenticated message never sets it.
         """
         pending = self._pending_operation
         self._pending_operation = None
-        if event.source is LockStateSource.PUSH:
-            if pending is not None and not pending.authenticated:
-                pass
-            elif (
-                pending is not None
-                and pending.authenticated
-                and pending.event_type == event.event_type
-            ):
-                self._attr_changed_by = lock_ops.changed_by(pending)
-            else:
-                self._attr_changed_by = None
-        else:
+        if (
+            event.source is LockStateSource.PUSH
+            and pending is not None
+            and pending.authenticated
+            and pending.event_type == event.event_type
+        ):
+            self._attr_changed_by = lock_ops.changed_by(pending)
+        elif event.changed:
             self._attr_changed_by = None
         self.async_write_ha_state()
 

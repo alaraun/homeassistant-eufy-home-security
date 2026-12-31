@@ -1000,19 +1000,27 @@ async def test_a_station_less_lock_and_its_battery_are_unavailable_while_listed_
     clouds: dict[str, FakeCloud],
     back: str | None,
 ) -> None:
-    """Both go unavailable once the device list repeats the lock's offline status, and show
-    their states again when the list has it online or no longer tells."""
+    """The lock, its battery and its Lock operation event go unavailable once the device
+    list repeats the lock's offline status, and show their states again when the list
+    has it online or no longer tells."""
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
     entry = await set_up_account(hass, hass_storage, clouds, cloud)
     await start_fetch_done(hass)
-    shown = [lock_id(hass), battery_id(hass)]
-    assert [state_of(hass, e) for e in shown] == [HALockState.LOCKED, "55"]
+    lock = lock_id(hass)
+    battery = battery_id(hass)
+    event = entity_id_for(hass, EVENT_DOMAIN, LOCK_SN, LOCK_OPERATION_EVENT_KEY)
+    assert [state_of(hass, e) for e in (lock, battery)] == [HALockState.LOCKED, "55"]
 
     await list_online(entry, cloud, "0")
-    await wait_until(lambda: [state_of(hass, e) for e in shown] == [STATE_UNAVAILABLE] * 2)
+    await wait_until(
+        lambda: [state_of(hass, e) for e in (lock, battery, event)] == [STATE_UNAVAILABLE] * 3
+    )
 
     await list_online(entry, cloud, back)
-    await wait_until(lambda: [state_of(hass, e) for e in shown] == [HALockState.LOCKED, "55"])
+    await wait_until(
+        lambda: [state_of(hass, e) for e in (lock, battery)] == [HALockState.LOCKED, "55"]
+    )
+    assert state_of(hass, event) != STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("accounts", "confirmed_at_once")
