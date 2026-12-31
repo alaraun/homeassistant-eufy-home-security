@@ -1128,10 +1128,12 @@ hardware.
   panel, battery, signal, camera and buttons.
 - It is reached on demand when its model is on the eufy app's on-demand list (such as
   the T8170, the SoloCam C20 or a 4G Starlight Camera) or is marked as a battery device
-  (such as the Solar Wall Light Cam S120 or most battery doorbells). Other models keep a
-  connection: models not marked as battery devices, such as the wired doorbells, the
-  Wall Light Cam S100 or the eufyCam C31, and battery models without bundled settings,
-  such as the Battery Doorbell 8212. A camera or doorbell the eufy app reaches only over
+  (such as the Solar Wall Light Cam S120 or most battery doorbells). A camera or doorbell
+  without bundled settings is reached on demand when the eufy app files its model under
+  battery cameras, or when eufy's cloud lists both a battery level and a charging source
+  for it. The second can differ between two units of one model, such as the Battery
+  Doorbell 8212. Other models keep a connection, such as the wired doorbells, the Wall
+  Light Cam S100 or the eufyCam C31. A camera or doorbell the eufy app reaches only over
   WebRTC (such as the SoloCam E50 or eufyCam E52) is served as in [WebRTC
   stations](#webrtc-stations). Which locks on their own are reached on demand is listed
   under [Locks](#locks). The points below are for one reached on demand.
