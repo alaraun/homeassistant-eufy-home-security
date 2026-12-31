@@ -27,7 +27,7 @@
       },
       "reauth_country": {
         "title": "Sign in to eufy for one country",
-        "description": "Home Assistant signs in to eufy for {account} with the sign-in country **{country}**. The sign-ins for your other countries stay as they are.\n\nNothing is sent to eufy until you submit. eufy may then ask for a code it sends by email, or for the characters in a picture. The devices of this account are unavailable until the sign-in ends or you close this dialog.\n\neufy allows only a few sign-ins per day.",
+        "description": "Home Assistant signs in to eufy for {account} with the sign-in country **{country}**. The sign-ins for your other countries stay as they are.\n\nNothing is sent to eufy until you submit. eufy may then ask for a code it sends by email, or for the characters in a picture. During the sign-in the devices of this account are unavailable.\n\neufy allows only a few sign-ins per day.",
         "data": {
           "password": "Password"
         },
@@ -37,7 +37,7 @@
       },
       "reauth_country_password": {
         "title": "Sign in to eufy for one country",
-        "description": "Home Assistant signs in to eufy for {account} with the sign-in country **{country}**. It has no saved password that eufy accepts for this country, so enter the password of the eufy account. When eufy accepts it, Home Assistant saves it for all your countries. The sign-ins for your other countries stay as they are.\n\nNothing is sent to eufy until you submit. eufy may then ask for a code it sends by email, or for the characters in a picture. The devices of this account are unavailable until the sign-in ends or you close this dialog.\n\neufy allows only a few sign-ins per day.",
+        "description": "Home Assistant signs in to eufy for {account} with the sign-in country **{country}**. It has no saved password that eufy accepts for this country, so enter the password of the eufy account. When eufy accepts it, Home Assistant saves it for all your countries. The sign-ins for your other countries stay as they are.\n\nNothing is sent to eufy until you submit. eufy may then ask for a code it sends by email, or for the characters in a picture. During the sign-in the devices of this account are unavailable.\n\neufy allows only a few sign-ins per day.",
         "data": {
           "password": "Password"
         },
