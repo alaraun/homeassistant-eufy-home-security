@@ -277,6 +277,7 @@ class _EufyLockBase(LockEntity):
             and pending is not None
             and pending.authenticated
             and pending.event_type == event.event_type
+            and (pending.event_time_ms is None or event.observed_at == pending.event_time_ms / 1000)
         ):
             self._attr_changed_by = lock_ops.changed_by(pending)
         elif event.changed:
