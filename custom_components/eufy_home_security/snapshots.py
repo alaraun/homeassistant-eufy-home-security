@@ -57,12 +57,17 @@ only decides what Home Assistant shows, and when it asks:
     (``Station.async_event_image`` with ``ImageSource.THUMBNAIL``: the camera's newest
     still, returned only when its time matches the detection's), first asked a fixed
     delay after the detection, since the camera writes it seconds after its push. A
-    still not written yet keeps the current image and is asked once more after a
-    further delay, then given up; a later detection's still is given up at once. It
+    still not written yet (``StillNotWrittenError``) keeps the current image and is
+    asked for again: twice at a camera known to be mains-powered, the last time about
+    70 s after the detection, once at any other, since each look wakes a battery
+    camera. Then it is given up; a later detection's still is given up at once. It
     never replaces the detection's HD image: then it goes to the event history only,
     beside the HD image, as kind ``<detection>_thumbnail``, since the two show
     different moments. A detection while that fetch is queued, running or owed joins
-    it; a later detection time earns its own later attempt.
+    it; a later detection time counts its own looks from there, and starts at a first
+    look of its own when the fetch owed or running is the earlier detection's third.
+    The first two looks end the camera's running live view, as every job of a
+    standalone camera does; the third is left out instead.
 
   The push pair of one detection captures and fetches once. An unauthenticated push
   never wakes a camera. Owed attempts are dropped at unload. The same ordering rules
@@ -168,6 +173,7 @@ from eufy_home_security import (
     SecurityEvent,
     Station,
     StillFormat,
+    StillNotWrittenError,
     UnsupportedConnInitError,
     UnsupportedError,
     VideoCodec,
@@ -194,6 +200,7 @@ from .const import (
     REFRESH_TRIGGER_FRAME_TIMEOUT_SECONDS,
     RTC_LIVE_IMAGE_TIMEOUT_SECONDS,
     STANDALONE_IMAGE_RETRY_DELAY_SECONDS,
+    STANDALONE_THIRD_LOOK_SECONDS,
     STANDALONE_THUMBNAIL_DELAY_SECONDS,
     THUMBNAIL_RETRY_DELAY_SECONDS,
     THUMBNAIL_TIMEOUT_SECONDS,
@@ -399,7 +406,7 @@ def camera_image_mode(value: object) -> CameraImageMode:
 
 
 def _monotonic() -> float:
-    """The cooldown clock; tests replace this module attribute."""
+    """The clock of the cooldown and of a detection's age; tests replace this attribute."""
     return time.monotonic()
 
 
@@ -464,10 +471,12 @@ class _CameraStill:
     standalone_event: SecurityEvent | None = None
     standalone_time_ms: int = 0
     standalone_seq: int = 0
-    # Its thumbnail: whether a fetch is queued or running, whether the time already
-    # used its one later fetch, and the timer of the owed (first or later) fetch.
+    # Its thumbnail: whether a fetch is queued or running, when the detection arrived
+    # (``_monotonic``), how many later fetches it was given, and the timer of the owed
+    # (first or later) fetch.
     standalone_queued: bool = False
-    standalone_retried: bool = False
+    standalone_since: float = 0.0
+    standalone_retries: int = 0
     cancel_standalone_thumbnail: CALLBACK_TYPE | None = None
     # Its live keyframe: whether a capture is queued, the detection time the running
     # one serves, whether a later detection is owed one more, and the newest
@@ -512,9 +521,6 @@ _STANDALONE_LIVE_JOB: Final = "standalone_live"
 # The jobs that run in the WebRTC lane where the camera streams on a WebRTC live call; a
 # standalone camera's detection picture (_STANDALONE_LIVE_JOB) does not.
 _LIVE_IMAGE_JOBS: Final = frozenset({_LIVE_JOB, _CAPTURE_JOB})
-# The library's RecordNotFoundError text for a standalone still the camera has not
-# written yet (retry later), as against one a later detection replaced (give up).
-_STILL_NOT_WRITTEN: Final = "not written yet"
 
 
 class SnapshotManager:
@@ -529,6 +535,7 @@ class SnapshotManager:
         camera_image: CameraImageMode,
         full_resolution_capture: bool = False,
         yield_media: Callable[[str], Awaitable[None]],
+        slot_view: Callable[[str], str | None],
         refresh_keyframe: int = DEFAULT_REFRESH_KEYFRAME,
         cache: StillCache | None = None,
         history: EventHistory | None = None,
@@ -541,7 +548,9 @@ class SnapshotManager:
         names no client type, never touches
         ``entry.runtime_data`` (which does not exist yet when a detection during setup
         queues the first job), and never imports ``streaming.py``: the dependency runs
-        one way only. ``cache`` receives every stored still (``still_cache.py``), and so
+        one way only. ``slot_view``, injected for the same reasons, names the camera
+        whose live view ``yield_media`` would end now, None for none.
+        ``cache`` receives every stored still (``still_cache.py``), and so
         does ``history`` (``history.py``), with the still's own moment and kind.
         ``push_image`` is the client's ``async_push_image``; None shows no push picture.
         ``full_resolution_capture`` makes a "Capture live image" press wait for the full
@@ -557,6 +566,7 @@ class SnapshotManager:
         self._camera_image = camera_image
         self._refresh_keyframe = refresh_keyframe
         self._yield_media = yield_media
+        self._slot_view = slot_view
         self._cameras: dict[str, _CameraStill] = {}
         # Per station serial and lane (True: live images on a WebRTC live call).
         self._workers: dict[tuple[str, bool], _StationWorker] = {}
@@ -931,9 +941,14 @@ class SnapshotManager:
         camera.seq += 1
         camera.standalone_seq = camera.seq
         if camera.standalone_event is None or when > camera.standalone_time_ms:
-            # A later detection time earns its own later attempt.
+            # A later detection time counts its own looks. The third look owed is the
+            # earlier detection's and may be far off: the later one starts at its first.
             camera.standalone_time_ms = when
-            camera.standalone_retried = False
+            camera.standalone_since = _monotonic()
+            if camera.standalone_retries == 2 and camera.cancel_standalone_thumbnail is not None:
+                camera.cancel_standalone_thumbnail()
+                camera.cancel_standalone_thumbnail = None
+            camera.standalone_retries = 0
         camera.standalone_event = event
         # The thumbnail is owed first: the capture's worker starts eagerly, and a capture
         # the library refuses before sending anything settles inside this call, which
@@ -1156,10 +1171,15 @@ class SnapshotManager:
             )
             camera = self._cameras[device_sn]
             # A standalone camera carries one stream: its live view ends before any
-            # job. A HomeBase job runs beside live views (async_open_media). A failed
-            # yield still runs the job, whose own cleanup clears its queued flag.
+            # job, except a detection's third look, which is left out instead. A HomeBase
+            # job runs beside live views (async_open_media). A failed yield still runs
+            # the job, whose own cleanup clears its queued flag.
             if worker.station.is_standalone:
                 try:
+                    if job == _STANDALONE_JOB and self._third_look_left_out(
+                        worker.station, camera, device_sn
+                    ):
+                        continue
                     await self._yield_media(worker.station.serial)
                 except asyncio.CancelledError:
                     raise
@@ -1229,12 +1249,16 @@ class SnapshotManager:
                             worker.station, camera, device_sn, record, seq
                         )
                 elif job == _STANDALONE_JOB:
+                    third = camera.standalone_retries == 2
+                    asked_ms = camera.standalone_time_ms
                     camera.in_flight_authenticated = True
                     try:
                         await self._async_standalone_image(worker.station, camera, device_sn)
                     finally:
                         camera.in_flight_authenticated = False
                         camera.standalone_queued = False
+                        if third and camera.standalone_time_ms > asked_ms:
+                            self._start_standalone_looks(worker.station, camera, device_sn)
                         _settle_standalone(camera)
                 elif job == _STANDALONE_LIVE_JOB:
                     camera.standalone_live_queued = False
@@ -1969,9 +1993,8 @@ class SnapshotManager:
         """A standalone camera's event still for its newest detection.
 
         The library returns the camera's newest still only when it is the detection's.
-        One not written yet is asked once more after
-        ``STANDALONE_IMAGE_RETRY_DELAY_SECONDS``, then given up; so is a still of an
-        earlier detection when a later one joined during the fetch. A still of a
+        One not written yet is asked for again (:meth:`_retry_standalone_image`), and so
+        is the still of a later detection that joined during the fetch. A still of a
         detection whose HD image is shown never replaces it: it goes to the event
         history only, as kind ``<detection>_thumbnail``.
         """
@@ -1990,9 +2013,16 @@ class SnapshotManager:
         try:
             async with asyncio.timeout(REFRESH_THUMBNAIL_TIMEOUT_SECONDS):
                 image = await station.async_event_image(event, ImageSource.THUMBNAIL)
-        except RecordNotFoundError as err:
-            if _STILL_NOT_WRITTEN in str(err):
-                self._retry_standalone_image(station, camera, device_sn, "not written yet", start)
+        except StillNotWrittenError:
+            self._retry_standalone_image(station, camera, device_sn, "not written yet", start)
+            return
+        except RecordNotFoundError:
+            if camera.standalone_time_ms > asked_ms and _mains_powered(station, device_sn):
+                # The answer is about the earlier detection. Another camera is not asked
+                # again for the later one: that could wake it.
+                self._retry_standalone_image(
+                    station, camera, device_sn, "no still of an earlier detection", start
+                )
                 return
             _LOGGER.debug(
                 "Standalone event image of %s: no still of this detection, gave up, keeping"
@@ -2069,28 +2099,70 @@ class SnapshotManager:
     def _retry_standalone_image(
         self, station: Station, camera: _CameraStill, device_sn: str, what: str, start: float
     ) -> None:
-        """Ask a standalone camera's event still once more later, unless asked already."""
+        """Ask a standalone camera's event still again later, unless its looks are used up.
+
+        The second look comes ``STANDALONE_IMAGE_RETRY_DELAY_SECONDS`` after the first. A
+        mains-powered camera (:func:`_mains_powered`) gets a third,
+        ``STANDALONE_THIRD_LOOK_SECONDS`` after the detection arrived and no sooner than
+        that delay; any other gets two.
+        """
         serial = redact_serial(device_sn)
-        if camera.standalone_retried:
+        looks = camera.standalone_retries + 1
+        if looks >= (3 if _mains_powered(station, device_sn) else 2):
             _LOGGER.debug(
-                "Standalone event image of %s: %s again, gave up, keeping the image, in %.1f s",
+                "Standalone event image of %s: %s at look %d, gave up, keeping the image,"
+                " in %.1f s",
                 serial,
                 what,
+                looks,
                 _elapsed(start),
             )
             return
-        camera.standalone_retried = True
-        self._schedule_standalone_thumbnail(
-            station, camera, device_sn, STANDALONE_IMAGE_RETRY_DELAY_SECONDS
-        )
+        delay: float = STANDALONE_IMAGE_RETRY_DELAY_SECONDS
+        if looks == 2:
+            waited = _monotonic() - camera.standalone_since
+            delay = max(delay, STANDALONE_THIRD_LOOK_SECONDS - waited)
+        camera.standalone_retries = looks
+        self._schedule_standalone_thumbnail(station, camera, device_sn, delay)
         _LOGGER.debug(
-            "Standalone event image of %s: %s, keeping the image, fetching again in %s s,"
+            "Standalone event image of %s: %s, keeping the image, fetching again in %.0f s,"
             " in %.1f s",
             serial,
             what,
-            STANDALONE_IMAGE_RETRY_DELAY_SECONDS,
+            delay,
             _elapsed(start),
         )
+
+    def _start_standalone_looks(
+        self, station: Station, camera: _CameraStill, device_sn: str
+    ) -> None:
+        """Give a detection that came during an earlier one's third look its own first look.
+
+        Whatever that look answered: it was not asked about this detection, whose looks
+        count from its own arrival.
+        """
+        if camera.standalone_event is None:  # Dropped at unload.
+            return
+        if camera.cancel_standalone_thumbnail is not None:
+            camera.cancel_standalone_thumbnail()
+        camera.standalone_retries = 0
+        waited = _monotonic() - camera.standalone_since
+        self._schedule_standalone_thumbnail(
+            station, camera, device_sn, max(0, STANDALONE_THUMBNAIL_DELAY_SECONDS - waited)
+        )
+
+    def _third_look_left_out(self, station: Station, camera: _CameraStill, device_sn: str) -> bool:
+        """End the search at the third look instead of ending a live view for it."""
+        if camera.standalone_retries != 2 or self._slot_view(station.serial) is None:
+            return False
+        _LOGGER.debug(
+            "Standalone event image of %s: third look left out, a live view is running,"
+            " keeping the image",
+            redact_serial(device_sn),
+        )
+        camera.standalone_queued = False
+        _settle_standalone(camera)
+        return True
 
     @callback
     def _async_standalone_thumbnail_due(
@@ -2558,6 +2630,16 @@ def _local_time(value: str | None, zone: tzinfo) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=zone)
     return parsed
+
+
+def _mains_powered(station: Station, device_sn: str) -> bool:
+    """Whether the camera is known to be mains-powered, so that one more look wakes nothing.
+
+    Neither answer tells alone. ``connects_on_demand`` is False too for a battery model the
+    library has no settings of, whose ``has_battery`` is None (unknown): only its False
+    counts. That one is False too for a battery device whose level is a voltage.
+    """
+    return not station.connects_on_demand and station.has_battery(device_sn) is False
 
 
 def _offers_trigger_frame(station: Station, device_sn: str) -> bool:

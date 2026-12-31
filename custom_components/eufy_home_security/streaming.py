@@ -716,6 +716,14 @@ class StreamManager:
         await station.async_goto_preset(device_sn, target, settle=0)
         return True
 
+    def slot_view(self, station_serial: str) -> str | None:
+        """The camera whose live view :meth:`async_yield_media` would end now, if any."""
+        station = next((s for s in self._station_objs.values() if s.serial == station_serial), None)
+        holder = None if station is None else station.media_slot_camera
+        if holder is None or holder not in self._serials or not self._running(holder):
+            return None
+        return holder
+
     async def async_yield_media(self, station_serial: str) -> None:
         """End the live view holding the station session's media slot, if any.
 
@@ -730,9 +738,8 @@ class StreamManager:
         subscriber. A cheap no-op when nothing runs; a close that overruns finishes
         detached, because a detection still is time-critical.
         """
-        station = next((s for s in self._station_objs.values() if s.serial == station_serial), None)
-        holder = None if station is None else station.media_slot_camera
-        if holder is None or holder not in self._serials:
+        holder = self.slot_view(station_serial)
+        if holder is None:
             return
         await self._async_abort(holder, "a media operation needs the station's one media slot")
 

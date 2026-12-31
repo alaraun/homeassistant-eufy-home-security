@@ -374,7 +374,12 @@ async def test_a_standalone_capture_runs_even_when_ending_the_live_view_raised(
             raise RuntimeError("yield failed")
 
     manager = SnapshotManager(
-        hass, entry, live_snapshot=False, camera_image=CameraImageMode.HD, yield_media=yield_media
+        hass,
+        entry,
+        live_snapshot=False,
+        camera_image=CameraImageMode.HD,
+        yield_media=yield_media,
+        slot_view=lambda _serial: None,
     )
     captures: list[str] = []
 

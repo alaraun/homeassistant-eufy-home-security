@@ -969,9 +969,12 @@ async def test_a_live_capture_beside_a_live_view_takes_an_extra_session(
     entry = await set_up_warm(hass, seed_warm_cache)
     station = entry.runtime_data.coordinators[SYNTHETIC.station_sn].station
     client = await hass_client_no_auth()
+    streams = entry.runtime_data.streaming
+    assert streams.slot_view(station.serial) is None
     response = await client.get(await _stream_path(hass, _camera_id(hass)))
     assert (await _read_ts(response))[0] == TS_SYNC
     assert station.media_slot_camera == SYNTHETIC.camera_sn
+    assert streams.slot_view(station.serial) == SYNTHETIC.camera_sn
 
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
         await _press_capture(hass, SYNTHETIC.camera_sn)
