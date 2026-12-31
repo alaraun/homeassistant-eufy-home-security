@@ -386,13 +386,15 @@ class EufyAlarmEvent(_EufyStationEvent):
     def _async_on_alarm_changed(self, event: AlarmChanged) -> None:
         """Fire triggered or stopped for one library alarm transition.
 
-        ``AlarmChanged`` is authenticated and carries no event time, so the time is
-        the host's, as the library stamps the P2P frame. ``stop_source`` is the
-        library's stop code name (``app``), only when a stop named one.
+        ``AlarmChanged`` carries no event time, so the time is the host's, as the
+        library stamps the P2P frame. ``authenticated`` is the event's own; a genuine
+        alarm can read False (every alarm frame of an RSA session), so nothing is left
+        out for it. ``stop_source`` is the library's stop code name (``app``), only
+        when a stop named one.
         """
         attributes: dict[str, str | bool] = {
             ATTR_TRIGGERED_AT: dt_util.utcnow().isoformat(timespec="milliseconds"),
-            ATTR_AUTHENTICATED: True,
+            ATTR_AUTHENTICATED: event.authenticated,
         }
         if event.alarming:
             event_type = detections.ALARM_EVENT_TYPES[AlarmPhase.TRIGGERED]

@@ -99,15 +99,15 @@ class EufyGuardModePanel(EufyStationEntity, AlarmControlPanelEntity, RestoreEnti
     library emits one ``GuardModeChanged`` per change of either, so a slot boundary
     moves the panel once and never through custom bypass.
 
-    **The alarm.** The library's ``AlarmChanged``, on the station's alarm signal, is
-    the one source of triggered and of its end: one start and one end per alarm
-    across the P2P alarm frames (no push opt-in needed) and the cloud alarm pushes,
-    authenticated and ordered by the library. ``alarming=True`` shows triggered (over
-    pending or arming) and restarts the alarm timeout; ``alarming=False`` ends a shown
-    triggered or pending. It carries no event time, so the alarm is stamped with the
-    host clock less ``ALARM_CHANGED_SKEW_SECONDS`` to order the pushes below against
-    it. The alarm push's own ``SecurityEvent`` neither raises nor ends triggered, so
-    an alarm seen on both channels transitions once.
+    **The alarm.** The library's ``AlarmChanged``, on the station's alarm signal, is the one
+    source of triggered and of its end: one start and one end per alarm across the P2P alarm
+    frames (no push opt-in needed) and the cloud alarm pushes, ordered by the library; one
+    that was not authenticated counts too, since the library repeats none. ``alarming=True``
+    shows triggered (over pending or arming) and restarts the alarm timeout;
+    ``alarming=False`` ends a shown triggered or pending. It carries no event time, so the
+    alarm is stamped with the host clock less ``ALARM_CHANGED_SKEW_SECONDS`` to order the
+    pushes below against it. The alarm push's own ``SecurityEvent`` neither raises nor ends
+    triggered, so an alarm seen on both channels transitions once.
 
     **The alarm delay.** The library's ``AlarmDelayChanged``, on the station's alarm
     delay signal, is the station's own entry delay frame (P2P, no push opt-in needed).

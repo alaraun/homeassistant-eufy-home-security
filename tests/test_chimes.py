@@ -29,6 +29,7 @@ from conftest import (
 from eufy_home_security import (
     CommandNotAppliedError,
     CommandUnsupportedError,
+    CurrentValueUnknownError,
     DeviceTimeoutError,
     EufySecurity,
     MiniBaseChime,
@@ -597,6 +598,12 @@ def _failing(error: Exception) -> Callable[..., Any]:
             {"target": "Door Hall ringtone", "station": "Home Base"},
         ),
         (
+            CurrentValueUnknownError(6239, "not listed"),
+            HomeAssistantError,
+            "setting_value_unknown",
+            {"target": "Door Hall ringtone", "station": "Home Base"},
+        ),
+        (
             CommandUnsupportedError(6239, -108),
             HomeAssistantError,
             "setting_command_unsupported",
@@ -618,6 +625,7 @@ def _failing(error: Exception) -> Callable[..., Any]:
     ids=[
         "refused-value",
         "not-applied",
+        "value-unknown",
         "command-unsupported",
         "timed-out",
         "connection-unsupported",

@@ -22,6 +22,7 @@ from eufy_home_security import (
     CommandNotAppliedError,
     CommandRejectedError,
     CommandUnsupportedError,
+    CurrentValueUnknownError,
     EufySecurity,
     EufySecurityError,
     KeyRejectedError,
@@ -69,6 +70,7 @@ _REFUSALS: Final = (
     (CommandRejectedError(1350, 6, "refused"), "setting_rejected"),
     (CommandUnsupportedError(1350, -108), "setting_command_unsupported"),
     (CommandNotAppliedError(1350), "setting_not_applied"),
+    (CurrentValueUnknownError(1350), "setting_value_unknown"),
     (AccountRejectedError(1350, -104), "account_rejected"),
 )
 _REFUSAL_IDS: Final = [key for _, key in _REFUSALS]

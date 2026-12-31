@@ -72,6 +72,7 @@ from eufy_home_security import (
     CloudDevice,
     CommandNotAppliedError,
     ConfigChangedError,
+    CurrentValueUnknownError,
     EufySecurityError,
     GuardMode,
     LoginNeed,
@@ -677,6 +678,9 @@ def _error(err: EufySecurityError, serials: _Serials) -> tuple[str, str]:
     if isinstance(err, UnsupportedError):
         return websocket_api.ERR_NOT_SUPPORTED, text
     if isinstance(err, CommandNotAppliedError):
+        if isinstance(err, CurrentValueUnknownError) and err.device_sns:
+            # The library's text has the channels of the devices only.
+            text = f"{serials.message(', '.join(err.device_sns), err.device_sns)}: {text}"
         return ERR_NOT_APPLIED, text
     if isinstance(err, AccountRejectedError):
         return ERR_ACCOUNT_REJECTED, _account_hint(serials, serials.station_sn)
@@ -971,15 +975,21 @@ async def _ws_mode_table_set(
                 return None
             return {serials.mode_serial(device_id): v for device_id, v in values.items()}
 
-        await target.station.async_set_mode_actions(
-            mode,
-            by_serial(msg[ATTR_ACTIONS]) or {},
-            entry_s=msg.get(ATTR_ENTRY_S),
-            exit_s=msg.get(ATTR_EXIT_S),
-            entry_devices=by_serial(msg.get(ATTR_ENTRY_DEVICES)),
-            exit_devices=by_serial(msg.get(ATTR_EXIT_DEVICES)),
-            expect_revision=msg[ATTR_EXPECT_REVISION],
-        )
+        actions = by_serial(msg[ATTR_ACTIONS]) or {}
+        try:
+            await target.station.async_set_mode_actions(
+                mode,
+                actions,
+                entry_s=msg.get(ATTR_ENTRY_S),
+                exit_s=msg.get(ATTR_EXIT_S),
+                entry_devices=by_serial(msg.get(ATTR_ENTRY_DEVICES)),
+                exit_devices=by_serial(msg.get(ATTR_EXIT_DEVICES)),
+                expect_revision=msg[ATTR_EXPECT_REVISION],
+            )
+        except CurrentValueUnknownError as err:
+            # Without serials it is about one of the devices being changed.
+            err.device_sns = err.device_sns or tuple(actions)
+            raise
         return payload(hass, target)
 
     await _answer(hass, connection, msg, handler)

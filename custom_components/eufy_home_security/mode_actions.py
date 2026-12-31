@@ -21,8 +21,11 @@ reports during a write stops the call; a station written before it keeps its wri
 Errors: ``UnsupportedConnInitError`` -> ``connection_unsupported``; ``ValueError`` (flags
 that clash) -> ``mode_actions_invalid``; ``AccountRejectedError`` and ``CameraWakeError``
 as a setting write's; any other station refusal (``CommandRejectedError``) ->
-``mode_actions_rejected`` (its code); any other ``CommandError``
-(``CommandNotAppliedError``: a fresh read or the read-back lacks it) ->
+``mode_actions_rejected`` (its code); ``CurrentValueUnknownError`` (the fresh read lacks a
+device or its current actions; nothing sent) -> ``mode_actions_value_unknown``, naming the
+devices of ``device_sns`` (one of the mode's table, not always a target), else the targets,
+since the library's text has channel numbers only; any other
+``CommandError`` (``CommandNotAppliedError``: the read-back lacks the write) ->
 ``mode_actions_not_applied``; any other ``UnsupportedError`` (the library's refusal before
 sending: a custom mode the station stores no table for, a standalone camera whose actions
 neither it nor eufy's cloud lists, or whose cloud list lacks a delay or siren trigger the
@@ -52,6 +55,7 @@ from eufy_home_security import (
     CameraWakeError,
     CommandError,
     CommandRejectedError,
+    CurrentValueUnknownError,
     DeviceTimeoutError,
     EufySecurityError,
     GuardMode,
@@ -80,6 +84,7 @@ from .const import (
     EXC_MODE_ACTIONS_STATION_UNSUPPORTED,
     EXC_MODE_ACTIONS_UNCONFIRMED,
     EXC_MODE_ACTIONS_UNSUPPORTED,
+    EXC_MODE_ACTIONS_VALUE_UNKNOWN,
     SERVICE_SET_MODE_ACTIONS,
 )
 from .homebase import action_flags, name_devices, parse_mode_id
@@ -294,6 +299,16 @@ def write_failed(
                     "station": station,
                     "target": what,
                     "code": str(err.code),
+                },
+            )
+        if isinstance(err, CurrentValueUnknownError):
+            listed = name_devices(hass, target, ", ".join(err.device_sns), err.device_sns)
+            return HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=EXC_MODE_ACTIONS_VALUE_UNKNOWN,
+                translation_placeholders={
+                    "station": station,
+                    "devices": listed or ", ".join(write.names),
                 },
             )
         return HomeAssistantError(

@@ -635,6 +635,9 @@
     "setting_not_applied": {
       "message": "{station} took the change to {target} but did not apply it. The entity shows the value {station} last reported; check that the device is online and try again."
     },
+    "setting_value_unknown": {
+      "message": "Nothing was sent to {station}: the change to {target} has to keep a value the device holds now, and {station} did not report it in a form Home Assistant can use. Check that the device is online and try again."
+    },
     "setting_rejected": {
       "message": "{station} refused the change to {target}. The entity shows the value {station} last reported."
     },
@@ -645,7 +648,7 @@
       "message": "{station} refused {target}: it does not accept this eufy account. Check in the eufy app that {station} is shared with this eufy account; trying again changes nothing until it is."
     },
     "setting_device_unavailable": {
-      "message": "The device {target} belongs to cannot be addressed, so nothing was sent and the entity still shows the value the HomeBase last reported. eufy's device list does not pair it to this HomeBase, or names no slot for it. If the device was removed or re-paired, reload the integration; otherwise check that it is still paired in the eufy app."
+      "message": "The device {target} belongs to cannot be addressed, so nothing was sent and the entity still shows the value the HomeBase last reported. eufy's device list does not pair it to this HomeBase, or names no usable slot for it. If the device was removed or re-paired, reload the integration; otherwise check that it is still paired in the eufy app."
     },
     "setting_unconfirmed": {
       "message": "The device did not confirm the change to {target} in time. It may still apply: the entity shows unknown until the next update shows the value in force."
@@ -910,6 +913,9 @@
     },
     "mode_actions_invalid": {
       "message": "These actions cannot be set together, so nothing was sent: {reason}"
+    },
+    "mode_actions_value_unknown": {
+      "message": "Nothing was sent to {station}, because it did not report all current actions of {devices}, and the change has to keep them. Check in the eufy app that each device named here is online, then try again."
     },
     "mode_actions_not_applied": {
       "message": "{station} does not show the change: {reason}. Check that the device is online and try again."

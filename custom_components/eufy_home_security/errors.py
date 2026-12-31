@@ -66,6 +66,7 @@ from eufy_home_security import (
     CommunicationError,
     ConnectionChanged,
     CredentialsRefreshed,
+    CurrentValueUnknownError,
     DetectionDelivery,
     DetectionDeliveryReport,
     DeviceBusyError,
@@ -190,6 +191,7 @@ from .const import (
     EXC_SETTING_REJECTED,
     EXC_SETTING_UNCONFIRMED,
     EXC_SETTING_VALUE_INVALID,
+    EXC_SETTING_VALUE_UNKNOWN,
     EXC_SIREN_ACCOUNT_REJECTED,
     EXC_SIREN_DURATION_INVALID,
     EXC_SIREN_NOT_CONFIRMED,
@@ -384,6 +386,7 @@ _STATION_NAMED_KEYS: Final = frozenset(
         EXC_SETTING_COMMAND_UNSUPPORTED,
         EXC_SETTING_NOT_APPLIED,
         EXC_SETTING_REJECTED,
+        EXC_SETTING_VALUE_UNKNOWN,
     }
 )
 
@@ -504,7 +507,9 @@ def setting_write_failed(
 
     The outcomes and order of :func:`arm_failed`, except that a ``CommandError`` (the
     station did not apply the value, answered "not supported", or refused) has keys of
-    its own: "the change was not applied" is not "the alarm was not armed".
+    its own: "the change was not applied" is not "the alarm was not armed". One of them,
+    ``CurrentValueUnknownError``, is raised before anything is sent: the write changes one
+    part of a value and the current value is not known.
 
     ``target`` is the entity's translated name, or its catalog key when it has none.
     The station's own answers add ``station`` (``station_name``) and name the target
@@ -520,6 +525,8 @@ def setting_write_failed(
         key = EXC_SESSION_REPLACED_SEE_REPAIRS
     elif isinstance(err, CameraWakeError):
         key = EXC_ON_DEMAND_UNREACHABLE
+    elif isinstance(err, CurrentValueUnknownError):
+        key = EXC_SETTING_VALUE_UNKNOWN
     elif isinstance(err, CommandError):
         key = _command_key(
             err, EXC_SETTING_NOT_APPLIED, EXC_SETTING_COMMAND_UNSUPPORTED, EXC_SETTING_REJECTED
@@ -547,7 +554,8 @@ def setting_device_unavailable(target: str) -> HomeAssistantError:
 
     ``Station.channel_for`` raises ``UnsupportedError`` when eufy's latest device list
     does not pair the device to this station (until the reload it schedules) or its
-    cloud record names no channel. The device keeps its entities (the catalog
+    cloud record names no channel; a write to a channel its command cannot carry raises
+    ``DeviceChannelError``. The device keeps its entities (the catalog
     resolves them from the serial), so a user can press one of its controls and gets
     this sentence, not a traceback. ``target`` is the entity's translated name, never
     a serial; the library's message is kept only as the cause.

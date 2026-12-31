@@ -259,9 +259,8 @@ DOORBELL_EVENT_KEY: Final = "doorbell"
 # Who changed the guard mode, as a source label (keypad, key fob, app), never the
 # sender-supplied user name.
 ATTR_CHANGED_BY: Final = "changed_by"
-# Whether the push behind an alarm event was authenticated (GCM or cloud). An ECB
-# trigger or delay still fires the alarm event, marked False, so an automation can
-# refuse one that could be forged.
+# Whether the frame or push behind an alarm event is proven to come from the station or
+# from eufy. One that is not still fires the event, marked False; a genuine alarm often is.
 ATTR_AUTHENTICATED: Final = "authenticated"
 # Who stopped the alarm, on an alarm_stopped fired from the library's AlarmChanged:
 # the library's AlarmStopSource name (app, keypad, homebase), absent when unknown.
@@ -352,12 +351,15 @@ EXC_GUARD_MODE_COMMAND_UNSUPPORTED: Final = "guard_mode_command_unsupported"
 # A setting write the station answered but did not apply. The entity keeps
 # the last value it read, so nothing shows a value the station never took.
 EXC_SETTING_NOT_APPLIED: Final = "setting_not_applied"
+# A write that changes one part of a value whose current state the device does not report
+# (``CurrentValueUnknownError``); nothing was sent.
+EXC_SETTING_VALUE_UNKNOWN: Final = "setting_value_unknown"
 EXC_SETTING_REJECTED: Final = "setting_rejected"
 EXC_SETTING_COMMAND_UNSUPPORTED: Final = "setting_command_unsupported"
 # An arm or write the station refused for the account it was sent under (-104).
 EXC_ACCOUNT_REJECTED: Final = "account_rejected"
 # A setting write for a device the station cannot address: eufy's device list does
-# not pair it to this station, or its cloud record names no slot. Both are ordinary
+# not pair it to this station, or its cloud record names no usable slot. Both are ordinary
 # runtime states rather than programming errors, so both are named.
 EXC_SETTING_DEVICE_UNAVAILABLE: Final = "setting_device_unavailable"
 # A setting write that timed out: it may still apply, the next poll shows whether it did.
@@ -888,8 +890,10 @@ EXC_MODE_ACTIONS_UNSUPPORTED: Final = "mode_actions_unsupported"
 EXC_MODE_ACTIONS_STATION_UNSUPPORTED: Final = "mode_actions_station_unsupported"
 # Flags that clash in one write (``ValueError``: its reason); nothing was sent.
 EXC_MODE_ACTIONS_INVALID: Final = "mode_actions_invalid"
-# A fresh read or read-back that does not show the device or the write
-# (``CommandNotAppliedError``: its reason); sent or not.
+# A fresh read that lacks a device or its current actions (``CurrentValueUnknownError``:
+# the devices); nothing was sent.
+EXC_MODE_ACTIONS_VALUE_UNKNOWN: Final = "mode_actions_value_unknown"
+# A read-back that does not show the write (``CommandNotAppliedError``: its reason).
 EXC_MODE_ACTIONS_NOT_APPLIED: Final = "mode_actions_not_applied"
 # The station refused the table write (its code).
 EXC_MODE_ACTIONS_REJECTED: Final = "mode_actions_rejected"

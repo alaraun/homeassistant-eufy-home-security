@@ -696,22 +696,26 @@ async def test_a_schedule_selection_without_its_slot_keeps_the_mode_in_force(
 # ── the alarm lifecycle ──────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize("authenticated", [True, False])
 async def test_lifecycle_alarm_changed_shows_triggered_until_its_end(
     hass: HomeAssistant,
     fake_station: FakeStation,
     built_clients: list[EufySecurity],
     seed_warm_cache: Callable[..., None],
+    authenticated: bool,
 ) -> None:
-    """The library's alarm start shows triggered; its end the polled mode."""
+    """The library's alarm start shows triggered; its end the polled mode. An end that was
+    not authenticated counts too: the library repeats none."""
     entry = await set_up_warm(hass, seed_warm_cache)
     entity_id = panel_entity_id(hass)
     assert state_of(hass, entity_id) == "armed_away"
     states = record_states(hass, entity_id)
 
-    await _handle(hass, entry, alarm_changed())
+    await _handle(hass, entry, alarm_changed(authenticated=authenticated))
     assert state_of(hass, entity_id) == "triggered"
 
-    await _handle(hass, entry, alarm_changed(False, AlarmStopSource.APP))
+    stop = alarm_changed(False, AlarmStopSource.APP, authenticated=authenticated)
+    await _handle(hass, entry, stop)
     assert state_of(hass, entity_id) == "armed_away"
     assert states == ["triggered", "armed_away"]
 
