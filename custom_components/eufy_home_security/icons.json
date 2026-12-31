@@ -133,9 +133,6 @@
       }
     },
     "sensor": {
-      "person_name": {
-        "default": "mdi:account"
-      },
       "solar_intensity": {
         "default": "mdi:white-balance-sunny"
       },

@@ -272,17 +272,14 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   reply; trying again does not help.
 - Unloading or reloading the account entry stops a waiting command; the call then ends
   with an error, and whether the lock moved shows with its next report.
-- **Person name** of each lock: who last operated it. The sensor shows the library's
-  ``person_name`` from the lock or unlock push when one was lifted, else the source
-  (fingerprint, passcode, keypad, app, manual, auto lock, temporary passcode). A lock
-  push often names the user in ``nick_name``; the library lifts that field only for an
-  identified-person detection, so until it lifts the lock user the sensor shows the
-  source for those pushes.
-  Attributes: ``action`` (``locked`` or ``unlocked``), ``source`` when the event type
-  names one, ``person_name`` when the push has one, and ``triggered_at``. Unknown until
-  the first such push after a start. A **Lock** event fires ``locked`` or ``unlocked``
-  on the same push, with the same attributes. Declared from the eufy app and the lock
-  push, not tested on hardware.
+- Each lock shows who last operated it in ``changed_by``: the person's name when the
+  lock or unlock push has one, otherwise the method (fingerprint, passcode, keypad,
+  app, manual, automatic, and the other methods the library names). A **Lock
+  operation** event fires ``locked`` or ``unlocked`` on the same push, with
+  ``person_name``, ``source``, ``triggered_at`` and ``authenticated``. A lock on its
+  own needs the [Cloud push](#cloud-push) option, which is off by default; without it
+  nothing ever shows. Declared from the eufy app and the lock push, not tested on
+  hardware.
 - Locked, unlocked, locking, unlocking and jammed as the lock reports them; passage mode
   shows unlocked, privacy mode locked, a bolt stopped between its positions jammed.
   Uncalibrated, calibrating and nothing reported yet show unknown. The attributes
@@ -308,8 +305,9 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   removed at the next start. A T853A or T85M2 on its own keeps its connection, as the
   library has no bundled settings for its model.
 - <a id="locks-offline"></a>A lock that is its own station reached on demand, and a Wi-Fi
-  lock no HomeBase serves (below), show unavailable, their **Battery** too, while eufy
-  lists the lock as offline (empty batteries or lost Wi-Fi, for example). The camera,
+  lock no HomeBase serves (below), show unavailable, their **Battery** and **Lock
+  operation** event too, while eufy lists the lock as offline (empty batteries or lost
+  Wi-Fi, for example). The camera,
   detection entities and image buttons of a video lock on its own go unavailable with it;
   its settings stay.
   - Home Assistant reads eufy's device list again a minute after it first names the lock

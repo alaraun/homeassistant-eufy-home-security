@@ -630,10 +630,9 @@ SAVE_VIEW_KEY: Final = "save_view"
 SIREN_KEY: Final = "siren"
 # The lock entity's translation and unique-id key.
 LOCK_KEY: Final = "lock"
-# Who last operated the lock: the Person name sensor and the Lock event.
-PERSON_NAME_KEY: Final = "person_name"
+# The lock's Lock operation event.
 LOCK_OPERATION_EVENT_KEY: Final = "lock_operation"
-# The lock operation's source (fingerprint, keypad, app, ...) and action (locked, unlocked).
+# The lock operation's method (fingerprint, keypad, app, ...) and action (locked, unlocked).
 ATTR_LOCK_SOURCE: Final = "source"
 ATTR_LOCK_ACTION: Final = "action"
 # The garage door cover's unique-id key (``garage_door_<door>``) and translation key; a

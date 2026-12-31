@@ -55,7 +55,6 @@ def test_each_grade_passes_the_product_code(graded: _Calls) -> None:
         (_CAMERA, _GARAGE_CODE),
         (_CAMERA, _CAMERA_CODE),
         (_CAMERA, _CAMERA_CODE),
-        (_CAMERA, _CAMERA_CODE),
     ]
 
 
@@ -100,8 +99,7 @@ async def test_setup_and_routing_grade_each_device_by_its_product_code(
     fake_station.push_camera_event(DetectionType.DOORBELL_PRESS)
     await wait_until(lambda: bool(graded))
     await hass.async_block_till_done()
-    assert graded
-    assert set(graded) == {(_CAMERA, _CAMERA_CODE)}
+    assert graded == [(_CAMERA, _CAMERA_CODE)]
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

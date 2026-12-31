@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import logging
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ import pytest
 from conftest import (
     add_entry,
     entity_id_for,
+    now_ms,
     setup_entry,
     stamp_product_codes,
     state_of,
@@ -53,6 +55,7 @@ from eufy_home_security.devices import model_for_serial
 from eufy_home_security.inclusion import Reach
 from eufy_home_security.lock_commands.actions import LockAction
 from eufy_home_security.mqtt.account import EufyMqttAccount
+from eufy_home_security.push.decode import decode_push
 from eufy_home_security.testing import (
     SYNTHETIC,
     FakeCloud,
@@ -63,8 +66,10 @@ from eufy_home_security.testing import (
 )
 from eufy_home_security.testing.mqtt import FakeMqttBroker, FakeMqttLock, make_mqtt_pki
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
+from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.lock import LockState as HALockState
+from homeassistant.components.lock.const import ATTR_CHANGED_BY
 from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -94,6 +99,10 @@ from custom_components.eufy_home_security import detections, errors, runtime
 from custom_components.eufy_home_security import entity as entity_module
 from custom_components.eufy_home_security import lock as lock_platform
 from custom_components.eufy_home_security.const import (
+    ATTR_AUTHENTICATED,
+    ATTR_LOCK_SOURCE,
+    ATTR_PERSON_NAME,
+    ATTR_TRIGGERED_AT,
     BATTERY_KEY,
     CONNECTION_LOSS_GRACE_SECONDS,
     DOMAIN,
@@ -102,6 +111,7 @@ from custom_components.eufy_home_security.const import (
     EXC_LOCK_UNREACHABLE,
     LOCK_HELD_WARNING_SECONDS,
     LOCK_KEY,
+    LOCK_OPERATION_EVENT_KEY,
     REFRESH_DEVICE_LIST_KEY,
 )
 
@@ -2151,13 +2161,13 @@ async def test_an_unloaded_entry_leaves_no_online_listener(
     clouds: dict[str, FakeCloud],
     accounts: list[RecordingMqttAccount],
 ) -> None:
-    """The lock, its battery, Person name and Lock event listen on the online signal
+    """The lock, its battery and its Lock operation event listen on the online signal
     while loaded and not after the unload."""
     del accounts
     cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, battery_lock("55"))
     entry = await set_up_account(hass, hass_storage, clouds, cloud)
     signal = detections.lock_online_signal(entry.entry_id, LOCK_SN)
-    assert len(hass.data.get(DATA_DISPATCHER, {}).get(signal, {})) == 4
+    assert len(hass.data.get(DATA_DISPATCHER, {}).get(signal, {})) == 3
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -2189,3 +2199,46 @@ async def test_a_lock_of_a_homebase_stays_available_when_the_list_names_it_offli
     await hass.async_block_till_done()
     assert entry.runtime_data.eufy.device_online(LOCK_SN) is None
     assert state_of(hass, lock_id(hass)) == shown
+
+
+async def test_a_push_for_a_lock_no_station_serves_shows_who_operated_it(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    accounts: list[RecordingMqttAccount],
+) -> None:
+    """A lock or unlock push of a lock no station serves sets ``changed_by`` and fires
+    the Lock operation event, with the push's own time and method."""
+    del accounts
+    cloud = lock_cloud(SYNTHETIC.account_id, SYNTHETIC.account_id, wifi_lock())
+    entry = await set_up_account(hass, hass_storage, clouds, cloud)
+    entity = lock_id(hass)
+    event_id = entity_id_for(hass, EVENT_DOMAIN, LOCK_SN, LOCK_OPERATION_EVENT_KEY)
+    t_ms = now_ms()
+    inner = {
+        "msg_type": 1,
+        "event_type": 260,
+        "device_sn": LOCK_SN,
+        "station_sn": LOCK_SN,
+        "person_name": "Alex",
+        "event_time": t_ms,
+    }
+    entry.runtime_data.eufy._on_push(
+        decode_push({"payload": json.dumps(inner), "app_tab": "eufy_security"})
+    )
+    await hass.async_block_till_done()
+    await wait_until(
+        lambda: (
+            (state := hass.states.get(entity)) is not None
+            and state.attributes.get(ATTR_CHANGED_BY) == "Alex"
+        )
+    )
+    fired = hass.states.get(event_id)
+    assert fired is not None
+    assert fired.attributes.get("event_type") == "unlocked"
+    assert fired.attributes[ATTR_PERSON_NAME] == "Alex"
+    assert fired.attributes[ATTR_LOCK_SOURCE] == "fingerprint"
+    assert fired.attributes[ATTR_AUTHENTICATED] is True
+    assert fired.attributes[ATTR_TRIGGERED_AT] == dt_util.utc_from_timestamp(t_ms / 1000).isoformat(
+        timespec="milliseconds"
+    )

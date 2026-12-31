@@ -31,9 +31,9 @@ event fires only from an authenticated push, naming the mode in force.
 a doorbell, a video smart lock) also gets a ring event, fired from its doorbell
 press, beside its detection event. A camera's press goes to the fallback bus event.
 
-**The lock operation.** Each lock gets a Lock event, fired locked or unlocked from
-its lock or unlock push, carrying who operated it and the source when the push
-names them (``lock_ops.py``).
+**The lock operation.** Each lock gets a Lock operation event, fired locked or
+unlocked from its lock or unlock push, carrying who operated it, the method when
+the library names one, and whether the push was authenticated (``lock_ops.py``).
 """
 
 from __future__ import annotations
@@ -497,9 +497,9 @@ class EufyArmingEvent(_EufyStationEvent):
         self.async_write_ha_state()
 
 
-def _lock_operation_attributes(event: SecurityEvent) -> dict[str, str]:
+def _lock_operation_attributes(event: SecurityEvent) -> dict[str, str | bool]:
     """The allow-listed attributes of one lock operation."""
-    attributes: dict[str, str] = {}
+    attributes: dict[str, str | bool] = {ATTR_AUTHENTICATED: event.authenticated}
     when = detections.triggered_at(event)
     if when is not None:
         attributes[ATTR_TRIGGERED_AT] = when
@@ -513,7 +513,10 @@ def _lock_operation_attributes(event: SecurityEvent) -> dict[str, str]:
 
 
 class EufyLockOperationEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity):
-    """A lock's lock or unlock, fired once per push, with who operated it."""
+    """A lock's lock or unlock, fired once per push, with who operated it.
+
+    Unavailable with the lock while eufy lists a lock reached on demand as offline.
+    """
 
     entity_description = EventEntityDescription(
         key=LOCK_OPERATION_EVENT_KEY,
@@ -529,6 +532,11 @@ class EufyLockOperationEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity
         )
         self._serial = device_sn
 
+    @property
+    @override
+    def available(self) -> bool:
+        return super().available and not listed_offline(self.coordinator.config_entry, self._serial)
+
     @override
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -539,6 +547,18 @@ class EufyLockOperationEvent(EufyPushAvailability, EufyDeviceEntity, EventEntity
                 self._async_on_security_event,
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                detections.lock_online_signal(self.coordinator.config_entry.entry_id, self._serial),
+                self._async_on_online,
+            )
+        )
+
+    @callback
+    def _async_on_online(self, event: DeviceOnlineChanged) -> None:
+        del event
+        self.async_write_ha_state()
 
     @callback
     def _async_on_security_event(self, event: SecurityEvent) -> None:

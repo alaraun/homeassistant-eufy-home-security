@@ -1034,9 +1034,6 @@
       },
       "chime_volume": {
         "name": "{chime} volume"
-      },
-      "person_name": {
-        "name": "Person name"
       }
     },
     "select": {
@@ -1270,7 +1267,7 @@
         }
       },
       "lock_operation": {
-        "name": "Lock",
+        "name": "Lock operation",
         "state_attributes": {
           "event_type": {
             "state": {

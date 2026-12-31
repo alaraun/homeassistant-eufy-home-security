@@ -1,72 +1,36 @@
 """Who last operated a lock, from the lock's own push.
 
-A lock or unlock push names the operation in ``event_type``. The library maps those
-codes to locked or unlocked (``PUSH_STATES``). The operator's name is
-``SecurityEvent.person_name`` when the library lifted one. On a lock push the eufy
-payload often carries the user in ``nick_name``, which the library leaves unlifted
-(it lifts ``nick_name`` only on an identified-person detection). The integration
-does not parse that payload: until the library lifts the lock user, the sensor
-falls back to the source.
-
-The source labels for event types 257-269 are the lock push events the eufy
-security client names. Other lock and unlock codes the library lists still count
-as an operation; their source is unknown.
+A lock or unlock push is one the library names a method for and maps to locked or
+unlocked. The method is ``SecurityEvent.lock_method``. The operator's name is
+``SecurityEvent.person_name`` when the library lifted one. The integration holds no
+eufy event codes: it reads those library fields only.
 """
 
 from __future__ import annotations
 
-from types import MappingProxyType
 from typing import Final
 
-from eufy_home_security import LockState, SecurityEvent
+from eufy_home_security import LockMethod, LockState, SecurityEvent
 from eufy_home_security.devices.locks import PUSH_STATES
-
-# Lock and unlock event types the eufy security client names (LockPushEvent).
-_SOURCES: Final = MappingProxyType(
-    {
-        257: "manual",
-        258: "auto",
-        259: "passcode",
-        260: "fingerprint",
-        261: "app",
-        262: "manual",
-        263: "keypad",
-        264: "app",
-        265: "auto",
-        266: "passcode",
-        267: "fingerprint",
-        268: "temporary_passcode",
-        269: "temporary_passcode",
-    }
-)
-
-SOURCE_LABELS: Final = MappingProxyType(
-    {
-        "manual": "Manual",
-        "auto": "Auto lock",
-        "passcode": "Passcode",
-        "fingerprint": "Fingerprint",
-        "app": "App",
-        "keypad": "Keypad",
-        "temporary_passcode": "Temporary passcode",
-    }
-)
 
 ACTION_LOCKED: Final = "locked"
 ACTION_UNLOCKED: Final = "unlocked"
 
+# Fault and offline pushes name a method, and are no lock or unlock.
+_NOT_AN_OPERATION: Final = frozenset({LockMethod.JAMMED, LockMethod.OFFLINE})
+
 
 def is_lock_operation(event: SecurityEvent) -> bool:
     """Whether ``event`` is a lock or unlock push the library maps to a lock state."""
-    if event.event_type is None:
+    method = event.lock_method
+    if method is None or method in _NOT_AN_OPERATION or event.event_type is None:
         return False
-    state = PUSH_STATES.get(event.event_type)
-    return state in (LockState.LOCKED, LockState.UNLOCKED)
+    return PUSH_STATES.get(event.event_type) in (LockState.LOCKED, LockState.UNLOCKED)
 
 
 def lock_action(event: SecurityEvent) -> str | None:
     """``locked`` or ``unlocked`` for a lock operation; None otherwise."""
-    if event.event_type is None:
+    if not is_lock_operation(event) or event.event_type is None:
         return None
     state = PUSH_STATES.get(event.event_type)
     if state is LockState.LOCKED:
@@ -77,10 +41,10 @@ def lock_action(event: SecurityEvent) -> str | None:
 
 
 def lock_source(event: SecurityEvent) -> str | None:
-    """The named source of a lock operation; None when the event type has no name."""
-    if event.event_type is None:
+    """The library's method of a lock operation; None when the push names none."""
+    if not is_lock_operation(event) or event.lock_method is None:
         return None
-    return _SOURCES.get(event.event_type)
+    return event.lock_method.value
 
 
 def lock_user_name(event: SecurityEvent) -> str | None:
@@ -88,12 +52,9 @@ def lock_user_name(event: SecurityEvent) -> str | None:
     return event.person_name
 
 
-def person_name_state(event: SecurityEvent) -> str | None:
-    """The Person name sensor's state: the user, else the source label."""
+def changed_by(event: SecurityEvent) -> str | None:
+    """The lock's ``changed_by``: the user name, else the method."""
     name = lock_user_name(event)
-    if name is not None:
+    if name:
         return name
-    source = lock_source(event)
-    if source is None:
-        return None
-    return SOURCE_LABELS[source]
+    return lock_source(event)

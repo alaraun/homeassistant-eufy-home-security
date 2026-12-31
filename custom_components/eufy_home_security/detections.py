@@ -20,7 +20,7 @@ whether eufy lists it as online (``DeviceOnlineChanged``) on :func:`lock_online_
 broker connection (``MqttConnectionChanged``) on :func:`mqtt_connection_signal`, a garage
 door's state (``GarageDoorChanged``) on :func:`garage_door_signal`. A lock or unlock
 push travels on :func:`device_signal` (and :func:`lock_operation_signal` for a lock no
-station serves) so the Person name sensor and Lock event can show who operated it.
+station serves) so the lock can set ``changed_by`` and the Lock operation event can fire.
 """
 
 from __future__ import annotations
@@ -542,7 +542,7 @@ def device_event_consumed(
     never consumed, unless it is that lock operation. The caller has already checked
     that the device is paired to the station that delivered the event.
     """
-    if has_lock(serial, product_code) and lock_ops.is_lock_operation(event):
+    if lock_ops.is_lock_operation(event) and has_lock(serial, product_code):
         return True
     if event.detection is DetectionType.DOORBELL_PRESS and has_doorbell_entity(
         serial, product_code
