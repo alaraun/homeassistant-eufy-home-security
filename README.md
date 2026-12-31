@@ -103,7 +103,7 @@ directory and restart.
 eufy allows only a few sign-ins per account per day
 ([details](https://github.com/alaraun/homeassistant-eufy-home-security/blob/main/docs/network.md#eufy-account)).
 Home Assistant signs in when you set it up, sign it in again (re-authentication,
-**Reconfigure**, the repair for an ended session) or change its sign-in countries (Home
+**Reconfigure**, the repair for an ended session) or choose a new sign-in country (Home
 Assistant's own country too, while the sign-in country option is empty). By itself it
 signs in only when the saved session has run out or eufy no longer accepts it (then once
 more for that request, never in a retry loop). It holds sign-ins back while eufy is
