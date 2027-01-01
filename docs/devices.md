@@ -75,6 +75,18 @@ S3n or eufyCam Solo S3, among others. The T8170 tested here is a SoloCam S340.
 | T8170 | SoloCam S340, standalone | guard mode, status, live video, presets, pan/tilt, zoom, settings (detection sensitivity, motion detection, status LED, night vision, record audio, AI tracking, streaming quality, privacy zones, lighting), the **Light** light on and off |
 | T8910 | Motion Sensor, on a HomeBase | battery voltage, low battery, signal and Motion binary sensor / motion-only Detection event (HomeBase 2, cloud push verified); Motion Activity (declared from the eufy app; local timestamp observation tested on HomeBase 2) |
 
+A user reported these working behind a HomeBase 3; they are not tested here:
+
+- **SoloCam E42 (T8173):** live video, **Capture live image**, one pan/tilt step in each
+  direction, going to a preset and capturing it, the **Light** light on and off, and the
+  **Siren** with its `light` tone. Saving or deleting a preset was not tried.
+- **eufyCam E40 (T8144):** live video, **Capture live image**, the **Light** light on and
+  off, and the **Siren** with its `light` tone. The camera took a brightness; whether the
+  lamp changed was not seen.
+- **eufyCam 2C (T8113):** live video and **Capture live image**. The camera took the
+  **Light** light's command and its picture turned to colour; whether the lamp lit was not
+  seen.
+
 ## Models from eufy app code
 
 The library knows these models from the eufy app, not from hardware. Their entities
@@ -166,13 +178,14 @@ eufyCam S4) is not tested.
 
 A camera gets the [pan/tilt entities](usage.md#pantilt-cameras) the library sends for
 its model on its station, as the model's eufy app handler does. Declared from the eufy
-app, not tested, except the T8170 [above](#tested-models):
+app, not tested, except the T8170 and what a user reported for the T8173
+[above](#tested-models):
 
 | Offered | Models |
 |---|---|
-| pan/tilt, presets, zoom | T7100, T8170E, T8416, T8425, T8E00, T8E00E; T8172 and T8172E behind a HomeBase only |
-| pan/tilt, presets | T8115, T8171, T8173, T817L, T8417, T8419, T8426, T86P2, T8W11, T8W11C |
-| pan/tilt only | T8401, T8410, T8411, T8414 |
+| pan/tilt, presets, zoom | T7100, T8170E, T8416, T8425, T8E00, T8E00E; T8172, T8172E, T8174 and T8180 behind a HomeBase only |
+| pan/tilt, presets | T8115, T814X, T814XS, T8171, T8173, T817L, T8417, T8419, T8426, T86P2, T8W11, T8W11C; T8L60 behind a HomeBase only |
+| pan/tilt only | T8352, T8354, T8401, T8410, T8410C, T8411, T8414 |
 | presets only | T8423 |
 
 A camera the eufy app sends every command to over WebRTC (such as a T8170 on its own from
@@ -184,9 +197,10 @@ camera with presets but no live video gets the preset entities without **Capture
 n** buttons, and its **Preset n image** entities stay empty: a preset picture is taken
 from live video.
 
-A T8173 cannot save a view as a preset, and a T8419, T8423 or T8W11 cannot change its
-default preset (their eufy app handlers have no such action). The station matters
-too: behind a HomeBase 4 only the T8115 gets these entities, behind an NVR none.
+A T8423 turns to a preset only with **Capture preset n** or **Live view preset**: the
+`goto_preset` action and a tap on a preset in the camera card are refused. It cannot
+save, replace or delete a preset or change its default. The station matters too: behind a
+HomeBase 4 only the T8115 gets these entities, behind an NVR none.
 
 Zoom reaches the model's largest zoom in the eufy app, 3× (a T8170E too), and 12× on the
 T8170 (tested). Whether a camera zooms in dual view follows the eufy app too
