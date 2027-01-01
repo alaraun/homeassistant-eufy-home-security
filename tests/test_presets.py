@@ -74,6 +74,7 @@ from custom_components.eufy_home_security.const import (
     PRESET_CAPTURE_TIMEOUT_SECONDS,
     PRESET_REFRESH_TIMEOUT_SECONDS,
 )
+from custom_components.eufy_home_security.diagnostics import async_get_config_entry_diagnostics
 
 SN = "T8170P0000000001"
 # The debug line of a live view yielding the media slot, after the camera.
@@ -2536,8 +2537,17 @@ async def test_a_zoom_that_changes_the_picture_size_keeps_the_view_running(
     assert broadcast.size == (2304, 1296)
     assert _live_opens(fake_station) == 1
     assert fake_station.zoom_writes == [3.0]
+    views = (await async_get_config_entry_diagnostics(hass, entry))["stations"]
+    assert [block["live_views"] for block in views.values()] == [
+        {redact_serial(SN): {"running": True, "size": "2304x1296", "size_changes": 1}}
+    ]
 
     response.close()
+    await wait_until(lambda: not broadcast.running)
+    views = (await async_get_config_entry_diagnostics(hass, entry))["stations"]
+    assert [block["live_views"] for block in views.values()] == [
+        {redact_serial(SN): {"running": False, "size": "2304x1296", "size_changes": 1}}
+    ]
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 

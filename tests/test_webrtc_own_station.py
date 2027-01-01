@@ -16,7 +16,14 @@ from urllib.parse import urlparse
 
 import pytest
 from conftest import entity_id_for, now_ms, set_guard_mode, set_up_warm, wait_until
-from eufy_home_security import EufySecurity, GuardMode, ImageSource, LiveAudio, VideoCodec
+from eufy_home_security import (
+    EufySecurity,
+    GuardMode,
+    ImageSource,
+    LiveAudio,
+    VideoCodec,
+    redact_serial,
+)
 from eufy_home_security.testing import SYNTHETIC, FakeCloud, FakeStation
 from eufy_home_security.testing.cloud import station_device
 from eufy_home_security.testing.rtc import LICENSE, FakeRtcStation
@@ -38,6 +45,7 @@ from custom_components.eufy_home_security.const import (
     CONF_LIVE_SNAPSHOT,
     CONF_WEBRTC_STATIONS,
 )
+from custom_components.eufy_home_security.diagnostics import async_get_config_entry_diagnostics
 from custom_components.eufy_home_security.snapshots import StillSource
 
 CHANNEL: Final = 2
@@ -247,4 +255,31 @@ async def test_a_detection_takes_one_live_picture_unless_thumbnail_only(
     assert _opens(live_device) == opens
     shown = data.snapshots.source_for(door.serial)
     assert shown is (StillSource.DETECTION_LIVE if opens else None)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_the_diagnostics_know_no_picture_size_over_webrtc(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+    hass_client_no_auth: ClientSessionGenerator,
+    door: Door,
+) -> None:
+    """A WebRTC live call's frames carry no size: unknown, never 0x0 with no change."""
+    entry = await set_up_warm(
+        hass, seed_warm_cache, options={CONF_WEBRTC_STATIONS: True, CONF_LIVE_SNAPSHOT: False}
+    )
+    url = await async_get_stream_source(
+        hass, entity_id_for(hass, CAMERA_DOMAIN, door.serial, CAMERA_KEY)
+    )
+    assert url is not None
+    parts = urlparse(url)
+    client = await hass_client_no_auth()
+    async with asyncio.timeout(20):
+        view = await client.get(f"{parts.path}?{parts.query}")
+        assert (await view.content.readexactly(188))[0] == 0x47
+    label = redact_serial(door.serial)
+    block = (await async_get_config_entry_diagnostics(hass, entry))["stations"][label]
+    assert block["live_views"] == {label: {"running": True, "size": None, "size_changes": None}}
+    view.close()
     assert await hass.config_entries.async_unload(entry.entry_id)
