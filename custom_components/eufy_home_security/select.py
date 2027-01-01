@@ -254,7 +254,7 @@ class EufyDefaultPresetSelect(EufyPushAvailability, EufyDeviceEntity, SelectEnti
             _LOGGER.debug(
                 "Default preset %d of %s refused: the model has no default", index, serial
             )
-            raise errors.ptz_action_unsupported(err) from err
+            raise errors.ptz_action_unsupported(err.action) from err
         except UnsupportedError as err:
             _LOGGER.debug("Default preset %d of %s refused: slot not set", index, serial)
             raise errors.preset_not_set(index) from err

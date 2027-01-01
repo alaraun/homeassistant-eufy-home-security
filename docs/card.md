@@ -222,6 +222,8 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
       `Replace Pn`; confirming stores the current view over that preset, with its picture; ✕ or Esc keeps it.
     - While a save runs the pan/tilt pad and the other tiles wait; a camera with presets but none set shows the
       tile alone.
+    - A camera with presets but no pan/tilt steps (T8423) shows the preset button once Home Assistant has read a set
+      preset: press **Refresh presets** after setting presets in the eufy app.
     - `Save view` and `Replace` need the camera's **Save current view** button: a camera that cannot store a
       preset (T8423), or one whose button is disabled, offers neither.
   - While the live picture plays, its controls, the battery chip and the time fade 4 s after the last touch or click

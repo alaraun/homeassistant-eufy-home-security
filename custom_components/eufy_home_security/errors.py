@@ -87,7 +87,6 @@ from eufy_home_security import (
     MqttAccountRequiredError,
     PathWarning,
     PtzAction,
-    PtzActionUnsupportedError,
     RateLimitedError,
     RefreshCooldownError,
     RegionStatus,
@@ -1621,12 +1620,12 @@ _PTZ_ACTION_KEYS: Final[Mapping[str, str]] = {
 }
 
 
-def ptz_action_unsupported(err: PtzActionUnsupportedError) -> ServiceValidationError:
-    """A preset edit the camera's model lacks behind its station (``err.action``); nothing
+def ptz_action_unsupported(action: str) -> ServiceValidationError:
+    """A preset edit (a ``PtzAction``) the camera's model lacks behind its station; nothing
     sent. Any other action reads as a camera without presets."""
     return ServiceValidationError(
         translation_domain=DOMAIN,
-        translation_key=_PTZ_ACTION_KEYS.get(err.action, EXC_PRESETS_UNSUPPORTED),
+        translation_key=_PTZ_ACTION_KEYS.get(action, EXC_PRESETS_UNSUPPORTED),
     )
 
 
