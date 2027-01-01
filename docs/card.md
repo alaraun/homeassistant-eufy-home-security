@@ -369,7 +369,8 @@ the card never wakes a camera for it. Live view opens only on a press and ends:
   itself when the clip or Talk ends in time; without a picture it ends with `No picture from the camera` after 60 s.
 - Live view uses HA's WebRTC player where the browser receives the camera's codec over WebRTC: H.264 cameras in
   every browser, HEVC cameras in Chrome, Edge and Safari. Otherwise (an HEVC camera in Firefox) it uses HA's HLS
-  player, and the first picture takes longer. A camera whose `video_codec` is not known yet (no picture since Home
+  player, where the first picture takes longer and the picture
+  [can break](troubleshooting.md#known-limitations). A camera whose `video_codec` is not known yet (no picture since Home
   Assistant started) counts as HEVC. See [network.md](network.md) for the browser table.
 - A `New still` behind a HomeBase at its session budget waits up to about 25 s for a view to end first.
 - A live picture that stops after it played (a camera that changes video codec mid-stream) gets a new player

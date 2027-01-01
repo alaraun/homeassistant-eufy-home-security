@@ -593,7 +593,8 @@ class StreamManager:
         """Open ``device_sn`` live at its chosen preset, then apply its chosen zoom.
 
         The zoom is sent right after the open; its size change reaches the viewer as a
-        resize of the running stream. A zoom the camera refuses is logged and the view
+        resize of the running stream (HA's HLS player breaks on it for HEVC, see
+        docs/troubleshooting.md). A zoom the camera refuses is logged and the view
         carries on at the slot's zoom; the stored zoom stays for the next open. Zoom
         reports during the open are ignored (:meth:`async_apply_zoom_report`), so the
         camera's reset cannot replace the stored zoom before it is sent. ``wait=True``

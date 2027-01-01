@@ -373,6 +373,8 @@ async def test_the_download_grades_each_cameras_live_stream_with_its_reason(
     assert live[redact_serial(SYNTHETIC.camera_sn)]["support"] != "unknown"
     assert live[redact_serial(_NO_LIVE_CAMERA_SN)]["support"] == "unknown"
     assert "WebRTC" in live[redact_serial(_NO_LIVE_CAMERA_SN)]["source"]
+    # Nobody has watched a camera yet.
+    assert _station_block(data)["live_views"] == {}
     assert _NO_LIVE_CAMERA_SN not in json.dumps(data)
 
     await _unload(hass, entry)

@@ -105,8 +105,11 @@ state (`push`; each station's cloud pushes counted by product line in
 `eufy_pet` for a pet camera), whether the security mode in force sends each device's
 detections (`detection_delivery`), whether each camera gets a live stream and why
 (`live_support`: its grade, `verified`, `declared` or `unknown`, and the library's
-reason), options (fixed station addresses only as their count), `models` (how the
-library knows each product code; see [devices.md](devices.md#other-models)),
+reason), each camera's running or last live view since the integration was loaded
+(`live_views`: whether it runs, the picture size and how often it changed, counted anew
+after a video-codec change; no entry before the first picture, or when the last view got
+none), options (fixed station addresses only as their count), `models` (how the library
+knows each product code; see [devices.md](devices.md#other-models)),
 `skipped_devices` (each device the integration builds nothing for, by shortened serial,
 and the library's reason: `webrtc_only` and `rtc_unavailable` are the devices of the
 three WebRTC repairs below and those paired to them) and `account_report`: every device
@@ -126,6 +129,8 @@ happened and how long before the download. The two lists do not say which mode w
 or whether a lock was locked or unlocked, but `detection_delivery` names the mode in
 force at the download. Live views over WebRTC (`rtc_live_call` has the newest one's
 counts, without a time) and lock commands over eufy's MQTT broker are not listed.
+`live_views` shows which cameras were watched since the integration was loaded, over
+WebRTC too, and whether a view was running at the download, without times.
 
 ## Repair issues
 
@@ -290,6 +295,20 @@ connection to eufy's MQTT broker is down; see [usage.md](usage.md#locks-offline)
   30-40 s after the change in our test. Home Assistant's own camera views do not reopen
   their player and stay frozen until they are opened again. HA's stream component logs
   `Error from stream worker: Error demuxing stream` at each change for an HLS viewer.
+- **Coloured blocks or a smeared picture in live view** of an HEVC camera, with Home
+  Assistant 2026.10 or newer: over HLS the player keeps the picture size the view started
+  with, and the picture breaks when the camera changes it. Some cameras do so in the first
+  seconds of a view, some at a zoom or a preset. Home Assistant has to fix this
+  ([core pull request 186371](https://github.com/home-assistant/core/pull/186371)).
+  - WebRTC is not affected. Chrome, Edge and Safari play HEVC over it only on a device
+    with an HEVC decoder; see [network.md](network.md#browsers).
+  - A fixed **Streaming quality** can help, depending on the camera: a user's T8173 stayed
+    clean at Ultra 4K but not at Full HD (1080p); another user's T8160 and T8162 showed
+    blocks at Ultra 4K too.
+  - To check, open the view, wait for the blocks and download the
+    [diagnostics](#diagnostics): `size_changes` under the camera's `live_views` counts the
+    changes; 0 points to another cause, `null` means unknown (a camera eufy streams over
+    WebRTC).
 - **Recordings protected by the eufy app's Local Advanced Encryption** are not saved
   or played in Home Assistant (a repair names the camera); see
   [usage.md](usage.md#event-videos). Their event pictures are not shown either (a

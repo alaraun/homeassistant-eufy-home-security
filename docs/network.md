@@ -113,8 +113,8 @@ location /api/hls/ {
 
 | Browser | Live video |
 |---|---|
-| Chrome, Edge, Safari | WebRTC (HEVC and H.264), first picture in about 5 s |
-| Firefox | H.264 cameras over WebRTC; no HEVC over WebRTC, so an HEVC camera gives no picture there, while HLS works, about 11 s to the first picture on a cold start. The bundled [camera card](card.md) picks the player by the camera's `video_codec` |
+| Chrome, Edge, Safari | WebRTC (H.264, and HEVC where the device has a decoder for it), first picture in about 5 s |
+| Firefox | H.264 cameras over WebRTC; no HEVC over WebRTC, so an HEVC camera gives no picture there, while HLS works, about 11 s to the first picture on a cold start, with [broken pictures](troubleshooting.md#known-limitations) if the camera changes its picture size. The bundled [camera card](card.md) picks the player by the camera's `video_codec` |
 | Any, through a tunnel or proxy | WebRTC needs a direct path to Home Assistant or a TURN relay; a tunnel or proxy (such as a Cloudflare Tunnel) passes its setup but not its video. The [camera card](card.md) then plays HLS, started 12 s after a WebRTC start that showed nothing; Home Assistant's own camera dialog runs both at once |
 
 ## eufy account

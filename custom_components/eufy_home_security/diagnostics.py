@@ -114,6 +114,25 @@ def _live_figures(station: Station) -> dict[str, dict[str, str]]:
     return figures
 
 
+def _view_figures(data: EufyRuntimeData, station: Station) -> dict[str, dict[str, Any]]:
+    """Each camera's running or last live view by its :func:`_device_labels` label: the
+    picture size and how often it changed, both None where the stream carries no size (a
+    WebRTC live call). Nothing for a camera without a picture yet."""
+    figures: dict[str, dict[str, Any]] = {}
+    for serial, label in _device_labels(station).items():
+        broadcast = data.streaming.broadcast(serial)
+        if broadcast is None or broadcast.size is None:
+            continue
+        width, height = broadcast.size
+        known = bool(width and height)
+        figures[label] = {
+            "running": broadcast.running,
+            "size": f"{width}x{height}" if known else None,
+            "size_changes": broadcast.resizes if known else None,
+        }
+    return figures
+
+
 def _sync_figures(data: EufyRuntimeData, station: Station) -> dict[str, Any] | None:
     """The station's recording-sync counters, with each camera's recordings given up for
     the PIN-protected key by its :func:`_device_labels` label; None without a sync."""
@@ -249,6 +268,8 @@ async def async_get_config_entry_diagnostics(
             "presets": _preset_figures(station),
             # Whether each camera gets a live stream, and why.
             "live_support": _live_figures(station),
+            # Each camera's last live view: a size change breaks an HEVC picture over HLS.
+            "live_views": _view_figures(data, station),
             # Whether the mode in force lets each device's detections out.
             "detection_delivery": _delivery_figures(station),
             "recording_sync": _sync_figures(data, station),
