@@ -236,7 +236,7 @@ async def async_save_preset(
         raise _connection_unsupported(coordinator, f"Save to {target}", serial) from err
     except PtzActionUnsupportedError as err:
         _LOGGER.debug("Save to %s of %s refused: the model has no %s", target, serial, err.action)
-        raise errors.ptz_action_unsupported(err) from err
+        raise errors.ptz_action_unsupported(err.action) from err
     except UnsupportedError as err:
         _LOGGER.debug("Save to %s of %s refused: %s", target, serial, type(err).__name__)
         if preset is None:
@@ -308,7 +308,7 @@ async def async_delete_preset(
         raise _connection_unsupported(coordinator, f"Delete of preset {index}", serial) from err
     except PtzActionUnsupportedError as err:
         _LOGGER.debug("Delete of preset %d of %s refused: the model has no delete", index, serial)
-        raise errors.ptz_action_unsupported(err) from err
+        raise errors.ptz_action_unsupported(err.action) from err
     except UnsupportedError as err:
         _LOGGER.debug("Delete of preset %d of %s refused: %s", index, serial, type(err).__name__)
         raise errors.preset_slot_unknown(index) from err

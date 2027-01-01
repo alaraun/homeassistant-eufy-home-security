@@ -5,7 +5,7 @@
 // `entity` is required; the settings rows are the device's settings, in tabs by the integration's settings layout
 // (the library's sections), a setting that applies only in one state of another nested under it.
 
-const CARD_VERSION = '2026.12.30-1';
+const CARD_VERSION = '2027.01.01-1';
 
 const INVALID = ['unavailable', 'unknown', 'none', ''];
 const DOMAIN = 'eufy_home_security';
@@ -3592,7 +3592,8 @@ class EufyCameraCard extends HTMLElement {
           </div>`)
         : (!L.video ? '<div class="ctr wake" role="status"><i class="spin"></i><span class="wt">Waking camera…</span><span class="ws" data-wake></span></div>' : ''));
     const aimOK = avail && !!L && L.video;
-    const canPre = ctls && aimOK && E.hasPan && hasPresets;
+    // A camera without pan/tilt steps can still turn to the presets it has set (a T8423)
+    const canPre = ctls && aimOK && (E.hasPan ? hasPresets : presetIdx.length > 0);
     if (!canPre) this._preOpen = false;
     if (!this._preOpen || !presetIdx.includes(this._pconfirm)) this._pconfirm = null;
     const sv = this._psave;
@@ -3661,7 +3662,7 @@ class EufyCameraCard extends HTMLElement {
       const m = this._moveState(`goto-${i}`);
       const at = this._atPreset === i && !this._moves.length;
       const saving = !!sv && sv.slot === i;
-      return `<button type="button" class="lp${src ? ' pic' : ''}${m.run || saving ? ' busy' : ''}${at ? ' at' : ''}" data-goto="${i}" data-focus="lp-${i}" aria-pressed="${at}" aria-label="Go to preset ${i + 1}${i === defIdx ? ' (default)' : ''}${saving ? ', saving the current view' : '; hold to replace it with the current view'}"${saving ? ' aria-busy="true"' : ''}${sv ? ' aria-disabled="true"' : ''}>
+      return `<button type="button" class="lp${src ? ' pic' : ''}${m.run || saving ? ' busy' : ''}${at ? ' at' : ''}" data-goto="${i}" data-focus="lp-${i}" aria-pressed="${at}" aria-label="Go to preset ${i + 1}${i === defIdx ? ' (default)' : ''}${saving ? ', saving the current view' : (E.saveView ? '; hold to replace it with the current view' : '')}"${saving ? ' aria-busy="true"' : ''}${sv ? ' aria-disabled="true"' : ''}>
               ${src ? `<img src="${escapeHtml(src)}" alt="" draggable="false">` : '<ha-icon icon="mdi:crosshairs-gps"></ha-icon>'}
               <span class="pn">P${i + 1}${i === defIdx ? ' <ha-icon icon="mdi:home-outline"></ha-icon>' : ''}</span>
             </button>`;
@@ -4072,13 +4073,14 @@ class EufyCameraCard extends HTMLElement {
       this._zoom(ev.deltaY < 0 ? 'in' : 'out');
     }, { passive: false });
     this._vslot.addEventListener('streams', ev => this._onStreams(ev));
-    // A press held HOLD_MS on a preset tile asks to replace that preset; the click that ends the hold goes nowhere
+    // A press held HOLD_MS on a preset tile asks to replace that preset; the click that ends the hold goes nowhere.
+    // Without a Save current view button there is nothing to ask: a slow press turns the camera too
     const tileOf = ev => ev.composedPath().find(n => n.classList && n.classList.contains('lp') && n.dataset.goto !== undefined);
     this.content.addEventListener('pointerdown', (ev) => {
       clearTimeout(this._holdT);
       this._held = false;
       const t = tileOf(ev);
-      if (!t || t.disabled || t.getAttribute('aria-disabled') === 'true' || ev.button > 0) return;
+      if (!t || t.disabled || t.getAttribute('aria-disabled') === 'true' || ev.button > 0 || !this._entities().saveView) return;
       const i = parseInt(t.dataset.goto, 10);
       this._holdT = setTimeout(() => { this._held = true; this._askReplace(i); }, HOLD_MS);
     });
