@@ -169,3 +169,26 @@ async def test_a_t8410_refuses_the_zoom_action_as_no_zoom(
     assert fake_station.zoom_writes == []
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_a_t8410_detection_type_switches_off_from_the_clouds_copy(
+    hass: HomeAssistant, fake_cloud, seed_warm_cache, built_clients, fake_station
+) -> None:
+    """The camera never reports its detection types (6045: 1 human, 2 pet, 4 all other
+    motions): the switch starts from the cloud's value and keeps the other types."""
+    fake_station.cloud_only_params = {6045}
+    fake_cloud.devices[0]["params"].append(
+        {"param_type": 6045, "param_value": "5", "update_time": 1.7e9}
+    )
+    entry = await set_up_warm(hass, seed_warm_cache)
+    switch = entity_id_for(hass, "switch", SN, "detection_type_set_4")
+    assert switch is not None
+    state = hass.states.get(switch)
+    assert state is not None and state.state == "on"
+
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+
+    written = [p for p in fake_station.doorbell_payloads if p.get("commandType") == 6045]
+    assert [p["data"]["type"] for p in written] == [1]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()

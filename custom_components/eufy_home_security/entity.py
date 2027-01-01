@@ -532,7 +532,8 @@ class EufySettingEntity(EufyDeviceEntity):
         """Turn this entity's member of a ``FLAGS`` setting on or off; other bits are kept.
 
         The library reads the current mask fresh, moves the member's bits and writes the
-        mask; it refuses (nothing sent) when the station does not report the mask.
+        mask. A camera on its own that never reports the mask starts from the last known
+        one. A mask that is not known is refused, with nothing sent.
         """
         member = self._spec.member
         if member is None:
