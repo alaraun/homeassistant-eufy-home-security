@@ -10,7 +10,7 @@ requires-python = ">=3.14.2"
 [tool.uv]
 # A Home Assistant custom integration, never built or installed: uv manages the dev venv only.
 package = false
-# Home Assistant 2026.12.3 pins protobuf==7.36.0 (package_constraints.txt); the library
+# Home Assistant 2026.12.4 pins protobuf==7.36.0 (package_constraints.txt); the library
 # asks only protobuf>=5. Raise in lockstep with the HA pin; tests/test_library_boundary.py
 # checks it, since a plain `uv lock` keeps a locked version after the constraint is gone.
 constraint-dependencies = ["protobuf==7.36.0"]
@@ -22,11 +22,11 @@ constraint-dependencies = ["protobuf==7.36.0"]
 # pytest, pytest-asyncio and pytest-xdist come with it; a second floor here would fight
 # its pins.
 dev = [
-    "pytest-homeassistant==2026.12.3",
+    "pytest-homeassistant==2026.12.4",
     # The `timeout` option below; pytest-homeassistant does not bring it.
     "pytest-timeout",
     # The test harness installs no component requirements: HA's camera component imports
-    # turbojpeg and `stream` imports PyAV. Same pins as HA 2026.12.3's manifests; test-only,
+    # turbojpeg and `stream` imports PyAV. Same pins as HA 2026.12.4's manifests; test-only,
     # Home Assistant brings both itself.
     "PyTurboJPEG==1.8.3",
     "av==19.0.2",
