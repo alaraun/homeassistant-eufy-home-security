@@ -197,10 +197,9 @@ camera with presets but no live video gets the preset entities without **Capture
 n** buttons, and its **Preset n image** entities stay empty: a preset picture is taken
 from live video.
 
-A T8423 turns to a preset only with **Capture preset n** or **Live view preset**: the
-`goto_preset` action and a tap on a preset in the camera card are refused. It cannot
-save, replace or delete a preset or change its default. The station matters too: behind a
-HomeBase 4 only the T8115 gets these entities, behind an NVR none.
+A T8423 can go to its presets, but has no pan/tilt steps and cannot save, replace or
+delete a preset or change its default. The station matters too: behind a HomeBase 4 only
+the T8115 gets these entities, behind an NVR none.
 
 Zoom reaches the model's largest zoom in the eufy app, 3× (a T8170E too), and 12× on the
 T8170 (tested). Whether a camera zooms in dual view follows the eufy app too

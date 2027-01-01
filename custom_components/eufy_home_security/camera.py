@@ -25,12 +25,13 @@ Pan/tilt and zoom for camera cards: Home Assistant's camera entity has no PTZ fe
 so the camera entity carries three actions a card can call, as ONVIF's ``ptz`` does:
 ``pan_tilt`` (one step, as the step buttons), ``goto_preset`` (a one-off turn; the
 live-view preset select is left as it is) and ``zoom`` (the live-view zoom one step in
-or out, as the zoom number). A model without pan/tilt control refuses all three with
-``pan_tilt_unsupported``, and ``zoom`` also needs the zoom capability (``ptz.py``).
+or out, as the zoom number). A model without pan/tilt control refuses ``pan_tilt`` and
+``zoom`` with ``pan_tilt_unsupported``, and ``zoom`` also needs the zoom capability
+(``ptz.py``); ``goto_preset`` needs presets only.
 Two more edit the camera's slots: ``save_preset`` stores the current view (the lowest
 free slot, or ``preset`` to overwrite one; ``make_default`` also makes it the default)
 and returns ``{"preset": index}`` when asked, and ``delete_preset`` clears a slot. Both
-need pan/tilt control and presets.
+need presets and a model the library sends the edit to.
 
 ``record`` saves a clip of the camera's live broadcast as an MP4 in the event history
 (``history.py``, kind ``live``): ``duration`` seconds, else the Recording length option.
@@ -66,6 +67,7 @@ from eufy_home_security import (
     EufySecurityError,
     MediaClip,
     PanTilt,
+    PtzAction,
     SectionCallback,
     redact_serial,
 )
@@ -329,7 +331,7 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
 
         Without ``preset`` the lowest free slot; with it, that slot is overwritten.
         """
-        self._require_presets()
+        self._require_presets(PtzAction.STORE)
         index = await ptz.async_save_preset(
             self.coordinator,
             self._serial,
@@ -345,7 +347,7 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
 
         A slot the last read showed unset raises ``preset_not_set`` before sending.
         """
-        self._require_presets()
+        self._require_presets(PtzAction.DELETE)
         station = self.coordinator.station
         if station.presets(self._serial) is not None and preset not in presets.enabled_indexes(
             station, self._serial
@@ -355,12 +357,15 @@ class EufyCamera(EufyPushAvailability, EufyDeviceEntity, small_images.SmallImage
             self.coordinator, self._serial, self._presets, preset, SERVICE_DELETE_PRESET
         )
 
-    def _require_presets(self) -> None:
-        """Refuse a preset action on a model without pan/tilt control or presets."""
-        if not detections.has_pan_tilt_control(self.coordinator.station, self._serial):
-            raise errors.pan_tilt_unsupported()
-        if not detections.has_preset_entities(self.coordinator.station, self._serial):
+    def _require_presets(self, edit: PtzAction | None = None) -> None:
+        """Refuse a preset action on a model without presets, or without the ``edit``."""
+        station = self.coordinator.station
+        if not detections.has_preset_entities(station, self._serial):
+            if not detections.has_pan_tilt_control(station, self._serial):
+                raise errors.pan_tilt_unsupported()
             raise errors.presets_unsupported()
+        if edit is not None and not detections.has_ptz_action(station, self._serial, edit):
+            raise errors.ptz_action_unsupported(edit)
 
     async def async_zoom(self, direction: str) -> None:
         """The ``zoom`` action: the live-view zoom one step in or out, within 1x and the
