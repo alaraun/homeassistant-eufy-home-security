@@ -1512,7 +1512,12 @@ the camera and its settings. The limits above apply.
     covers detection types and the HomeBase's mode-switch notifications.
   - Some on/off settings share one device value with others (the HomeBase's
     notification switches). A toggle changes only its own part. It is refused, with
-    nothing sent, while the device does not report that value.
+    nothing sent, while the device does not report that value and the next point does
+    not apply.
+  - A camera without a HomeBase may never report such a shared value (a T8410's detection
+    types). A change then starts from the last value known, usually eufy's cloud copy,
+    which is read hourly. It can undo another detection type changed in the eufy app
+    since then; press **Refresh device list** first to avoid that.
 - The **Camera** switch turns a camera on or off; a camera turned off stops detecting
   and recording.
 - A setting's device class and unit follow what the library says its value means,

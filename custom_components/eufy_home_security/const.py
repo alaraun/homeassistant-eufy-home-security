@@ -351,7 +351,7 @@ EXC_GUARD_MODE_COMMAND_UNSUPPORTED: Final = "guard_mode_command_unsupported"
 # A setting write the station answered but did not apply. The entity keeps
 # the last value it read, so nothing shows a value the station never took.
 EXC_SETTING_NOT_APPLIED: Final = "setting_not_applied"
-# A write that changes one part of a value whose current state the device does not report
+# A write that changes one part of a value whose current value is not known
 # (``CurrentValueUnknownError``); nothing was sent.
 EXC_SETTING_VALUE_UNKNOWN: Final = "setting_value_unknown"
 EXC_SETTING_REJECTED: Final = "setting_rejected"
