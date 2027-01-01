@@ -1037,10 +1037,11 @@ Which cameras get these: [devices.md](devices.md#pan-tilt-presets-and-zoom).
 - A camera with presets but no live video gets no **Capture preset n** buttons, its
   **Preset n image** entities stay empty, and it refuses `capture_preset`; nothing is
   sent.
-- A camera that cannot save a view (T8173) gets no **Save current view** button (nor
-  the card's Save view tile) and refuses `save_preset`. One that cannot change its
-  default preset (T8419, T8423, T8W11) shows its **Default preset** but refuses a
-  change and `make_default`. Nothing is sent.
+- A T8423 cannot save a view, delete a preset or change its default: it gets no **Save
+  current view** button (nor the card's Save view tile), refuses `save_preset`,
+  `delete_preset` and `goto_preset` (a tap on a preset in the card too), and shows its
+  **Default preset** but refuses a change. Nothing is sent. **Capture preset n** and
+  **Live view preset** turn it to a preset.
 - Zoom follows the eufy app's view rules: a T8170, T8170E, T8180 or T8425 zooms only in
   single view and refuses zoom in dual view, while a T7100, T8172, T8172E, T8174, T8E00
   or T8E00E zooms in dual view too (declared (eufy app); not tested on an S4), and a
