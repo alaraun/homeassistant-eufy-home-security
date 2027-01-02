@@ -26,6 +26,8 @@ station's storage status. Each appears once a state reports its field.
 
 **Chimes.** A MiniBase Chime the library does not write (``chimes.py``) shows whether it
 rings for its doorbell.
+
+**Lock settings.** The on/off settings of a lock (``lock_settings.py``).
 """
 
 from __future__ import annotations
@@ -78,6 +80,11 @@ from .entity import (
     EufySettingEntity,
     async_add_when_reported,
     device_block,
+)
+from .lock_settings import (
+    LOCK_SETTING_BINARY_SENSORS,
+    EufyLockSettingEntity,
+    async_add_lock_settings,
 )
 from .settings import SettingEntitySpec, entity_typing, setting_specs
 from .storage import (
@@ -275,8 +282,8 @@ async def async_setup_entry(
     entry: EufyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add read-only settings, camera or motion-sensor detection sensors and the switch of
-    every chime the library does not write."""
+    """Add read-only settings, a lock's settings included, camera or motion-sensor detection
+    sensors and the switch of every chime the library does not write."""
     hold = int(entry.options.get(CONF_DETECTION_HOLD, DEFAULT_DETECTION_HOLD_SECONDS))
     entities: list[BinarySensorEntity] = [
         EufySettingBinarySensor(coordinator, spec)
@@ -313,6 +320,26 @@ async def async_setup_entry(
     for storage in entry.runtime_data.storage.values():
         _async_add_storage_binary_sensors(entry, storage, async_add_entities)
     forget_unscheduled(hass, entry, Platform.BINARY_SENSOR, (d.key for d in STORAGE_BINARY_SENSORS))
+    async_add_lock_settings(
+        hass,
+        entry,
+        async_add_entities,
+        Platform.BINARY_SENSOR,
+        LOCK_SETTING_BINARY_SENSORS,
+        EufyLockSettingBinarySensor,
+    )
+
+
+class EufyLockSettingBinarySensor(EufyLockSettingEntity, BinarySensorEntity):
+    """Whether a setting of a lock is on."""
+
+    entity_description: BinarySensorEntityDescription
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        value: bool | None = self.setting_value
+        return value
 
 
 class EufyChimeBinarySensor(chimes.EufyChimeEntity, BinarySensorEntity):

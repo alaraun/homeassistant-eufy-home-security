@@ -59,6 +59,36 @@
         "state": {
           "off": "mdi:bell-off"
         }
+      },
+      "auto_lock": {
+        "default": "mdi:lock-clock"
+      },
+      "auto_lock_schedule": {
+        "default": "mdi:calendar-clock"
+      },
+      "one_touch_locking": {
+        "default": "mdi:gesture-tap"
+      },
+      "wrong_try_protection": {
+        "default": "mdi:shield-lock-outline",
+        "state": {
+          "on": "mdi:shield-lock"
+        }
+      },
+      "scramble_passcode": {
+        "default": "mdi:dialpad"
+      },
+      "notification_locked": {
+        "default": "mdi:bell-outline",
+        "state": {
+          "off": "mdi:bell-off-outline"
+        }
+      },
+      "notification_unlocked": {
+        "default": "mdi:bell-outline",
+        "state": {
+          "off": "mdi:bell-off-outline"
+        }
       }
     },
     "button": {
@@ -157,6 +187,27 @@
       },
       "chime_volume": {
         "default": "mdi:volume-high"
+      },
+      "auto_lock_seconds": {
+        "default": "mdi:timer-lock-outline"
+      },
+      "auto_lock_schedule_start": {
+        "default": "mdi:clock-start"
+      },
+      "auto_lock_schedule_end": {
+        "default": "mdi:clock-end"
+      },
+      "wrong_try_attempts": {
+        "default": "mdi:counter"
+      },
+      "wrong_try_lockdown_seconds": {
+        "default": "mdi:timer-lock-outline"
+      },
+      "volume": {
+        "default": "mdi:volume-high",
+        "state": {
+          "off": "mdi:volume-off"
+        }
       }
     },
     "siren": {

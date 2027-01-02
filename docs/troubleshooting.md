@@ -119,10 +119,11 @@ names the eufy key number whose key opens that station's reply; a restart or rel
 clears the reply until the station rejects its key again); `unserved_devices` lists each
 device no station of the entry serves and what serves it (`mqtt`: a Wi-Fi lock served
 over eufy's MQTT broker; `other_account`: another account entry's; `none`: nothing
-serves it, such as another eufy product). Serials are shortened and device names
-removed; no key leaves Home Assistant. The account report asks the eufy cloud a few
-questions on the existing session (never a sign-in), so the download takes a few
-seconds. It works for an account where no device was found too.
+serves it, such as another eufy product). For a lock the account report names the
+[settings](usage.md#lock-settings) eufy lists, without their values. Serials are
+shortened and device names removed; no key leaves Home Assistant. The account report asks
+the eufy cloud a few questions on the existing session (never a sign-in), so the download
+takes a few seconds. It works for an account where no device was found too.
 
 Whoever reads the file can tell that an arming command, a lock command or a live view
 happened and how long before the download. The two lists do not say which mode was set

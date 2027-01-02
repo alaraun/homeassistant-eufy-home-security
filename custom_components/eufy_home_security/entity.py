@@ -110,6 +110,14 @@ def async_add_when_reported(
         entry.async_on_unload(coordinator.async_add_listener(_check))
 
 
+def device_available(coordinator: StationCoordinator, device_sn: str) -> bool:
+    """Whether the paired device ``device_sn`` is available: the coordinator's success, the
+    device's block in the dump (a full read drops a device that did not answer), then
+    ``SubDeviceState.online``: False is unavailable, None (not reported) is not offline."""
+    device = device_block(coordinator.data, device_sn)
+    return coordinator.last_update_success and device is not None and device.online is not False
+
+
 @callback
 def async_free_entities[E: Entity](
     hass: HomeAssistant,
@@ -253,20 +261,12 @@ class EufyDeviceEntity(CoordinatorEntity[StationCoordinator]):
     @property
     @override
     def available(self) -> bool:
-        """Available once a poll produced state, and while the device is still reporting.
-
-        In the library guide's order: the coordinator's success, the device's block in
-        the dump (a full read drops a device that did not answer), then
-        ``SubDeviceState.online``: False is unavailable, None (not reported) is not
-        offline. The station's own entities only wait for state; its reachability is
-        the session's (``ConnectionChanged``).
-        """
-        if not super().available or self.coordinator.data is None:
-            return False
-        if self._device_sn is None:
-            return True
-        device = self.device_state
-        return device is not None and device.online is not False
+        """Available once a poll produced state, and while the device is still reporting
+        (:func:`device_available`). The station's own entities only wait for state; its
+        reachability is the session's (``ConnectionChanged``)."""
+        if self._device_sn is not None:
+            return device_available(self.coordinator, self._device_sn)
+        return super().available and self.coordinator.data is not None
 
 
 class EufyPushAvailability(CoordinatorEntity[StationCoordinator]):

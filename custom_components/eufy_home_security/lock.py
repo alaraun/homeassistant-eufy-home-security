@@ -28,8 +28,9 @@ where its ``lock_control`` says the lock is writable; elsewhere they raise
 ``errors.lock_not_writable`` with the library's reason and send nothing. A command for the
 state the reading already shows is sent too, as that reading can be old. A command runs as
 a background task of the entry and the service call waits for it: it ends once the library
-confirms the asked state (the lock's report; for a lock already there that reports
-nothing, the end of its 30 s state wait), or with the library's error. The library caps
+confirms the asked state (the lock's report, or after a timeout a newer copy in eufy's
+device list; for a lock already there that reports nothing, the end of its 30 s state
+wait), or with the library's error. The library caps
 the whole call, connect and send included, at ``LOCK_COMMAND_TIMEOUT_SECONDS`` (95 s) and
 keeps the eufy app's waits within it (20 s for the station's result, 20 s for the lock's
 answer, 30 s for its state), so an automation step waits up to 95 s. A second lock or

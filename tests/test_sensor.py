@@ -396,6 +396,24 @@ async def test_a_device_whose_block_stops_reporting_goes_unavailable(
     await hass.async_block_till_done()
 
 
+async def test_a_stations_own_sensor_is_unavailable_without_a_state(
+    hass: HomeAssistant,
+    built_clients: list[EufySecurity],
+    seed_warm_cache: Callable[..., None],
+) -> None:
+    """A station whose first connection failed has no state, and no failed poll either."""
+    entry = await set_up_warm(hass, seed_warm_cache)
+    firmware = entity_id_for(hass, SENSOR_DOMAIN, SYNTHETIC.station_sn, FIRMWARE_KEY)
+    assert state_of(hass, firmware) != STATE_UNAVAILABLE
+    coordinator = entry.runtime_data.coordinators[SYNTHETIC.station_sn]
+
+    coordinator.data = None
+    coordinator.async_update_listeners()
+
+    assert coordinator.last_update_success
+    assert state_of(hass, firmware) == STATE_UNAVAILABLE
+
+
 async def test_a_device_the_station_reports_offline_goes_unavailable(
     hass: HomeAssistant,
     fake_station: FakeStation,

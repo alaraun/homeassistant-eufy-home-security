@@ -16,6 +16,7 @@ Station pushes (arming, alarm, alarm delay) are decided by
 :func:`station_event_consumed` and travel on :func:`station_signal`, one per station.
 The alarm's own state, the library's ``AlarmChanged``, travels on
 :func:`alarm_signal`. A lock's state (``LockStateChanged``) travels on :func:`lock_signal`,
+a change of its settings (``LockSettingsChanged``) on :func:`lock_settings_signal`,
 whether eufy lists it as online (``DeviceOnlineChanged``) on :func:`lock_online_signal`, its
 broker connection (``MqttConnectionChanged``) on :func:`mqtt_connection_signal`, a garage
 door's state (``GarageDoorChanged``) on :func:`garage_door_signal`. A lock or unlock
@@ -783,6 +784,15 @@ def lock_battery_signal(entry_id: str, device_sn: str) -> SignalType[LockBattery
     The name is never logged or stored.
     """
     return SignalType(f"{DOMAIN}_lock_battery_changed_{entry_id}_{device_sn}")
+
+
+def lock_settings_signal(entry_id: str, device_sn: str) -> SignalType[()]:
+    """The dispatcher signal of one lock's settings changes in one entry. It carries no
+    values, which are private.
+
+    The name is never logged or stored.
+    """
+    return SignalType(f"{DOMAIN}_lock_settings_changed_{entry_id}_{device_sn}")
 
 
 def lock_online_signal(entry_id: str, device_sn: str) -> SignalType[DeviceOnlineChanged]:
