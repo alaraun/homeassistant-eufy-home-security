@@ -226,23 +226,38 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   nothing and ends with the lock-unreachable message; try again in a moment.
 - The state is the library's one reading of the lock: its station's reports, eufy's
   device list's copy, pushes and the lock's own reports over its station or the broker,
-  the newest winning.
+  the newest winning. A copy or push dated before an unlocked state does not show the
+  lock as locked, unless the lock's last report says locked. If it was in fact locked
+  again and the dates are wrong, it shows unlocked until its next report or a later copy
+  or push.
 - A command counts once the lock reports the asked state (for a lock that already showed
   it, see below): the call waits for that report, up to 95 s in all (connecting and
   sending included). Once the lock has taken the command it shows **Locking** or
   **Unlocking** until its next report. As in the eufy app, a lock that does not answer
   fails after 20 s, and one that answers but does not report the asked state after
-  another 30 s. An automation's lock or unlock step waits up to 95 s; a step stopped
+  another 30 s. Where the lock itself answers a command, its status report does not
+  stand for a missing answer: the call then ends with an error, unless another report or
+  eufy's device list (next sentence) confirms it, although the lock entity can already
+  show the new state. When a lock that is reached through its station gives no answer or
+  no report in time, eufy's device list is read at most once. A copy from after the
+  command that shows the asked state can then end the call without an error. It does not
+  where the HomeBase or other station the lock is paired to has reported the lock's
+  state itself, or where the copy only repeats the state Home Assistant already had from
+  that list. An automation's lock or unlock step waits up to 95 s; a step stopped
   meanwhile leaves the command running. A lock that refuses the command, reports a
   jammed bolt or reports nothing in time ends the call with an error, except as below
-  for a lock that already showed the asked state. A refusal in the lock's answer shows
-  no move; a lock that refuses in its status report after taking the command ends the
-  **Locking** or **Unlocking** it showed at once. A lock that took the command but whose
-  call failed otherwise keeps showing **Locking** or **Unlocking** until its next
-  report, at most 30 s after it took the command, then the state it last reported; a
-  refused command leaves such a move of an earlier command as it is. The shown state is
-  always the lock's own report. A push dated before the command does not confirm it, so
-  on a lock whose clock runs behind the confirmation can take the whole 30 s.
+  for a lock that already showed the asked state. The call can still end without an
+  error when the station's values, a push from after the command or a newer copy in
+  eufy's device list show the asked state before the refusal or the jammed bolt comes,
+  or in place of the missing report. A refusal in the lock's answer shows no move; a
+  lock that refuses in its status report after taking the command ends the **Locking**
+  or **Unlocking** it showed at once. A lock that took the command but whose call failed
+  otherwise keeps showing **Locking** or **Unlocking** until its next report, at most 30
+  s after it took the command, then the state it last reported; a refused command leaves
+  such a move of an earlier command as it is. Apart from **Locking** and **Unlocking**,
+  the shown state never comes from the command itself, only from the reports, copies and
+  pushes named above. A push dated before the command does not confirm it, so on a lock
+  whose clock runs behind the confirmation can take the whole 30 s.
 - A command is sent also when the lock already shows the asked state, as that state can
   be old (eufy's copy, a push, a door opened by hand meanwhile). Which answer a lock
   that is already there gives is not known. Its "already locked" (or "already unlocked")
@@ -285,7 +300,13 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   shows unlocked, privacy mode locked, a bolt stopped between its positions jammed.
   Uncalibrated, calibrating and nothing reported yet show unknown. The attributes
   `lock_state` (the library's state, e.g. `passage_mode`) and `raw_value` (the value the
-  lock reported; none for a state from a push) tell them apart.
+  lock reported; none for a state from a push) tell them apart. After a restart a lock
+  that no HomeBase or other station serves, or that is its own station reached on
+  demand, shows the state it had before, until its next report or a later copy or push.
+  One that was jammed shows jammed (`lock_state` `intermediate`, `raw_value` 5). One
+  that a push named offline shows unknown (`initial`, 0), also when it is online again
+  and has not moved. A lock behind a HomeBase or another station shows what that station
+  or eufy's device list names, so a jam known only from a push no longer shows.
 - The state follows the lock's reports and pushes; nothing is polled for a lock of a
   HomeBase. For a lock no HomeBase serves (below), the library also reads eufy's device
   list at the start and then hourly. A jammed push shows until the lock's next report.
