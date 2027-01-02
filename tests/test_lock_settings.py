@@ -536,8 +536,11 @@ _PRIVATE_LISTED: Final = {
     6603: "4",
     6604: "31927",
 }
+# A longer number, a key in hex, the end of a masked id or a date's time can hold the digits
+# by chance.
 _PRIVATE: Final = re.compile(
-    r"27321|31927|172b|050d|time\((?:23, 43|5, 13)\)|(?<![\d:])(?:23:43|05:13)(?![\d:])"
+    r"(?<![\da-f.*])(?:27321|31927|172b|050d)(?![\da-f])"
+    r"|time\((?:23, 43|5, 13)\)|(?<![\d:T])(?<!\d )(?:23:43|05:13)(?::00)?(?![\d:])"
 )
 
 
