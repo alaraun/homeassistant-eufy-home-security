@@ -131,6 +131,10 @@ LOCK_STATE_PARAM: Final = 6000
 LOCKED: Final = "4"
 # The battery parameter of a lock without a camera on its own (library guide, Locks).
 LOCK_BATTERY_PARAM: Final = 6001
+# The auto-lock switch of a lock in the device list (library guide, Settings of a lock).
+AUTO_LOCK_PARAM: Final = 6500
+# Its auto-lock timer.
+AUTO_LOCK_SECONDS_PARAM: Final = 6600
 # A lock push reporting a mechanical fault.
 JAMMED_PUSH: Final = 517
 # A second account of the same Home Assistant, and an owner that is neither account.
@@ -1834,6 +1838,89 @@ async def test_the_lock_entry_adds_the_lock_once_the_stations_entry_dropped_its_
     await hass.async_block_till_done()
     assert lock_entry_ids(hass) == []
     assert hand_over_errors(caplog) == []
+
+
+@pytest.mark.parametrize(
+    ("key", "param", "platform"),
+    [
+        ("auto_lock", AUTO_LOCK_PARAM, "binary_sensor"),
+        ("auto_lock_seconds", AUTO_LOCK_SECONDS_PARAM, "sensor"),
+    ],
+)
+async def test_a_locks_settings_move_with_it_to_the_other_entry(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    clouds: dict[str, FakeCloud],
+    fake_station: FakeStation,
+    accounts: list[RecordingMqttAccount],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    key: str,
+    param: int,
+    platform: str,
+) -> None:
+    """As above, both lists naming the lock's auto-lock or its timer. A reads its list while
+    C still has its entity of the setting: A adds its own once C's is gone, not as a second
+    entity of the same unique id."""
+    del accounts
+    station_cloud, station_entry, lock_entry = await lock_and_station_entries(
+        hass, hass_storage, clouds, fake_station
+    )
+    unique_id = entity_unique_id(LOCK_SN, key)
+    registry = er.async_get(hass)
+
+    def holders() -> list[str | None]:
+        """The config entry of each live entity of the setting."""
+        return [
+            row.config_entry_id
+            for row in registry.entities.values()
+            if row.unique_id == unique_id
+            and state_of(hass, row.entity_id) not in (None, STATE_UNAVAILABLE)
+        ]
+
+    fake_station.params[1] = {1101: "61"}  # the station reports the lock
+    add_the_lock(station_cloud, fake_station)
+    station_cloud.devices[-1]["device_channel"] = 1
+    for device in (station_cloud.devices[-1], clouds[MEMBER_EMAIL].devices[0]):
+        device["params"].append({"param_type": param, "param_value": "1"})
+    await press_refresh(hass, station_entry)
+    await press_refresh(hass, station_entry)  # the reload's cached list names no setting
+    assert holders() == [station_entry.entry_id]
+
+    read = asyncio.Event()
+    lock_reloaded = reloaded(lock_entry)
+
+    async def read_the_list() -> None:
+        await wait_for(lock_reloaded)
+        await lock_entry.runtime_data.eufy.async_refresh_cloud_state()
+        assert lock_entry.runtime_data.eufy.lock_settings(LOCK_SN) is not None
+        await asyncio.sleep(0)
+        rows = [row for row in registry.entities.values() if row.unique_id == unique_id]
+        assert [row.config_entry_id for row in rows] == [station_entry.entry_id]
+        read.set()
+
+    eufy = station_entry.runtime_data.eufy
+    discover = eufy.async_discover
+
+    async def discover_until_read(**kwargs: Any) -> Any:
+        stations = await discover(**kwargs)
+        await wait_for(read)
+        return stations
+
+    monkeypatch.setattr(eufy, "async_discover", discover_until_read)
+    hold_platform_unload(hass, monkeypatch, station_entry, read)
+    drop_the_lock(station_cloud)
+    reading = hass.async_create_task(read_the_list())
+    await press_refresh(hass, station_entry)
+    await reading
+
+    assert served_by(lock_entry) == {LOCK_SN: "mqtt"}
+    assert holders() == [lock_entry.entry_id]
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.ERROR and record.name == f"homeassistant.components.{platform}"
+    ] == []
 
 
 async def test_the_stations_entry_adds_the_lock_once_the_lock_entry_dropped_its_own(

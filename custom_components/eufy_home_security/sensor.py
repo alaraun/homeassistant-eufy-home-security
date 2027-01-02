@@ -7,7 +7,8 @@ number means, and this module owns only which Home Assistant entity shows it.
 A MiniBase Chime the library does not write (``chimes.py``) shows its ringtone (an enum
 of the ``tone_<n>`` options) and its volume here. A lock no station of the entry serves
 (``mqtt_locks``) shows its battery level from the library's client
-(``EufySecurity.lock_battery``).
+(``EufySecurity.lock_battery``). A lock's settings that are no switch are in
+``lock_settings.py``.
 """
 
 from __future__ import annotations
@@ -94,6 +95,7 @@ from .entity import (
     device_field_reported,
     listed_offline,
 )
+from .lock_settings import LOCK_SETTING_SENSORS, EufyLockSettingEntity, async_add_lock_settings
 from .settings import (
     SettingEntitySpec,
     capped_state,
@@ -476,8 +478,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add each device's diagnostics, every readable setting it has no control for, the
-    ringtone and volume of every chime the library does not write, and the battery level
-    of each lock no station serves where the library gives it one."""
+    ringtone and volume of every chime the library does not write, the battery level of
+    each lock no station serves where the library gives it one, and each lock's settings."""
     eufy = entry.runtime_data.eufy
     # A lock can move here from another entry that still holds its battery's unique id.
     entities: list[SensorEntity] = list(
@@ -563,6 +565,27 @@ async def async_setup_entry(
     for storage in entry.runtime_data.storage.values():
         _async_add_storage_sensors(entry, storage, async_add_entities)
     forget_unscheduled(hass, entry, Platform.SENSOR, (d.key for d in STORAGE_SENSORS))
+    async_add_lock_settings(
+        hass,
+        entry,
+        async_add_entities,
+        Platform.SENSOR,
+        LOCK_SETTING_SENSORS,
+        EufyLockSettingSensor,
+    )
+
+
+class EufyLockSettingSensor(EufyLockSettingEntity, SensorEntity):
+    """A time, count or volume of a lock's settings. No state class: a setting keeps no
+    long-term statistics."""
+
+    entity_description: SensorEntityDescription
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        value: StateType = self.setting_value
+        return value
 
 
 class EufyStationLessLockBattery(SensorEntity):

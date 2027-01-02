@@ -1111,6 +1111,30 @@
       },
       "chime_volume": {
         "name": "{chime} volume"
+      },
+      "auto_lock_seconds": {
+        "name": "Auto-lock timer"
+      },
+      "auto_lock_schedule_start": {
+        "name": "Auto-lock schedule start"
+      },
+      "auto_lock_schedule_end": {
+        "name": "Auto-lock schedule end"
+      },
+      "wrong_try_attempts": {
+        "name": "Wrong-try attempts"
+      },
+      "wrong_try_lockdown_seconds": {
+        "name": "Wrong-try lockdown"
+      },
+      "volume": {
+        "name": "Sound volume",
+        "state": {
+          "off": "Off",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
       }
     },
     "select": {
@@ -1251,6 +1275,27 @@
       },
       "chime_enabled": {
         "name": "{chime}"
+      },
+      "auto_lock": {
+        "name": "Auto-lock"
+      },
+      "auto_lock_schedule": {
+        "name": "Auto-lock schedule"
+      },
+      "one_touch_locking": {
+        "name": "One-touch locking"
+      },
+      "wrong_try_protection": {
+        "name": "Wrong-try protection"
+      },
+      "scramble_passcode": {
+        "name": "Scramble passcode"
+      },
+      "notification_locked": {
+        "name": "Locked notification"
+      },
+      "notification_unlocked": {
+        "name": "Unlocked notification"
       }
     },
     "button": {

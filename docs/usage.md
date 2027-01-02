@@ -326,12 +326,12 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   broker needs no connection to it. Its storage is not read: storage entities it had are
   removed at the next start. A T853A or T85M2 on its own keeps its connection, as the
   library has no bundled settings for its model.
-- <a id="locks-offline"></a>A lock that is its own station reached on demand, and a Wi-Fi
-  lock no HomeBase serves (below), show unavailable, their **Battery** and **Lock
-  operation** event too, while eufy lists the lock as offline (empty batteries or lost
-  Wi-Fi, for example). The camera,
-  detection entities and image buttons of a video lock on its own go unavailable with it;
-  its settings stay.
+- <a id="locks-offline"></a>A lock that is its own station reached on demand, and a
+  Wi-Fi lock no HomeBase serves (below), show unavailable, their **Battery**, **Lock
+  operation** event and [settings from eufy's device list](#lock-settings) too, while
+  eufy lists the lock as offline (empty batteries or lost Wi-Fi, for example). The
+  camera, detection entities and image buttons of a video lock on its own go unavailable
+  with it; its other [device settings](#device-settings) stay.
   - Home Assistant reads eufy's device list again a minute after it first names the lock
     offline, and only a second offline makes the lock unavailable. So an offline lock
     still shows available for about a minute after a restart or a reload, and one that
@@ -371,6 +371,48 @@ A device's page in Home Assistant shows the MAC address eufy's device list gives
   the last level at once; the first start after updating to this version shows unknown
   until the device list is read at the start. The lock is not woken for it. Declared from
   the eufy app, not tested on hardware.
+- <a id="lock-settings"></a>The settings eufy's device list names for a lock, as
+  read-only diagnostic entities on the lock's device:
+
+  | Entity | Shows | Default |
+  |---|---|---|
+  | **Auto-lock** | on or off | enabled |
+  | **Auto-lock timer** | seconds until it locks | enabled |
+  | **Auto-lock schedule** | on or off | enabled |
+  | **Auto-lock schedule start**, **Auto-lock schedule end** | a time of day such as `22:30`, as the eufy app shows it; an end before the start is on the next day | enabled |
+  | **One-touch locking**, **Scramble passcode** | on or off | disabled |
+  | **Wrong-try protection** | on or off | disabled |
+  | **Wrong-try attempts**, **Wrong-try lockdown** | the wrong tries before the lockdown, and its length in seconds | disabled |
+  | **Sound volume** | off, low, medium or high | disabled |
+  | **Locked notification**, **Unlocked notification** | on or off; can be on while the lock's main notification switch in the eufy app, which is not read, is off | disabled |
+
+  - These entities only show a setting; change it in the eufy app. A T85V0 paired to a
+    HomeBase also has the switch **Smart lock notification locked**, which sends that
+    setting and does not read it back.
+  - A lock gets an entity only for a setting the list names with a value. In the lists
+    seen so far a T8520 names all of them; a T85L1 names auto-lock, its timer and
+    schedule switch, one-touch locking, wrong-try protection and scramble passcode; a
+    T8506 names auto-lock, wrong-try protection and the sound; a T8531 and a T85V0 name
+    the two notifications; a T85D0, a T85F1 and a T85L0 name none. An account that is a
+    guest of the lock gets none.
+  - The lock is not asked or woken for them. A change made in the eufy app shows after
+    the next hourly read of the device list, or after **Refresh device list** on the
+    **eufy account** device; the one user who tried it saw a change there within about
+    two minutes.
+  - After a start or reload, some locks (a T85L1 behind a HomeBase, for example) have
+    them only from the next read of the list, up to an hour later; entities they already
+    had are unavailable until then. Enabling one of the disabled entities reloads the
+    integration too. **Refresh device list** brings them at once.
+  - A setting whose value goes shows unknown. They are unavailable when the lock's
+    **Battery** is. When another account entry takes the lock over (below), they move with
+    it, as the lock entity does.
+  - They tell when a door locks itself. The diagnostics download and the integration's
+    debug log do not contain the values.
+  - A user with two T8520 saw the auto-lock switch, timer and schedule, the sound, the
+    wrong-try attempts and lockdown and the two notifications follow changes in the eufy
+    app. The switches of one-touch locking, wrong-try protection and scramble passcode
+    were never changed there, no value of another model has been reported, and nothing is
+    tested on own hardware.
 - When several account entries list one such lock, one of them serves it: the entry of
   the HomeBase it is paired to when that account lists the lock too, else the owner's
   account, else the entry set up first. The others build nothing for it; when the
