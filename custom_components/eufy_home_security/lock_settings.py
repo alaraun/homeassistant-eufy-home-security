@@ -2,9 +2,9 @@
 one-touch locking, wrong-try protection, scramble passcode, sound and notifications.
 
 The values are the library's (``EufySecurity.lock_settings``), read from eufy's device list:
-at start, hourly and on **Refresh device list**. Nothing asks the lock. The same entities
-serve a lock of a built station, a lock that is its own station and one no station of the
-entry serves (``mqtt_locks``).
+at each read of it, and at start from the saved list for a lock whose values that list
+keeps. Nothing asks the lock. The same entities serve a lock of a built station, a lock that
+is its own station and one no station of the entry serves (``mqtt_locks``).
 
 An entity exists for a setting the list has named with a readable value, at setup or later
 (:func:`async_add_lock_settings`). Once added it stays, and shows unknown when the value goes.
